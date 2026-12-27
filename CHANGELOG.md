@@ -1,3 +1,12 @@
+## [1.151.4](https://github.com/go-taas/go-taas/compare/v1.151.3...v1.151.4) (2026-12-27)
+
+
+### Bug Fixes
+
+* **billing:** use admin balance endpoint on billing page ([0e19932](https://github.com/go-taas/go-taas/commit/0e19932281c672920c71802c8a457f048583fcd8))
+* **optimization:** clear vanished snapshot on empty refresh ([e71213a](https://github.com/go-taas/go-taas/commit/e71213a950ca6bc4e7e7451a621ca0ad8292c188))
+* **optimization:** make savings split PostgreSQL-safe ([d70f3ff](https://github.com/go-taas/go-taas/commit/d70f3ffadc06eb7e64297fbd74dd24377baeec42))
+
 ## [1.151.3](https://github.com/go-taas/go-taas/compare/v1.151.2...v1.151.3) (2026-12-27)
 
 
