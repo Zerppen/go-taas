@@ -516,8 +516,17 @@ func (r *Repository) UpsertSnapshot(ctx context.Context, entries []ComputedRecom
 			}
 		}
 		// Delete the vanished fingerprints (the swap's other half).
-		if err := tx.Where("fingerprint NOT IN ?", keep).Delete(&Recommendation{}).Error; err != nil {
-			return err
+		// An empty keep list means every previous row vanished; GORM
+		// turns NOT IN (empty) into a no-op, so clear the table
+		// explicitly in that case.
+		if len(keep) == 0 {
+			if err := tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&Recommendation{}).Error; err != nil {
+				return err
+			}
+		} else {
+			if err := tx.Where("fingerprint NOT IN ?", keep).Delete(&Recommendation{}).Error; err != nil {
+				return err
+			}
 		}
 		// The run row (the refresh log).
 		run := Run{

@@ -59,7 +59,6 @@ func exec(t *testing.T, db *gorm.DB, sql string, args ...any) {
 // fingerprints and records the run row.
 func TestEngineSwapPreservesIdentity(t *testing.T) {
 	db := newRepoDB(t)
-	engine := NewEngine(db, config.OptimizationConfig{WindowDays: 30, TopNPerOrg: 50, Currency: "CNY"}, nil)
 
 	// Seed one row directly, as an earlier snapshot would have left it.
 	firstSeen := time.Now().UTC().Add(-2 * time.Hour)
@@ -104,16 +103,10 @@ func TestEngineSwapPreservesIdentity(t *testing.T) {
 		LastComputedAt:         firstSeen,
 	}).Error)
 
-	// One pass that recomputes the same condition (a drifted saving)
-	// plus one new condition.
+	// One swap that recomputes the same condition (a drifted saving)
+	// plus one new condition. The empty pass is covered separately by
+	// TestRepositorySnapshotClearsWhenEmpty.
 	ctx := context.Background()
-	emitted, err := engine.Run(ctx, TriggerTicker)
-	require.NoError(t, err)
-	// The engine reads the (empty) sibling tables, so the pass emits
-	// nothing; the swap must still delete the vanished rows and keep
-	// the run log correct. To exercise the upsert path, run the swap
-	// directly with the computed entries.
-	_ = emitted
 
 	repo := NewRepository(db)
 	require.NoError(t, repo.UpsertSnapshot(ctx, []ComputedRecommendation{seed, entry(RuleBatch, "org-1", "migrate to batch", 250)}, "CNY", time.Now().UTC(), time.Now().UTC(), TriggerAdmin))
@@ -133,6 +126,33 @@ func TestEngineSwapPreservesIdentity(t *testing.T) {
 	assert.Zero(t, count)
 	require.NoError(t, db.Model(&Recommendation{}).Where("rule = ?", RuleBatch).Count(&count).Error)
 	assert.EqualValues(t, 1, count)
+}
+
+// TestRepositorySnapshotClearsWhenEmpty covers the other half of the
+// atomic swap when a successful pass emits nothing: the previous rows
+// are vanished conditions, so all of them must be removed and the run
+// row still recorded. An empty "keep" list must not make the DELETE a
+// no-op.
+func TestRepositorySnapshotClearsWhenEmpty(t *testing.T) {
+	db := newRepoDB(t)
+	repo := NewRepository(db)
+	ctx := context.Background()
+
+	require.NoError(t, repo.UpsertSnapshot(ctx, []ComputedRecommendation{
+		entry(RuleCache, "org-1", "cache prompts", 300),
+		entry(RuleBatch, "org-2", "batch jobs", 200),
+	}, "CNY", time.Now().UTC(), time.Now().UTC(), TriggerAdmin))
+
+	started := time.Now().UTC()
+	require.NoError(t, repo.UpsertSnapshot(ctx, nil, "CNY", started, started.Add(time.Second), TriggerAdmin))
+
+	var remaining int64
+	require.NoError(t, db.Model(&Recommendation{}).Count(&remaining).Error)
+	assert.Zero(t, remaining, "a successful empty pass must clear the vanished snapshot")
+
+	var runs int64
+	require.NoError(t, db.Model(&Run{}).Where("success = ? AND recommendations_emitted = ?", true, 0).Count(&runs).Error)
+	assert.EqualValues(t, 1, runs, "the empty swap still records its run row")
 }
 
 // TestEngineRunDeterminism covers AC6: the same settled fixture yields
