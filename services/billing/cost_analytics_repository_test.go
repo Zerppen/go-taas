@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	billingv1 "github.com/go-taas/go-taas/proto/taas/billing/v1"
 	"gorm.io/gorm"
 )
 
@@ -73,6 +75,41 @@ func TestAggregateCostSingleValue(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, buckets, 1)
 	assert.Equal(t, int64(150), buckets[0].TotalCostCents)
+}
+
+func TestAggregateCostPreservesSubCentAmounts(t *testing.T) {
+	db := newBillingTestDB(t)
+	now := time.Now().Unix()
+	// Each row is 1.4 cents. Truncating per row would report 2 cents total,
+	// while the exact ledger sum is 2.8 cents and must display as 3 cents.
+	seedCostCharge(t, db, "org-a", "k1", "m1", now, 0.014, 1, 1)
+	seedCostCharge(t, db, "org-a", "k2", "m1", now, 0.014, 1, 1)
+
+	repo := NewCostAnalyticsRepository(db)
+	buckets, breakdown, err := repo.AggregateCost(context.Background(), "org-a", "model", "", now-3600, now+3600, 3600)
+	require.NoError(t, err)
+	require.Len(t, buckets, 1)
+	require.Len(t, breakdown, 1)
+	assert.Equal(t, int64(28_000), buckets[0].TotalCostMicros)
+	assert.Equal(t, int64(3), buckets[0].TotalCostCents)
+	assert.Equal(t, int64(28_000), breakdown[0].TotalCostMicros)
+	assert.Equal(t, int64(3), breakdown[0].TotalCostCents)
+}
+
+func TestCostCardsPreserveSubCentAmounts(t *testing.T) {
+	svc := newBillingTestService(t)
+	db := svc.repo.db.DB(context.Background())
+	now := time.Now().Unix()
+	seedCostCharge(t, db, "org-a", "k1", "m1", now, 0.014, 1, 1)
+	seedCostCharge(t, db, "org-a", "k2", "m1", now, 0.014, 1, 1)
+
+	resp, err := svc.GetCostAnalyticsOverview(costAdminCtx(), &billingv1.GetCostAnalyticsOverviewRequest{
+		Since: now - 3600,
+		Until: now + 3600,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(28_000), resp.Cards.TotalCostMicros)
+	assert.Equal(t, int64(3), resp.Cards.TotalCostCents)
 }
 
 func TestCostDataThrough(t *testing.T) {

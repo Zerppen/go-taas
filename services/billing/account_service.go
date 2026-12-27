@@ -60,6 +60,21 @@ func (s *Service) CreateAccount(ctx context.Context, req *billingv1.CreateAccoun
 	if err != nil {
 		return nil, err
 	}
+	// A platform administrator may name the tenant explicitly (the fleet
+	// account page has no active organization). A tenant caller may only repeat
+	// its own organization; asking for another tenant is forbidden rather than
+	// silently creating an account under the caller's org.
+	if requestedOrg := strings.TrimSpace(req.GetOrganizationId()); requestedOrg != "" {
+		if requestedOrg != orgID {
+			if !authctx.IsPlatformAdmin(ctx) {
+				return nil, apierrors.New(apierrors.CodeForbidden)
+			}
+			orgID = requestedOrg
+		}
+	}
+	if orgID == "" {
+		return nil, apierrors.New(apierrors.CodeOrganizationNotFound)
+	}
 	if err := s.checkOrg(ctx, orgID, true); err != nil {
 		return nil, err
 	}
@@ -112,8 +127,14 @@ func (s *Service) CreateAccount(ctx context.Context, req *billingv1.CreateAccoun
 	return &billingv1.CreateAccountResponse{Response: okResponse(), Account: summarizeAccount(created)}, nil
 }
 
-// ListAccounts returns the header org's accounts (0..1 rows, AC10).
+// ListAccounts returns the caller org's account (0..1 rows, AC10). The
+// platform administrator gets the fleet view instead: the organization
+// balances page and accounts page operate across tenants, so a tenant header
+// must not silently narrow that view to one account.
 func (s *Service) ListAccounts(ctx context.Context, req *billingv1.ListAccountsRequest) (*billingv1.ListAccountsResponse, error) {
+	if authctx.IsPlatformAdmin(ctx) {
+		return s.listAccountsFleet(ctx, req)
+	}
 	orgID, err := s.resolveOrg(ctx)
 	if err != nil {
 		return nil, err
@@ -138,6 +159,64 @@ func (s *Service) ListAccounts(ctx context.Context, req *billingv1.ListAccountsR
 		Response: okResponse(),
 		Accounts: accounts,
 		PageMeta: &commonv1.PageMeta{Total: int64(len(accounts)), Offset: int64(offset), Limit: clampInt32(limit)},
+	}, nil
+}
+
+// listAccountsFleet projects every billing account with its tenant metadata,
+// applies the optional organization/query filters, and paginates after
+// filtering so page_meta.total reflects the filtered fleet.
+func (s *Service) listAccountsFleet(ctx context.Context, req *billingv1.ListAccountsRequest) (*billingv1.ListAccountsResponse, error) {
+	repo, err := s.accountRepo()
+	if err != nil {
+		return nil, err
+	}
+	accounts, err := repo.ListAllAccounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	orgs, err := s.organizations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	orgByID := make(map[string]organizationRow, len(orgs))
+	for _, org := range orgs {
+		orgByID[org.ID] = org
+	}
+	orgFilter := strings.TrimSpace(req.GetOrganizationId())
+	query := strings.ToLower(strings.TrimSpace(req.GetQuery()))
+	matched := make([]*billingv1.Account, 0, len(accounts))
+	for _, account := range accounts {
+		if orgFilter != "" && account.OrganizationID != orgFilter {
+			continue
+		}
+		if query != "" {
+			org := orgByID[account.OrganizationID]
+			if !strings.Contains(strings.ToLower(account.OrganizationID), query) &&
+				!strings.Contains(strings.ToLower(org.DisplayName), query) {
+				continue
+			}
+		}
+		item := summarizeAccount(account)
+		if org, ok := orgByID[account.OrganizationID]; ok {
+			item.OrganizationName = org.DisplayName
+			item.OrganizationState = org.State
+		}
+		matched = append(matched, item)
+	}
+	offset, limit := normalizePagination(req.GetPage())
+	total := int64(len(matched))
+	var paged []*billingv1.Account
+	if offset < len(matched) && limit > 0 {
+		end := offset + limit
+		if end > len(matched) {
+			end = len(matched)
+		}
+		paged = matched[offset:end]
+	}
+	return &billingv1.ListAccountsResponse{
+		Response: okResponse(),
+		Accounts: paged,
+		PageMeta: &commonv1.PageMeta{Total: total, Offset: int64(offset), Limit: clampInt32(limit)},
 	}, nil
 }
 
@@ -1154,8 +1233,16 @@ func (s *Service) ListOrganizationBalances(ctx context.Context, req *billingv1.L
 	query := strings.ToLower(strings.TrimSpace(req.GetQuery()))
 
 	rows := make([]*billingv1.OrganizationBalance, 0, len(orgs))
+	var fundedCount, prepaidCount, prepaidTotalCents int64
 	for _, org := range orgs {
 		b := summarizeOrganizationBalance(org, byOrg[org.ID], currency)
+		if b.GetHasAccount() {
+			fundedCount++
+			if b.GetMode() == AccountModePrepaid {
+				prepaidCount++
+				prepaidTotalCents += b.GetBalanceCents()
+			}
+		}
 		if mode != "" && b.GetMode() != mode {
 			continue
 		}
@@ -1179,10 +1266,14 @@ func (s *Service) ListOrganizationBalances(ctx context.Context, req *billingv1.L
 		paged = rows[offset:end]
 	}
 	return &billingv1.ListOrganizationBalancesResponse{
-		Response: okResponse(),
-		Balances: paged,
-		PageMeta: &commonv1.PageMeta{Total: total, Offset: int64(offset), Limit: clampInt32(limit)},
-		Currency: currency,
+		Response:          okResponse(),
+		Balances:          paged,
+		PageMeta:          &commonv1.PageMeta{Total: total, Offset: int64(offset), Limit: clampInt32(limit)},
+		Currency:          currency,
+		FundedCount:       fundedCount,
+		NoAccountCount:    int64(len(orgs)) - fundedCount,
+		PrepaidCount:      prepaidCount,
+		PrepaidTotalCents: prepaidTotalCents,
 	}, nil
 }
 

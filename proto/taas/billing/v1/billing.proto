@@ -609,6 +609,11 @@ message CreateAccountRequest {
   // monthly_spend_limit_cents is the cross-mode monthly spend cap;
   // 0 = unlimited (feature #11, AD5).
   int64 monthly_spend_limit_cents = 5;
+  // organization_id lets a platform administrator create an account for a
+  // specific organization without switching the active organization. A tenant
+  // caller may leave it empty or repeat its own organization; naming another
+  // organization is forbidden.
+  string organization_id = 6;
 }
 
 message CreateAccountResponse {
@@ -618,6 +623,12 @@ message CreateAccountResponse {
 
 message ListAccountsRequest {
   taas.common.v1.PageRequest page = 1;
+  // organization_id narrows a platform administrator's fleet view. A tenant
+  // caller remains scoped to its own organization.
+  string organization_id = 2;
+  // query narrows a platform administrator's fleet view by organization name
+  // or organization id (case-insensitive substring).
+  string query = 3;
 }
 
 message ListAccountsResponse {
@@ -740,6 +751,12 @@ message Account {
   int64 spent_this_cycle_cents = 15;
   // spend_limit_usage_percent is spent / limit; 0 when unlimited.
   int32 spend_limit_usage_percent = 16;
+  // organization_name is the tenant's display name, populated on the platform
+  // fleet view so an account row is readable without a second lookup.
+  string organization_name = 17;
+  // organization_state is the tenant's lifecycle state: "active" or
+  // "disabled". Empty only when the projection is unavailable.
+  string organization_state = 18;
 }
 
 // Transaction is one append-only ledger row (AD7).
@@ -832,6 +849,13 @@ message ListOrganizationBalancesResponse {
   // currency is the platform billing currency, so the console can label a
   // tenant that has no account yet.
   string currency = 4;
+  // The following summary is computed over every organization in the fleet,
+  // not just the current page, so the console's headline strip is stable
+  // across pagination and filters.
+  int64 funded_count = 5;
+  int64 no_account_count = 6;
+  int64 prepaid_count = 7;
+  int64 prepaid_total_cents = 8;
 }
 
 // OrganizationBalance is one organization's money position.

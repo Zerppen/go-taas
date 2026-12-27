@@ -197,6 +197,30 @@ func TestFVTCostAnalyticsGet(t *testing.T) {
 	assert.EqualValues(t, float64(11302), body["code"])
 }
 
+// A known model that has historical charges but none in the selected window
+// must return an empty success rather than 11302, which is reserved for an
+// unknown value.
+func TestFVTCostAnalyticsGetKnownValueEmptyWindow(t *testing.T) {
+	env := newCostEnv(t)
+	day := time.Date(2026, 9, 24, 0, 0, 0, 0, time.UTC)
+	env.seedCostCharge(t, "org-fvt", fvtKey1, fvtModelA, day.Unix(), 1.5, 10, 20)
+
+	emptyDay := day.Add(10 * 24 * time.Hour)
+	code, body := env.call(t, "GET",
+		fmt.Sprintf("/api/v1/admin/cost/model/%s?since=%d&until=%d", fvtModelA, emptyDay.Unix(), emptyDay.Add(24*time.Hour).Unix()),
+		nil, "org-fvt")
+	require.Equal(t, 200, code, "body: %v", body)
+	cards := body["cards"].(map[string]any)
+	assert.Equal(t, "0", cards["totalCostCents"])
+	assert.Empty(t, body["series"])
+
+	code, body = env.call(t, "GET",
+		fmt.Sprintf("/api/v1/admin/cost/model/never-seen?since=%d&until=%d", emptyDay.Unix(), emptyDay.Add(24*time.Hour).Unix()),
+		nil, "org-fvt")
+	assert.NotEqual(t, 200, code)
+	assert.EqualValues(t, float64(11302), body["code"])
+}
+
 // AC10: GetCostAnalyticsOverview (user) returns only the caller's
 // organization's cost cards, breakdown and trend.
 func TestFVTCostAnalyticsOverviewUserScoped(t *testing.T) {

@@ -8,6 +8,7 @@ import {
   formatTime,
   type BillingAccount,
   type BillingTransaction,
+  type OrganizationSummary,
   type PageMeta,
 } from '../api';
 import { displayCurrencyLabel, formatMoney } from '../display';
@@ -29,15 +30,18 @@ interface TransactionsResponse {
 
 const PAGE_SIZE = 20;
 
-// modeBadge renders the prepaid/postpaid mode badge.
-function modeBadge(mode: string) {
-  return <span className={`badge ${mode}`} data-testid={`mode-badge-${mode}`}>{mode}</span>;
+// modeBadge renders the localized prepaid/postpaid mode badge.
+function modeBadge(mode: string, label: string) {
+  return <span className={`badge ${mode}`} data-testid={`mode-badge-${mode}`}>{label}</span>;
 }
 
 export default function AccountsPage() {
   const { orgId } = useOrg();
-  const { t } = useI18n();
+  const { t, tEnum } = useI18n();
   const [accounts, setAccounts] = useState<BillingAccount[]>([]);
+  const [total, setTotal] = useState(0);
+  const [offset, setOffset] = useState(0);
+  const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -49,14 +53,23 @@ export default function AccountsPage() {
   const load = useCallback(async () => {
     setError('');
     try {
-      const data = await api.get<AccountsResponse>('/api/v1/admin/billing/accounts', orgId);
+      const params = new URLSearchParams({
+        'page.offset': String(offset),
+        'page.limit': String(PAGE_SIZE),
+      });
+      if (query.trim()) params.set('query', query.trim());
+      const data = await api.get<AccountsResponse>(
+        `/api/v1/admin/billing/accounts?${params.toString()}`,
+        orgId,
+      );
       setAccounts(data.accounts || []);
+      setTotal(parseInt(data.pageMeta?.total || '0', 10) || 0);
     } catch (e) {
       setError(e instanceof Error ? e.message : t('accounts.loadFailed'));
     } finally {
       setLoading(false);
     }
-  }, [orgId, t]);
+  }, [orgId, offset, query, t]);
 
   useEffect(() => {
     setLoading(true);
@@ -80,6 +93,20 @@ export default function AccountsPage() {
       {error && <ErrorBanner message={error} />}
       <Toast message={notice} onDismiss={() => setNotice('')} testId="accounts-toast" />
 
+      <div className="toolbar" style={{ marginBottom: 14 }}>
+        <input
+          type="text"
+          data-testid="accounts-search"
+          placeholder={t('accounts.searchPlaceholder')}
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setOffset(0);
+          }}
+        />
+        <span className="muted small">{t('accounts.fleetHint')}</span>
+      </div>
+
       <div className="panel">
         {loading ? (
           <div className="loading">{t('common.loading')}</div>
@@ -91,6 +118,7 @@ export default function AccountsPage() {
           <table className="data" data-testid="accounts-table">
             <thead>
               <tr>
+                <th>{t('accounts.colOrganization')}</th>
                 <th>{t('accounts.colAccount')}</th>
                 <th>{t('accounts.colMode')}</th>
                 <th>{t('accounts.colBalance')}</th>
@@ -103,19 +131,27 @@ export default function AccountsPage() {
               {accounts.map((a) => (
                 <tr key={a.accountId} data-testid={`account-row-${a.accountId}`}>
                   <td>
-                    <strong className="mono">{a.accountId}</strong>
+                    <strong>{a.organizationName || a.organizationId}</strong>
+                    <div className="muted small mono">{a.organizationId}</div>
+                    {a.organizationState && a.organizationState !== 'active' && (
+                      <span className="badge disabled">{tEnum('state', a.organizationState)}</span>
+                    )}
                   </td>
-                  <td>{modeBadge(a.mode)}</td>
+                  <td>
+                    <strong className="mono">{a.accountId}</strong>
+                    <div className="muted small">{a.currency}</div>
+                  </td>
+                  <td>{modeBadge(a.mode, tEnum('state', a.mode))}</td>
                   <td>
                     {a.mode === 'prepaid' ? (
                       <span data-testid={`account-balance-${a.accountId}`}>
-                        {formatMoney(a.balanceCents)}
+                        {formatMoney(a.balanceCents, a.currency)}
                       </span>
                     ) : (
                       <span>
-                        {formatMoney(a.usedThisCycleCents)} /{' '}
+                        {formatMoney(a.usedThisCycleCents, a.currency)} /{' '}
                         {Number(a.monthlyQuotaCents) > 0
-                          ? formatMoney(a.monthlyQuotaCents)
+                          ? formatMoney(a.monthlyQuotaCents, a.currency)
                           : t('common.unlimited')}
                         {Number(a.monthlyQuotaCents) > 0 && (
                           <progress
@@ -173,6 +209,9 @@ export default function AccountsPage() {
             </tbody>
           </table>
         )}
+        {total > PAGE_SIZE && (
+          <Pagination offset={offset} limit={PAGE_SIZE} total={total} onPageChange={setOffset} />
+        )}
       </div>
 
       {creating && (
@@ -188,7 +227,7 @@ export default function AccountsPage() {
       )}
       {rechargeFor && (
         <RechargeDialog
-          orgId={orgId}
+          orgId={rechargeFor.organizationId}
           account={rechargeFor}
           onClose={() => setRechargeFor(null)}
           onDone={(name) => {
@@ -200,7 +239,7 @@ export default function AccountsPage() {
       )}
       {quotaFor && (
         <QuotaDialog
-          orgId={orgId}
+          orgId={quotaFor.organizationId}
           account={quotaFor}
           onClose={() => setQuotaFor(null)}
           onDone={(name) => {
@@ -212,7 +251,7 @@ export default function AccountsPage() {
       )}
       {detail && (
         <AccountDetailDialog
-          orgId={orgId}
+          orgId={detail.organizationId}
           account={detail}
           onClose={() => setDetail(null)}
         />
@@ -231,7 +270,9 @@ function CreateAccountDialog({
   onClose: () => void;
   onCreated: (name: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, tEnum } = useI18n();
+  const [organizations, setOrganizations] = useState<OrganizationSummary[]>([]);
+  const [organizationId, setOrganizationId] = useState(orgId || '');
   const [mode, setMode] = useState('prepaid');
   const [initialBalance, setInitialBalance] = useState('');
   const [quota, setQuota] = useState('');
@@ -240,11 +281,42 @@ function CreateAccountDialog({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    let active = true;
+    api
+      .get<{ organizations?: OrganizationSummary[] }>(
+        '/api/v1/admin/tenancy/organizations?page.limit=100&state=active',
+        orgId,
+      )
+      .then((data) => {
+        if (!active) return;
+        const rows = data.organizations || [];
+        setOrganizations(rows);
+        setOrganizationId((current) => {
+          if (current && rows.some((row) => row.organizationId === current)) return current;
+          const fallback = orgId && rows.some((row) => row.organizationId === orgId)
+            ? orgId
+            : rows[0]?.organizationId || '';
+          return fallback;
+        });
+      })
+      .catch(() => {
+        // The create form can still submit an explicitly typed organization id.
+      });
+    return () => { active = false; };
+  }, [orgId]);
+
   const submit = async () => {
     setBusy(true);
     setError('');
     try {
+      if (!organizationId.trim()) {
+        setError(t('accounts.organizationRequired'));
+        setBusy(false);
+        return;
+      }
       const body: Record<string, unknown> = {
+        organizationId: organizationId.trim(),
         mode,
         overdrawPolicy: policy,
       };
@@ -262,7 +334,7 @@ function CreateAccountDialog({
         orgId,
         body,
       );
-      onCreated(res.account?.accountId || orgId);
+      onCreated(res.account?.accountId || organizationId);
     } catch (e) {
       setError(e instanceof Error ? e.message : t('accounts.createFailed'));
     } finally {
@@ -274,14 +346,31 @@ function CreateAccountDialog({
     <Dialog title={t('accounts.createTitle')} onClose={onClose} testId="create-account-dialog">
       {error && <ErrorBanner message={error} />}
       <label>
+        {t('accounts.fieldOrganization')}
+        <select
+          value={organizationId}
+          data-testid="create-organization-select"
+          onChange={(e) => setOrganizationId(e.target.value)}
+        >
+          {organizations.length === 0 && (
+            <option value={organizationId}>{organizationId || t('accounts.selectOrganization')}</option>
+          )}
+          {organizations.map((org) => (
+            <option key={org.organizationId} value={org.organizationId}>
+              {org.displayName} — {org.organizationId}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
         {t('accounts.fieldMode')}
         <select
           value={mode}
           data-testid="create-mode-select"
           onChange={(e) => setMode(e.target.value)}
         >
-          <option value="prepaid">prepaid</option>
-          <option value="postpaid">postpaid</option>
+          <option value="prepaid">{tEnum('state', 'prepaid')}</option>
+          <option value="postpaid">{tEnum('state', 'postpaid')}</option>
         </select>
       </label>
       {mode === 'prepaid' ? (
@@ -318,8 +407,8 @@ function CreateAccountDialog({
               data-testid="create-policy-select"
               onChange={(e) => setPolicy(e.target.value)}
             >
-              <option value="block">block</option>
-              <option value="warn">warn</option>
+              <option value="block">{tEnum('state', 'block')}</option>
+              <option value="warn">{tEnum('state', 'warn')}</option>
             </select>
           </label>
         </>
@@ -452,7 +541,7 @@ function QuotaDialog({
   onClose: () => void;
   onDone: (name: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, tEnum } = useI18n();
   const [mode, setMode] = useState(account.mode);
   const [quota, setQuota] = useState(
     Number(account.monthlyQuotaCents) > 0
@@ -490,8 +579,8 @@ function QuotaDialog({
           data-testid="quota-mode-select"
           onChange={(e) => setMode(e.target.value)}
         >
-          <option value="prepaid">prepaid</option>
-          <option value="postpaid">postpaid</option>
+          <option value="prepaid">{tEnum('state', 'prepaid')}</option>
+          <option value="postpaid">{tEnum('state', 'postpaid')}</option>
         </select>
       </label>
       <label>
@@ -512,8 +601,8 @@ function QuotaDialog({
           data-testid="quota-policy-select"
           onChange={(e) => setPolicy(e.target.value)}
         >
-          <option value="block">block</option>
-          <option value="warn">warn</option>
+          <option value="block">{tEnum('state', 'block')}</option>
+          <option value="warn">{tEnum('state', 'warn')}</option>
         </select>
       </label>
       <div className="dialog-actions">
@@ -539,7 +628,7 @@ function AccountDetailDialog({
   account: BillingAccount;
   onClose: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, tEnum } = useI18n();
   const [transactions, setTransactions] = useState<BillingTransaction[]>([]);
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
@@ -596,26 +685,26 @@ function AccountDetailDialog({
       <div className="detail-grid">
         <div>
           <div className="muted">{t('accounts.fieldMode')}</div>
-          <div>{modeBadge(account.mode)}</div>
+          <div>{modeBadge(account.mode, tEnum('state', account.mode))}</div>
         </div>
         <div>
           <div className="muted">{t('accounts.balance')}</div>
           <div data-testid="detail-balance">
-            {formatMoney(account.balanceCents)}
+            {formatMoney(account.balanceCents, account.currency)}
           </div>
         </div>
         <div>
           <div className="muted">{t('accounts.monthlyQuota')}</div>
           <div data-testid="detail-quota">
             {Number(account.monthlyQuotaCents) > 0
-              ? formatMoney(account.monthlyQuotaCents)
+              ? formatMoney(account.monthlyQuotaCents, account.currency)
               : t('common.unlimited')}
           </div>
         </div>
         <div>
           <div className="muted">{t('accounts.usedThisCycle')}</div>
           <div data-testid="detail-used">
-            {formatMoney(account.usedThisCycleCents)}
+            {formatMoney(account.usedThisCycleCents, account.currency)}
           </div>
         </div>
         <div>

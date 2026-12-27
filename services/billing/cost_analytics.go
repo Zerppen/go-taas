@@ -148,9 +148,18 @@ func (s *Service) GetCostAnalytics(ctx context.Context, req *billingv1.GetCostAn
 	if err != nil {
 		return nil, err
 	}
-	// An unknown dimension value returns 11302 (AD2).
+	// A known dimension value with no charges in the selected window is a
+	// legitimate empty result (the UI may have changed the range or timezone).
+	// Only a value with no historical charges in the caller's scope is unknown
+	// and returns 11302 (AD2).
 	if len(buckets) == 0 {
-		return nil, apierrors.New(apierrors.CodeCostDimensionValueNotFound)
+		exists, err := repo.HasHistoricalCharge(ctx, orgFilter, dimension, value)
+		if err != nil {
+			return nil, err
+		}
+		if !exists {
+			return nil, apierrors.New(apierrors.CodeCostDimensionValueNotFound)
+		}
 	}
 
 	cards := buildCostCards(buckets, nil, watermark)
@@ -222,11 +231,11 @@ func (s *Service) dimensionName(dimension, value string) string {
 func buildCostCards(buckets []CostBucketRow, breakdown []CostBreakdownAggRow, watermark int64) *billingv1.CostAnalyticsCard {
 	card := &billingv1.CostAnalyticsCard{DataThrough: watermark}
 	for _, b := range buckets {
-		card.TotalCostCents += b.TotalCostCents
 		card.TotalCostMicros += b.TotalCostMicros
 		card.TotalTokens += b.TotalTokens
 		card.RequestCount += b.RequestCount
 	}
+	card.TotalCostCents = costCents(card.TotalCostMicros)
 	if len(breakdown) > 0 {
 		card.TopDimensionValue = breakdown[0].DimensionValue
 	}

@@ -1480,6 +1480,10 @@ export interface BillingAccount {
   monthlySpendLimitCents?: string;
   spentThisCycleCents?: string;
   spendLimitUsagePercent?: number;
+  // organizationName/organizationState are populated on the platform fleet
+  // view so an account row identifies its tenant without another lookup.
+  organizationName?: string;
+  organizationState?: string;
 }
 
 export interface BillingTransaction {
@@ -1522,6 +1526,11 @@ export interface ListOrganizationBalancesResponse {
   balances?: OrganizationBalance[];
   pageMeta?: PageMeta;
   currency?: string;
+  // Fleet-wide headline counts; they ignore pagination and table filters.
+  fundedCount?: string;
+  noAccountCount?: string;
+  prepaidCount?: string;
+  prepaidTotalCents?: string;
 }
 
 export interface RechargeOrganizationResponse {
