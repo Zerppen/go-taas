@@ -292,7 +292,38 @@ func (s *Service) UpdateAccount(ctx context.Context, req *billingv1.UpdateAccoun
 	if err != nil {
 		return nil, err
 	}
-	updated, err := repo.UpdateAccount(ctx, account, mode, req.GetMonthlyQuotaCents(), strings.TrimSpace(req.GetOverdrawPolicy()), req.GetMonthlySpendLimitCents())
+	autoEnabled := account.AutoRechargeEnabled
+	if req.AutoRechargeEnabled != nil {
+		autoEnabled = req.GetAutoRechargeEnabled()
+	}
+	autoThreshold := account.AutoRechargeThresholdCents
+	if req.AutoRechargeThresholdCents != nil {
+		autoThreshold = req.GetAutoRechargeThresholdCents()
+	}
+	autoTopup := account.AutoRechargeTopupCents
+	if req.AutoRechargeTopupCents != nil {
+		autoTopup = req.GetAutoRechargeTopupCents()
+	}
+	autoCap := account.AutoRechargeDailyCapCents
+	if req.AutoRechargeDailyCapCents != nil {
+		autoCap = req.GetAutoRechargeDailyCapCents()
+	}
+	if autoThreshold < 0 || autoTopup < 0 || autoCap < 0 {
+		return nil, apierrors.New(apierrors.CodeAutoRechargeInvalid)
+	}
+	if autoEnabled && (mode != AccountModePrepaid || autoTopup <= 0) {
+		return nil, apierrors.New(apierrors.CodeAutoRechargeInvalid)
+	}
+	updated, err := repo.UpdateAccount(ctx, account, AccountUpdate{
+		Mode:                       mode,
+		QuotaCents:                 req.GetMonthlyQuotaCents(),
+		Policy:                     strings.TrimSpace(req.GetOverdrawPolicy()),
+		SpendLimitCents:            req.GetMonthlySpendLimitCents(),
+		AutoRechargeEnabled:        autoEnabled,
+		AutoRechargeThresholdCents: autoThreshold,
+		AutoRechargeTopupCents:     autoTopup,
+		AutoRechargeDailyCapCents:  autoCap,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -1096,22 +1127,26 @@ func summarizeAccount(a *Account) *billingv1.Account {
 		spendUsage = clampInt32(int(a.SpentThisCycleCents * 100 / a.MonthlySpendLimitCents))
 	}
 	return &billingv1.Account{
-		AccountId:              a.ID,
-		OrganizationId:         a.OrganizationID,
-		Mode:                   a.Mode,
-		BalanceCents:           a.BalanceCents,
-		MonthlyQuotaCents:      a.MonthlyQuotaCents,
-		UsedThisCycleCents:     a.UsedThisCycleCents,
-		CycleStartedAt:         a.CycleStartedAt,
-		OverdrawPolicy:         a.OverdrawPolicy,
-		Currency:               a.Currency,
-		RemainingCents:         remaining,
-		QuotaUsagePercent:      usage,
-		CreatedAt:              a.CreatedAt.Unix(),
-		UpdatedAt:              a.UpdatedAt.Unix(),
-		MonthlySpendLimitCents: a.MonthlySpendLimitCents,
-		SpentThisCycleCents:    a.SpentThisCycleCents,
-		SpendLimitUsagePercent: spendUsage,
+		AccountId:                  a.ID,
+		OrganizationId:             a.OrganizationID,
+		Mode:                       a.Mode,
+		BalanceCents:               a.BalanceCents,
+		MonthlyQuotaCents:          a.MonthlyQuotaCents,
+		UsedThisCycleCents:         a.UsedThisCycleCents,
+		CycleStartedAt:             a.CycleStartedAt,
+		OverdrawPolicy:             a.OverdrawPolicy,
+		Currency:                   a.Currency,
+		RemainingCents:             remaining,
+		QuotaUsagePercent:          usage,
+		CreatedAt:                  a.CreatedAt.Unix(),
+		UpdatedAt:                  a.UpdatedAt.Unix(),
+		MonthlySpendLimitCents:     a.MonthlySpendLimitCents,
+		SpentThisCycleCents:        a.SpentThisCycleCents,
+		SpendLimitUsagePercent:     spendUsage,
+		AutoRechargeEnabled:        a.AutoRechargeEnabled,
+		AutoRechargeThresholdCents: a.AutoRechargeThresholdCents,
+		AutoRechargeTopupCents:     a.AutoRechargeTopupCents,
+		AutoRechargeDailyCapCents:  a.AutoRechargeDailyCapCents,
 	}
 }
 

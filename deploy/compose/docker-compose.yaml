@@ -186,6 +186,10 @@ services:
       # Feature-25: the billing-reports runners. The generator picks up
       # pending reports and renders their CSV; the schedule runner
       # materializes due schedules into pending report runs.
+      # Feature-14: the mock payment channel is a development/demo adapter.
+      # It is disabled unless explicitly enabled; local compose enables it so
+      # the console demo and e2e payment flow work.
+      CONFIG_BILLING_PAYMENT_MOCKENABLED: ${BILLING_PAYMENT_MOCK_ENABLED:-true}
       CONFIG_BILLING_REPORTS_ENABLED: "true"
       CONFIG_BILLING_REPORTS_GENERATORINTERVAL: ${BILLING_REPORTS_GENERATOR_INTERVAL:-5s}
       CONFIG_BILLING_REPORTS_SCHEDULEINTERVAL: ${BILLING_REPORTS_SCHEDULE_INTERVAL:-1m}

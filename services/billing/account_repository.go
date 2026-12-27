@@ -122,18 +122,36 @@ func (r *AccountRepository) CreateAccount(ctx context.Context, account *Account,
 	return account, opening, nil
 }
 
-// UpdateAccount replaces the mode, quota and overdraw policy fields
-// (AD12), version-guarded.
-func (r *AccountRepository) UpdateAccount(ctx context.Context, account *Account, mode string, quotaCents int64, policy string, spendLimitCents int64) (*Account, error) {
+// AccountUpdate is the full replacement of an account's editable fields,
+// version-guarded. Auto-recharge fields are merged from the request or the
+// stored account, then written with the rest.
+type AccountUpdate struct {
+	Mode                       string
+	QuotaCents                 int64
+	Policy                     string
+	SpendLimitCents            int64
+	AutoRechargeEnabled        bool
+	AutoRechargeThresholdCents int64
+	AutoRechargeTopupCents     int64
+	AutoRechargeDailyCapCents  int64
+}
+
+// UpdateAccount replaces the mode, quota, spend-limit and auto-recharge
+// fields (AD12), version-guarded.
+func (r *AccountRepository) UpdateAccount(ctx context.Context, account *Account, upd AccountUpdate) (*Account, error) {
 	result := r.DB(ctx).Model(&Account{}).
 		Where("id = ? AND version = ?", account.ID, account.Version).
 		Updates(map[string]interface{}{
-			"mode":                      mode,
-			"monthly_quota_cents":       quotaCents,
-			"overdraw_policy":           policy,
-			"monthly_spend_limit_cents": spendLimitCents,
-			"version":                   account.Version + 1,
-			"updated_at":                time.Now().UTC(),
+			"mode":                          upd.Mode,
+			"monthly_quota_cents":           upd.QuotaCents,
+			"overdraw_policy":               upd.Policy,
+			"monthly_spend_limit_cents":     upd.SpendLimitCents,
+			"auto_recharge_enabled":         upd.AutoRechargeEnabled,
+			"auto_recharge_threshold_cents": upd.AutoRechargeThresholdCents,
+			"auto_recharge_topup_cents":     upd.AutoRechargeTopupCents,
+			"auto_recharge_daily_cap_cents": upd.AutoRechargeDailyCapCents,
+			"version":                       account.Version + 1,
+			"updated_at":                    time.Now().UTC(),
 		})
 	if result.Error != nil {
 		return nil, apierrors.Wrap(apierrors.CodeInternal, result.Error, "billing: account update failed")
@@ -161,8 +179,8 @@ type MoneyMovement struct {
 func (r *AccountRepository) Recharge(ctx context.Context, account *Account, amountCents int64, idempotencyKey string, movement MoneyMovement, txType string) (*Account, *Transaction, error) {
 	var out *Transaction
 	var updated *Account
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		txCtx := context.WithValue(ctx, database.TxKey{}, tx)
+	err := database.NewManager(r.db).WithinTx(ctx, func(txCtx context.Context) error {
+		tx := r.DB(txCtx)
 		// Idempotency lookup: a replayed key must converge.
 		var existing Transaction
 		err := tx.Where("idempotency_key = ?", idempotencyKey).First(&existing).Error
@@ -472,6 +490,20 @@ func (r *AccountRepository) AutoRechargeCandidates(ctx context.Context) ([]*Acco
 		return nil, err
 	}
 	return rows, nil
+}
+
+// AutoRechargedSinceCents sums auto-recharge credits for one account since
+// a timestamp (UTC). It is the daily-cap query for the auto-recharge runner.
+func (r *AccountRepository) AutoRechargedSinceCents(ctx context.Context, accountID string, since time.Time) (int64, error) {
+	var total int64
+	err := r.DB(ctx).Model(&Transaction{}).
+		Where("account_id = ? AND source = ? AND type = ? AND created_at >= ?",
+			accountID, SourceAutoRecharge, TransactionTypeRecharge, since).
+		Select("COALESCE(SUM(amount_cents), 0)").Scan(&total).Error
+	if err != nil {
+		return 0, err
+	}
+	return total, nil
 }
 
 // ListAllAccounts returns every billing account, newest first. It is the

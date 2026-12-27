@@ -261,6 +261,24 @@ service BillingService {
     option (google.api.http) = {get: "/api/v1/admin/billing/invoices/{invoice_id}:download"};
   }
 
+  // MarkInvoicePaid settles an issued invoice (idempotent).
+  // Admin-surface API: served under /api/v1/admin.
+  rpc MarkInvoicePaid(MarkInvoicePaidRequest) returns (MarkInvoicePaidResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/admin/billing/invoices/{invoice_id}:mark-paid"
+      body: "*"
+    };
+  }
+
+  // VoidInvoice cancels an issued invoice (idempotent).
+  // Admin-surface API: served under /api/v1/admin.
+  rpc VoidInvoice(VoidInvoiceRequest) returns (VoidInvoiceResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/admin/billing/invoices/{invoice_id}:void"
+      body: "*"
+    };
+  }
+
   // ---- Billing reports & CSV export (feature-25) ----
   //
   // The billing-report RPCs are dual-bound: the user binding is
@@ -657,6 +675,19 @@ message UpdateAccountRequest {
   // monthly_spend_limit_cents is the cross-mode monthly spend cap;
   // 0 = unlimited (feature #11, AD5).
   int64 monthly_spend_limit_cents = 5;
+  // auto_recharge_* configure the per-account auto-recharge rule
+  // (prepaid only). Omitted fields keep their stored value, so an update
+  // that only edits the quota does not silently reset auto-recharge.
+  optional bool auto_recharge_enabled = 6;
+  // auto_recharge_threshold_cents is the balance floor that triggers a
+  // top-up; 0 is allowed (top up whenever the balance goes negative).
+  optional int64 auto_recharge_threshold_cents = 7;
+  // auto_recharge_topup_cents is the amount of each top-up; must be > 0
+  // when auto-recharge is enabled.
+  optional int64 auto_recharge_topup_cents = 8;
+  // auto_recharge_daily_cap_cents bounds the total auto-recharge per UTC
+  // day; 0 = unlimited.
+  optional int64 auto_recharge_daily_cap_cents = 9;
 }
 
 message UpdateAccountResponse {
@@ -757,6 +788,16 @@ message Account {
   // organization_state is the tenant's lifecycle state: "active" or
   // "disabled". Empty only when the projection is unavailable.
   string organization_state = 18;
+  // auto_recharge_enabled toggles the per-account auto-recharge rule.
+  bool auto_recharge_enabled = 19;
+  // auto_recharge_threshold_cents is the balance floor that triggers a
+  // top-up.
+  int64 auto_recharge_threshold_cents = 20;
+  // auto_recharge_topup_cents is the amount of each automatic top-up.
+  int64 auto_recharge_topup_cents = 21;
+  // auto_recharge_daily_cap_cents bounds the total auto-recharge per UTC
+  // day; 0 = unlimited.
+  int64 auto_recharge_daily_cap_cents = 22;
 }
 
 // Transaction is one append-only ledger row (AD7).
@@ -1014,7 +1055,7 @@ message Invoice {
   int64 period_end = 5;
   int64 total_cents = 6;
   string currency = 7;
-  string status = 8; // issued | paid
+  string status = 8; // issued | paid | void
   int64 issued_at = 9;
   int64 paid_at = 10;
 }
@@ -1052,6 +1093,20 @@ message DownloadInvoiceResponse {
   // content is a presentable JSON/HTML rendering of the invoice.
   string content = 2;
   string content_type = 3;
+}
+message MarkInvoicePaidRequest {
+  string invoice_id = 1;
+}
+message MarkInvoicePaidResponse {
+  taas.common.v1.Response response = 1;
+  Invoice invoice = 2;
+}
+message VoidInvoiceRequest {
+  string invoice_id = 1;
+}
+message VoidInvoiceResponse {
+  taas.common.v1.Response response = 1;
+  Invoice invoice = 2;
 }
 
 // ---- Billing reports & CSV export (feature-25) ----

@@ -9,9 +9,9 @@ import (
 	billingv1 "github.com/go-taas/go-taas/proto/taas/billing/v1"
 	commonv1 "github.com/go-taas/go-taas/proto/taas/common/v1"
 
+	"github.com/go-taas/go-taas/pkg/database"
 	apierrors "github.com/go-taas/go-taas/pkg/errors"
 	"github.com/go-taas/go-taas/pkg/server"
-	"github.com/go-taas/go-taas/services/webhook"
 )
 
 // paymentRepository lazily wires and returns the payment repository.
@@ -127,6 +127,17 @@ func (s *Service) CreatePaymentIntent(ctx context.Context, req *billingv1.Create
 	if key == "" {
 		return nil, apierrors.New(apierrors.CodePaymentIntentInvalid)
 	}
+	payRepo, err := s.paymentRepository()
+	if err != nil {
+		return nil, err
+	}
+	channelRow, err := payRepo.FindChannel(ctx, channel)
+	if err != nil {
+		return nil, err
+	}
+	if channelRow == nil || !channelRow.Enabled || (channelRow.Type == "mock" && !s.mockPaymentsEnabled()) {
+		return nil, apierrors.New(apierrors.CodePaymentChannelInvalid)
+	}
 	accountRepo, err := s.accountRepository()
 	if err != nil {
 		return nil, err
@@ -141,10 +152,9 @@ func (s *Service) CreatePaymentIntent(ctx context.Context, req *billingv1.Create
 	if account.Mode != AccountModePrepaid {
 		return nil, apierrors.New(apierrors.CodePaymentIntentInvalid)
 	}
-	payRepo, err := s.paymentRepository()
-	if err != nil {
-		return nil, err
-	}
+	// Idempotent replay: the same key returns the original intent when the
+	// request matches, and is rejected when it tries to reuse the key for a
+	// different payment. The unique index closes the concurrent-create race.
 	intent := &PaymentIntent{
 		AccountID:      account.ID,
 		AmountCents:    amount,
@@ -152,7 +162,15 @@ func (s *Service) CreatePaymentIntent(ctx context.Context, req *billingv1.Create
 		IdempotencyKey: key,
 		Reference:      strings.TrimSpace(req.GetReference()),
 	}
+	if existing, err := payRepo.FindIntentByIdempotencyKey(ctx, key); err != nil {
+		return nil, err
+	} else if existing != nil {
+		return replayIntent(existing, intent)
+	}
 	if err := payRepo.CreateIntent(ctx, intent); err != nil {
+		if existing, lookupErr := payRepo.FindIntentByIdempotencyKey(ctx, key); lookupErr == nil && existing != nil {
+			return replayIntent(existing, intent)
+		}
 		return nil, err
 	}
 	return &billingv1.CreatePaymentIntentResponse{
@@ -161,22 +179,48 @@ func (s *Service) CreatePaymentIntent(ctx context.Context, req *billingv1.Create
 	}, nil
 }
 
+// replayIntent returns the existing intent for an idempotent create, or
+// rejects a key reused with different parameters.
+func replayIntent(existing, requested *PaymentIntent) (*billingv1.CreatePaymentIntentResponse, error) {
+	if existing.AccountID != requested.AccountID ||
+		existing.AmountCents != requested.AmountCents ||
+		existing.Channel != requested.Channel ||
+		existing.Reference != requested.Reference {
+		return nil, apierrors.New(apierrors.CodePaymentIntentInvalid)
+	}
+	return &billingv1.CreatePaymentIntentResponse{
+		Response: okResponse(),
+		Intent:   summarizeIntent(existing),
+	}, nil
+}
+
 // PayPaymentIntent completes a payment intent via the mock channel and
-// credits the account exactly once (feature-14 FR1.3, AC2).
+// credits the account exactly once (feature-14 FR1.3, AC2). The status
+// transition and the ledger credit share one database transaction.
 func (s *Service) PayPaymentIntent(ctx context.Context, req *billingv1.PayPaymentIntentRequest) (*billingv1.PayPaymentIntentResponse, error) {
+	return s.payPaymentIntent(ctx, req.GetIntentId(), MoneyMovement{Source: SourcePayment})
+}
+
+// payPaymentIntent is the shared payment implementation. The movement source
+// distinguishes a console/API payment from an auto-recharge top-up.
+func (s *Service) payPaymentIntent(ctx context.Context, intentID string, movement MoneyMovement) (*billingv1.PayPaymentIntentResponse, error) {
 	payRepo, err := s.paymentRepository()
 	if err != nil {
 		return nil, err
 	}
-	intent, err := payRepo.FindIntentByID(ctx, req.GetIntentId())
+	intent, err := payRepo.FindIntentByID(ctx, intentID)
 	if err != nil {
 		return nil, err
 	}
 	if intent == nil {
 		return nil, apierrors.New(apierrors.CodePaymentIntentInvalid)
 	}
-	if intent.Status == IntentStatusPaid {
-		return &billingv1.PayPaymentIntentResponse{Response: okResponse(), Intent: summarizeIntent(intent)}, nil
+	channel, err := payRepo.FindChannel(ctx, intent.Channel)
+	if err != nil {
+		return nil, err
+	}
+	if channel == nil || !channel.Enabled || channel.Type != "mock" || !s.mockPaymentsEnabled() {
+		return nil, apierrors.New(apierrors.CodePaymentChannelInvalid)
 	}
 	accountRepo, err := s.accountRepository()
 	if err != nil {
@@ -189,35 +233,29 @@ func (s *Service) PayPaymentIntent(ctx context.Context, req *billingv1.PayPaymen
 	if account == nil {
 		return nil, apierrors.New(apierrors.CodeAccountNotFound)
 	}
-	// Mark paid and credit the account (idempotent via the intent guard
-	// and the recharge idempotency key).
-	paid, err := payRepo.MarkIntentPaid(ctx, intent, account, intent.AmountCents)
+	if movement.Note == "" {
+		movement.Note = "payment intent " + intent.ID
+	}
+	var paid *PaymentIntent
+	err = database.NewManager(payRepo.db).WithinTx(ctx, func(txCtx context.Context) error {
+		var txErr error
+		paid, _, txErr = payRepo.MarkIntentPaidAtomic(txCtx, intent)
+		if txErr != nil {
+			return txErr
+		}
+		// Credit with a payment-scoped idempotency key. Running it for a
+		// replay converges on the existing ledger row; running it inside the
+		// same transaction means a crash can never leave a paid intent
+		// without its credit.
+		_, _, txErr = accountRepo.Recharge(txCtx, account, intent.AmountCents,
+			"payment:"+intent.ID, movement, TransactionTypeRecharge)
+		return txErr
+	})
 	if err != nil {
 		return nil, err
 	}
-	// Credit the account via the recharge path with a payment-scoped key.
-	_, _, err = accountRepo.Recharge(ctx, account, intent.AmountCents,
-		"payment:"+intent.ID,
-		MoneyMovement{Note: "payment intent " + intent.ID, Source: SourcePayment},
-		TransactionTypeRecharge)
-	if err != nil {
-		return nil, err
-	}
-	// Feature #23 (AD10): publish the billing.invoice_paid webhook event
-	// best-effort.
-	s.publishWebhookEvent(ctx, account.OrganizationID, webhook.EventInvoicePaid, "pay-"+intent.ID,
-		map[string]any{
-			"intent_id":       intent.ID,
-			"organization_id": account.OrganizationID,
-			"amount_cents":    intent.AmountCents,
-		})
-	// Feature #26 (AD9): publish the same event to notification.events.
-	s.publishNotificationEvent(ctx, account.OrganizationID, webhook.EventInvoicePaid, "pay-"+intent.ID,
-		map[string]any{
-			"intent_id":       intent.ID,
-			"organization_id": account.OrganizationID,
-			"amount_cents":    intent.AmountCents,
-		})
+	// billing.invoice_paid is reserved for an invoice transitioning to paid;
+	// a prepaid top-up is not an invoice, so it publishes no invoice event.
 	return &billingv1.PayPaymentIntentResponse{Response: okResponse(), Intent: summarizeIntent(paid)}, nil
 }
 

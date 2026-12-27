@@ -274,6 +274,10 @@ type BillingConfig struct {
 	CycleReset BillingCycleResetConfig `mapstructure:"cycleReset"`
 	// AutoRecharge configures the feature-14 auto-recharge runner.
 	AutoRecharge BillingAutoRechargeConfig `mapstructure:"autoRecharge"`
+	// Payment configures the payment subsystem. The built-in mock channel
+	// is a development/demo adapter: it is only seeded and only accepted
+	// by the payment path when MockEnabled is explicitly true.
+	Payment BillingPaymentConfig `mapstructure:"payment"`
 	// Reports configures the feature-25 billing-reports runners.
 	Reports BillingReportsConfig `mapstructure:"reports"`
 	// Forecast configures the feature-36 usage & cost forecasting.
@@ -328,6 +332,15 @@ type BillingReportsConfig struct {
 	GeneratorInterval time.Duration `mapstructure:"generatorInterval"`
 	// ScheduleInterval is the schedule runner's tick interval.
 	ScheduleInterval time.Duration `mapstructure:"scheduleInterval"`
+}
+
+// BillingPaymentConfig holds payment-subsystem settings.
+type BillingPaymentConfig struct {
+	// MockEnabled enables the built-in mock payment channel. It is off by
+	// default: in production real PSP adapters replace it, and a mock
+	// channel that credits a balance on a bare POST would be a free-money
+	// path. Compose/e2e set it true explicitly.
+	MockEnabled bool `mapstructure:"mockEnabled"`
 }
 
 // BillingAutoRechargeConfig holds the auto-recharge runner settings

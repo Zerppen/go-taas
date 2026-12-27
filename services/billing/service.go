@@ -438,8 +438,20 @@ func (s *Service) Migrate(ctx context.Context) error {
 	if err := db.WithContext(ctx).AutoMigrate(&PriceEntry{}, &UsageLine{}, &ChargeRecord{}, &Account{}, &Transaction{}, &PaymentChannel{}, &PaymentIntent{}, &Invoice{}, &Report{}, &ReportSchedule{}); err != nil {
 		return err
 	}
-	// Seed the mock payment channel (feature-14 AD1).
+	// Seed the mock payment channel (feature-14 AD1) only when the mock
+	// adapter is explicitly enabled. A first boot in production must not
+	// bring up a channel that credits balances on a bare HTTP POST.
+	if !s.mockPaymentsEnabled() {
+		return nil
+	}
 	return NewPaymentRepository(db).SeedMockChannel(ctx)
+}
+
+// mockPaymentsEnabled reports whether the built-in mock payment channel is
+// allowed. A nil configuration (unit tests) is treated as disabled.
+func (s *Service) mockPaymentsEnabled() bool {
+	cfg := config.GetConfig()
+	return cfg != nil && cfg.Billing.Payment.MockEnabled
 }
 
 // gormDB resolves the *gorm.DB from the wired repository or the shared

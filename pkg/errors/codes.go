@@ -228,6 +228,7 @@ const (
 	CodePaymentIntentInvalid  Code = 10512 // PAYMENT_INTENT_INVALID
 	CodeInvoiceNotFound       Code = 10513 // INVOICE_NOT_FOUND
 	CodeAutoRechargeInvalid   Code = 10514 // AUTO_RECHARGE_INVALID
+	CodeInvoiceInvalid        Code = 10515 // INVOICE_INVALID
 )
 
 // audit module error codes.

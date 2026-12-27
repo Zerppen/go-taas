@@ -132,6 +132,20 @@ func (r *PaymentRepository) FindIntentByID(ctx context.Context, id string) (*Pay
 	return &row, nil
 }
 
+// FindIntentByIdempotencyKey returns the intent created for a replay key,
+// nil when the key is unused.
+func (r *PaymentRepository) FindIntentByIdempotencyKey(ctx context.Context, key string) (*PaymentIntent, error) {
+	var row PaymentIntent
+	err := r.DB(ctx).Where("idempotency_key = ?", key).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
 // ListIntents returns payment intents, newest first, filtered by
 // account and status.
 func (r *PaymentRepository) ListIntents(ctx context.Context, accountID, status string, offset, limit int) ([]*PaymentIntent, int64, error) {
@@ -153,38 +167,63 @@ func (r *PaymentRepository) ListIntents(ctx context.Context, accountID, status s
 	return rows, total, nil
 }
 
-// MarkIntentPaid marks an intent paid and credits the account exactly
-// once (feature-14 AD2): the intent status guard plus the recharge
-// idempotency key make a retried callback a no-op.
+// MarkIntentPaid atomically moves a pending intent to paid. It returns the
+// current row and whether this call performed the transition; a concurrent
+// or retried callback that finds the intent already paid returns paid=true
+// with the row and does not transition it again. The caller must run this
+// inside the same transaction that credits the account so a paid intent and
+// its ledger credit commit or roll back together.
 func (r *PaymentRepository) MarkIntentPaid(ctx context.Context, intent *PaymentIntent, _ *Account, _ int64) (*PaymentIntent, error) {
-	if intent.Status == IntentStatusPaid {
-		// Already paid: idempotent no-op.
+	_, paid, err := r.MarkIntentPaidAtomic(ctx, intent)
+	if err != nil {
+		return nil, err
+	}
+	if !paid {
 		return intent, nil
 	}
-	now := time.Now().UTC()
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Guard: only a pending intent may be paid.
-		var current PaymentIntent
-		if err := tx.Where("id = ? AND status = ?", intent.ID, IntentStatusPending).First(&current).Error; err != nil {
+	return intent, nil
+}
+
+// MarkIntentPaidAtomic is MarkIntentPaid with the transition result exposed.
+// paid reports whether this call changed the row from pending to paid.
+func (r *PaymentRepository) MarkIntentPaidAtomic(ctx context.Context, intent *PaymentIntent) (*PaymentIntent, bool, error) {
+	var current PaymentIntent
+	paidNow := false
+	err := database.NewManager(r.db).WithinTx(ctx, func(txCtx context.Context) error {
+		tx := r.DB(txCtx)
+		now := time.Now().UTC()
+		result := tx.Model(&PaymentIntent{}).
+			Where("id = ? AND status = ?", intent.ID, IntentStatusPending).
+			Updates(map[string]interface{}{
+				"status":     IntentStatusPaid,
+				"paid_at":    now,
+				"updated_at": now,
+			})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 1 {
+			paidNow = true
+			intent.Status = IntentStatusPaid
+			intent.PaidAt = &now
+			current = *intent
+			return nil
+		}
+		// No pending row transitioned: the intent is either already paid
+		// (idempotent replay) or in a terminal non-payable state.
+		if err := tx.Where("id = ?", intent.ID).First(&current).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return apierrors.New(apierrors.CodePaymentIntentInvalid)
 			}
 			return err
 		}
-		if err := tx.Model(&PaymentIntent{}).Where("id = ?", intent.ID).
-			Updates(map[string]interface{}{
-				"status":     IntentStatusPaid,
-				"paid_at":    now,
-				"updated_at": now,
-			}).Error; err != nil {
-			return err
+		if current.Status != IntentStatusPaid {
+			return apierrors.New(apierrors.CodePaymentIntentInvalid)
 		}
-		intent.Status = IntentStatusPaid
-		intent.PaidAt = &now
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return intent, nil
+	return &current, paidNow, nil
 }

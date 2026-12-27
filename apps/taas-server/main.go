@@ -997,7 +997,7 @@ func main() {
 	}
 	// Feature-14 auto-recharge runner: tops up prepaid accounts whose
 	// balance falls below their threshold (bounded by the daily cap).
-	if cfg.Billing.AutoRecharge.Enabled {
+	if cfg.Billing.AutoRecharge.Enabled && cfg.Billing.Payment.MockEnabled {
 		srv.AddRunner(billing.NewAutoRechargeRunner(billingSvc, cfg.Billing.AutoRecharge.Interval))
 	}
 	// Feature-25 billing-reports runners: the generator picks up pending
