@@ -719,6 +719,13 @@ func project(row *Recommendation, dismissal *Dismissal, surface string) *optimiz
 		Fingerprint:            row.Fingerprint,
 		FirstSeenAt:            row.FirstSeenAt.Unix(),
 		LastComputedAt:         row.LastComputedAt.Unix(),
+		SavingsBasis:           row.SavingsBasis,
+		Beneficiary:            row.Beneficiary,
+	}
+	if len(row.Assumptions) > 0 && string(row.Assumptions) != "[]" {
+		if err := json.Unmarshal(row.Assumptions, &out.Assumptions); err != nil {
+			out.Assumptions = nil
+		}
 	}
 	if dismissal != nil {
 		out.Status = StatusDismissed
@@ -758,9 +765,11 @@ func project(row *Recommendation, dismissal *Dismissal, surface string) *optimiz
 // overviewToProto maps the aggregate row to the proto overview.
 func overviewToProto(row *OverviewRow) *optimizationv1.OptimizationOverview {
 	out := &optimizationv1.OptimizationOverview{
-		TotalEstimatedMonthlySaving: formatSaving(row.TotalSaving),
-		ActiveCount:                 row.ActiveCount,
-		DismissedCount:              row.DismissedCount,
+		TotalEstimatedMonthlySaving:    formatSaving(row.TotalSaving),
+		ActiveCount:                    row.ActiveCount,
+		DismissedCount:                 row.DismissedCount,
+		CustomerEstimatedMonthlySaving: formatSaving(row.CustomerSaving),
+		PlatformEstimatedMonthlySaving: formatSaving(row.PlatformSaving),
 	}
 	for _, rule := range Rules {
 		if count, ok := row.CountByRule[rule]; ok {

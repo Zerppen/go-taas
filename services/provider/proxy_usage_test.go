@@ -46,7 +46,7 @@ func TestParseUsagePrefersTopLevelCachedTokens(t *testing.T) {
 
 	assert.Equal(t, meteringUsage{
 		PromptTokens:     10,
-		CompletionTokens: 5,
+		CompletionTokens: 3, // 5 completion includes 2 reasoning
 		CachedTokens:     4,
 		ReasoningTokens:  2,
 	}, parseUsage(body))
@@ -105,4 +105,24 @@ func TestParseUsageWrongTypeTopLevelCachedTokensYieldsZeros(t *testing.T) {
 	// Before the details fallback a wrong-typed cached_tokens failed the
 	// whole decode; it still must not produce a partial, chargeable usage.
 	assert.Equal(t, meteringUsage{}, parseUsage(body))
+}
+
+func TestParseUsageNormalizesReasoningOutOfCompletion(t *testing.T) {
+	body := []byte(`{"usage":{"prompt_tokens":10,"completion_tokens":5,"reasoning_tokens":2}}`)
+
+	assert.Equal(t, meteringUsage{
+		PromptTokens:     10,
+		CompletionTokens: 3,
+		ReasoningTokens:  2,
+	}, parseUsage(body))
+}
+
+func TestParseUsageClampsOversizedReasoningToCompletion(t *testing.T) {
+	body := []byte(`{"usage":{"prompt_tokens":10,"completion_tokens":2,"reasoning_tokens":9}}`)
+
+	assert.Equal(t, meteringUsage{
+		PromptTokens:     10,
+		CompletionTokens: 0,
+		ReasoningTokens:  2,
+	}, parseUsage(body))
 }

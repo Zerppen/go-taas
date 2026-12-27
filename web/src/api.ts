@@ -1480,6 +1480,12 @@ export interface BillingAccount {
   monthlySpendLimitCents?: string;
   spentThisCycleCents?: string;
   spendLimitUsagePercent?: number;
+  // Auto-recharge rule (prepaid only). Threshold 0 tops up on negative
+  // balance; daily cap 0 means unlimited.
+  autoRechargeEnabled?: boolean;
+  autoRechargeThresholdCents?: string;
+  autoRechargeTopupCents?: string;
+  autoRechargeDailyCapCents?: string;
   // organizationName/organizationState are populated on the platform fleet
   // view so an account row identifies its tenant without another lookup.
   organizationName?: string;
@@ -2096,6 +2102,9 @@ export interface OptimizationRecommendation {
   firstSeenAt: string;
   lastComputedAt: string;
   alternatives: AlternativeModel[]; // R1 only
+  assumptions: string[];
+  savingsBasis: string;
+  beneficiary: string; // customer | platform
 }
 
 export interface RuleCount {
@@ -2113,6 +2122,8 @@ export interface OptimizationOverview {
   topOrganizationId: string; // admin only
   topOrganizationName: string;
   topOrganizationSaving: string;
+  customerEstimatedMonthlySaving: string;
+  platformEstimatedMonthlySaving: string;
 }
 
 export interface GetOptimizationOverviewResponse {

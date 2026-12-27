@@ -37,6 +37,8 @@ type OverviewRow struct {
 	TopOrgID       string
 	TopOrgName     string
 	TopOrgSaving   float64
+	CustomerSaving float64
+	PlatformSaving float64
 }
 
 // Repository persists the recommendations, dismissals and runs. All
@@ -109,6 +111,9 @@ type listJoinRow struct {
 	Alternatives           []byte     `gorm:"column:alternatives"`
 	ActingPageAdmin        []byte     `gorm:"column:acting_page_admin"`
 	ActingPageUser         []byte     `gorm:"column:acting_page_user"`
+	Assumptions            []byte     `gorm:"column:assumptions"`
+	SavingsBasis           string     `gorm:"column:savings_basis"`
+	Beneficiary            string     `gorm:"column:beneficiary"`
 	FirstSeenAt            time.Time  `gorm:"column:first_seen_at"`
 	LastComputedAt         time.Time  `gorm:"column:last_computed_at"`
 	DismissalID            *string    `gorm:"column:dismissal_id"`
@@ -142,6 +147,9 @@ func (j *listJoinRow) toListRow(surface string) ListRow {
 		Alternatives:           j.Alternatives,
 		ActingPageAdmin:        j.ActingPageAdmin,
 		ActingPageUser:         j.ActingPageUser,
+		Assumptions:            j.Assumptions,
+		SavingsBasis:           j.SavingsBasis,
+		Beneficiary:            j.Beneficiary,
 		FirstSeenAt:            j.FirstSeenAt,
 		LastComputedAt:         j.LastComputedAt,
 	}}
@@ -277,6 +285,28 @@ func (r *Repository) Overview(ctx context.Context, surface, orgScope string) (*O
 		countByRule[rc.Rule] = rc.Count
 	}
 
+	// Split active savings by beneficiary so platform infrastructure
+	// savings are never presented as customer bill savings.
+	var byBeneficiary []struct {
+		Beneficiary string
+		Total       float64
+	}
+	if err := base.Session(&gorm.Session{}).
+		Where("d.id IS NULL").
+		Select("CASE WHEN rec.beneficiary = ? THEN ? ELSE ? END AS beneficiary, COALESCE(SUM(rec.estimated_monthly_saving), 0) AS total", BeneficiaryPlatform, BeneficiaryPlatform, BeneficiaryCustomer).
+		Group("CASE WHEN rec.beneficiary = 'platform' THEN 'platform' ELSE 'customer' END").
+		Scan(&byBeneficiary).Error; err != nil {
+		return nil, err
+	}
+	var customerSaving, platformSaving float64
+	for _, b := range byBeneficiary {
+		if b.Beneficiary == BeneficiaryPlatform {
+			platformSaving = b.Total
+		} else {
+			customerSaving = b.Total
+		}
+	}
+
 	var dismissed int64
 	if err := base.Session(&gorm.Session{}).
 		Where("d.id IS NOT NULL").
@@ -305,6 +335,8 @@ func (r *Repository) Overview(ctx context.Context, surface, orgScope string) (*O
 		CountByRule:    countByRule,
 		DismissedCount: dismissed,
 		LastRefreshAt:  lastRefresh,
+		CustomerSaving: customerSaving,
+		PlatformSaving: platformSaving,
 	}
 
 	// Top org by summed active saving (admin overview only).
@@ -409,6 +441,14 @@ func (r *Repository) UpsertSnapshot(ctx context.Context, entries []ComputedRecom
 				}
 				alternatives = string(b)
 			}
+			assumptions := "[]"
+			if len(entry.Assumptions) > 0 {
+				b, err := json.Marshal(entry.Assumptions)
+				if err != nil {
+					return err
+				}
+				assumptions = string(b)
+			}
 			adminLink, err := json.Marshal(entry.ActingPageAdmin)
 			if err != nil {
 				return err
@@ -439,7 +479,10 @@ func (r *Repository) UpsertSnapshot(ctx context.Context, entries []ComputedRecom
 					"alternatives":             datatypes.JSON(alternatives),
 					"acting_page_admin":        datatypes.JSON(adminLink),
 					"acting_page_user":         datatypes.JSON(userLink),
-					"last_computed_at":         started,
+					"assumptions":              datatypes.JSON(assumptions),
+					"savings_basis":            entry.SavingsBasis,
+					"beneficiary":              entry.Beneficiary,
+					"last_computed_at":         finished,
 					"updated_at":               started,
 				}
 				if err := tx.Model(&Recommendation{}).Where("id = ?", existing.ID).Updates(updates).Error; err != nil {
@@ -465,8 +508,11 @@ func (r *Repository) UpsertSnapshot(ctx context.Context, entries []ComputedRecom
 					Alternatives:           datatypes.JSON(alternatives),
 					ActingPageAdmin:        datatypes.JSON(adminLink),
 					ActingPageUser:         datatypes.JSON(userLink),
+					Assumptions:            datatypes.JSON(assumptions),
+					SavingsBasis:           entry.SavingsBasis,
+					Beneficiary:            entry.Beneficiary,
 					FirstSeenAt:            started,
-					LastComputedAt:         started,
+					LastComputedAt:         finished,
 				}
 				if err := tx.Create(&row).Error; err != nil {
 					return err

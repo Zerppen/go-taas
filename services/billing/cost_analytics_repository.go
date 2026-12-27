@@ -228,7 +228,7 @@ type costBucketAccum struct {
 
 func (a *costBucketAccum) add(row costChargeRow) {
 	a.totalCostMicros += AmountMicros(row.Amount)
-	a.totalTokens += row.PromptTokens + row.CompletionTokens + row.CachedTokens + row.ReasoningTokens
+	a.totalTokens += row.PromptTokens + row.CompletionTokens + row.ReasoningTokens
 	a.requestCount += row.RequestCount
 }
 
@@ -253,7 +253,7 @@ type costBreakdownAccum struct {
 
 func (a *costBreakdownAccum) add(row costChargeRow) {
 	a.totalCostMicros += AmountMicros(row.Amount)
-	a.totalTokens += row.PromptTokens + row.CompletionTokens + row.CachedTokens + row.ReasoningTokens
+	a.totalTokens += row.PromptTokens + row.CompletionTokens + row.ReasoningTokens
 	a.requestCount += row.RequestCount
 }
 

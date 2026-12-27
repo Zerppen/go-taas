@@ -19,15 +19,15 @@ func TestRepositoryIngestRequestLogIdempotent(t *testing.T) {
 	ctx := context.Background()
 
 	log := &RequestLog{
-		RequestID:      "req-1",
-		OrganizationID: "org-1",
-		APIKeyID:       "key-1",
-		ModelID:        "model-a",
-		PromptTokens:   100,
+		RequestID:        "req-1",
+		OrganizationID:   "org-1",
+		APIKeyID:         "key-1",
+		ModelID:          "model-a",
+		PromptTokens:     100,
 		CompletionTokens: 50,
-		LatencyMs:      120,
-		Status:         "success",
-		CreatedAt:      time.Now().UTC(),
+		LatencyMs:        120,
+		Status:           "success",
+		CreatedAt:        time.Now().UTC(),
 	}
 	require.NoError(t, repo.IngestRequestLog(ctx, log))
 

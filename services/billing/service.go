@@ -5,6 +5,7 @@ package billing
 
 import (
 	"context"
+	"errors"
 	"math"
 	"strings"
 	"sync"
@@ -611,7 +612,7 @@ func (s *Service) SetPrice(_ context.Context, req *billingv1.SetPriceRequest) (*
 }
 
 // DeletePrice removes one price version (admin surface). An unknown id
-// answers 10509, the same block SetPrice uses for an invalid price. A
+// answers 10501 (price not found). A
 // committed charge is untouched: it stores its own amount and price_id, so
 // deleting a version never rewrites the ledger.
 func (s *Service) DeletePrice(_ context.Context, req *billingv1.DeletePriceRequest) (*billingv1.DeletePriceResponse, error) {
@@ -624,6 +625,9 @@ func (s *Service) DeletePrice(_ context.Context, req *billingv1.DeletePriceReque
 		return nil, err
 	}
 	removed, err := repo.DeletePrice(context.Background(), priceID)
+	if errors.Is(err, ErrPriceInUse) {
+		return nil, apierrors.New(apierrors.CodePriceInUse)
+	}
 	if err != nil {
 		return nil, err
 	}

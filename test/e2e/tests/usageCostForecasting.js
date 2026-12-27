@@ -111,6 +111,8 @@ module.exports = {
     }, (res) => {
       const body = api.assertOk(browser, res, 'AC1: forecast');
       browser.assert.equal(body.method, 'linear_trend', 'AC1: method linear_trend');
+      browser.assert.equal(body.confidenceLevel, 0.95, 'AC1: nominal confidence level exposed');
+      browser.assert.ok(Array.isArray(body.assumptions) && body.assumptions.length > 0, 'AC1: method assumptions exposed');
       browser.assert.ok(body.horizonDays !== undefined, 'AC1: horizon_days present');
       browser.assert.ok(body.dataThrough !== undefined, 'AC1: data_through present');
       browser.assert.ok(Array.isArray(body.history), 'AC1: history array');
@@ -265,6 +267,8 @@ module.exports = {
     browser.waitForElementPresent('[data-testid="forecast-dimension-select"]', 10000, 'AC4: dimension select');
     browser.waitForElementPresent('[data-testid="forecast-horizon-select"]', 10000, 'AC4: horizon select');
     browser.waitForElementPresent('[data-testid="forecast-cards"]', 10000, 'AC4: summary cards');
+    browser.waitForElementPresent('[data-testid="forecast-method"]', 10000, 'AC4: method and assumptions panel');
+    browser.waitForElementPresent('[data-testid="forecast-budget-note"]', 10000, 'AC4: budget is not enforced note');
     browser.waitForElementPresent('[data-testid="forecast-tokens"]', 10000, 'AC4: forecast tokens card');
     browser.waitForElementPresent('[data-testid="forecast-cost"]', 10000, 'AC4: forecast cost card');
     browser.waitForElementPresent('[data-testid="forecast-chart"]', 10000, 'AC4: forecast chart');
@@ -306,6 +310,8 @@ module.exports = {
     browser.waitForElementPresent('[data-testid="forecast-page"]', 15000, 'AC7b: user page renders');
     browser.waitForElementPresent('[data-testid="forecast-cards"]', 10000, 'AC7b: cards');
     browser.waitForElementPresent('[data-testid="forecast-chart"]', 10000, 'AC7b: chart');
+    browser.waitForElementPresent('[data-testid="forecast-method"]', 10000, 'AC7b: method and assumptions panel');
+    browser.waitForElementPresent('[data-testid="forecast-budget-context"]', 10000, 'AC7b: quota/budget context');
   },
 
   // ---- Console pages: permission denied (AC9) ----

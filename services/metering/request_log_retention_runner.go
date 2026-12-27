@@ -18,10 +18,10 @@ import (
 // runner reuses the metering.retention enabled/batchSize/interval
 // settings and adds requestLogTTL. It implements server.Runner.
 type RequestLogRetentionRunner struct {
-	repo         *Repository
+	repo          *Repository
 	requestLogTTL time.Duration
-	batchSize    int
-	interval     time.Duration
+	batchSize     int
+	interval      time.Duration
 }
 
 // NewRequestLogRetentionRunner constructs a RequestLogRetentionRunner.

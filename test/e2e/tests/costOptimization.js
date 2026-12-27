@@ -175,6 +175,9 @@ module.exports = {
           browser.assert.ok(rec.suggestion, 'AC1: suggestion present');
           browser.assert.ok(rec.estimatedMonthlySaving, 'AC1: saving present');
           browser.assert.ok(rec.arithmetic, 'AC1: arithmetic present');
+          browser.assert.ok(rec.savingsBasis, 'AC1: savings basis present');
+          browser.assert.ok(rec.beneficiary, 'AC1: beneficiary present');
+          browser.assert.ok(Array.isArray(rec.assumptions) && rec.assumptions.length > 0, 'AC1: assumptions present');
           const saving = parseFloat(rec.estimatedMonthlySaving);
           browser.assert.ok(saving <= prevSaving + 0.001, 'AC1: saving-descending ranking');
           prevSaving = saving;
@@ -266,6 +269,9 @@ module.exports = {
           browser.assert.ok(d.arithmetic, 'AC3: arithmetic present');
           browser.assert.ok(d.actingPage && d.actingPage.route, 'AC3: acting link present');
           browser.assert.ok(d.actingPage.route.startsWith('/admin/'), 'AC3: admin acting link');
+          browser.assert.ok(d.beneficiary, 'AC3: beneficiary present');
+          browser.assert.ok(d.savingsBasis, 'AC3: savings basis present');
+          browser.assert.ok(Array.isArray(d.assumptions) && d.assumptions.length > 0, 'AC3: assumptions present');
         });
       });
     });
@@ -472,6 +478,7 @@ module.exports = {
     browser.url(browser.globals.baseUrl + '/admin/optimization');
     browser.waitForElementPresent('[data-testid="optimization-summary-cards"]', 15000, 'AC1: summary cards');
     browser.waitForElementPresent('[data-testid="optimization-total-saving"]', 10000, 'AC1: total saving');
+    browser.waitForElementPresent('[data-testid="optimization-saving-split"]', 10000, 'AC1: customer/platform saving split');
     browser.waitForElementPresent('[data-testid="optimization-active-count"]', 10000, 'AC1: active count');
     browser.waitForElementPresent('[data-testid="optimization-dismissed-count"]', 10000, 'AC1: dismissed count');
     browser.waitForElementPresent('[data-testid="optimization-last-refresh"]', 10000, 'AC1: last refresh');

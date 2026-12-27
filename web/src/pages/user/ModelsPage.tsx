@@ -157,5 +157,8 @@ function priceCell(model: AvailableModel, kind: 'input' | 'output' | 'cached'): 
   // A cache-hit rate of zero means "no discount", not "free": showing a
   // currency amount there would read as a price column of 0.00.
   if (kind === 'cached' && rate === 0) return '—';
-  return formatRate(rate, pricing.currency);
+  // The rate card is a single representative row, not the whole matrix:
+  // show which card it came from so a caller knows it is a base/from rate.
+  const label = formatRate(rate, pricing.currency);
+  return pricing.acceleratorType ? `${label} · ${pricing.acceleratorType}` : label;
 }

@@ -133,6 +133,7 @@ var messages = map[Code]string{
 	CodeInvoiceNotFound:       "invoice not found",
 	CodeAutoRechargeInvalid:   "auto recharge invalid",
 	CodeInvoiceInvalid:        "invoice invalid",
+	CodePriceInUse:            "price in use by charge records",
 
 	// audit
 	CodeAuditEventNotFound: "audit event not found",

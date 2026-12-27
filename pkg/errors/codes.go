@@ -229,6 +229,7 @@ const (
 	CodeInvoiceNotFound       Code = 10513 // INVOICE_NOT_FOUND
 	CodeAutoRechargeInvalid   Code = 10514 // AUTO_RECHARGE_INVALID
 	CodeInvoiceInvalid        Code = 10515 // INVOICE_INVALID
+	CodePriceInUse            Code = 10516 // PRICE_IN_USE
 )
 
 // audit module error codes.

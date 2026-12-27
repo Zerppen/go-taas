@@ -90,6 +90,15 @@ func extractUsage(body string) (tokenUsage, bool) {
 	if u.empty() {
 		return tokenUsage{}, false
 	}
+	// OpenAI-compatible engines report reasoning inside completion tokens,
+	// while billing prices completion and reasoning as separate generated
+	// token classes. Split them here so the same token is never billed twice.
+	if u.completion > 0 && u.reasoning > 0 {
+		if u.reasoning > u.completion {
+			u.reasoning = u.completion
+		}
+		u.completion -= u.reasoning
+	}
 	return u, true
 }
 

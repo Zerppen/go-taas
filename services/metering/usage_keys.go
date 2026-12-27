@@ -84,14 +84,14 @@ func (s *Service) GetUsageKeysOverview(ctx context.Context, req *meteringv1.GetU
 			OwnerDisplayName:   s.userLabel(ctx, k.OwnerUserID),
 			ProjectId:          k.ProjectID,
 			ProjectDisplayName: s.projectLabel(ctx, k.ProjectID),
-			RequestCount:   k.RequestCount,
-			ErrorCount:     k.ErrorCount,
-			TotalTokens:    k.TotalTokens,
-			TotalCostCents: costs[k.APIKeyID] / 10000,
-			TotalCostMicros: costs[k.APIKeyID],
-			AvgLatencyMs:   k.AvgLatencyMs,
-			P95LatencyMs:   k.P95LatencyMs,
-			DataThrough:    k.DataThrough,
+			RequestCount:       k.RequestCount,
+			ErrorCount:         k.ErrorCount,
+			TotalTokens:        k.TotalTokens,
+			TotalCostCents:     costs[k.APIKeyID] / 10000,
+			TotalCostMicros:    costs[k.APIKeyID],
+			AvgLatencyMs:       k.AvgLatencyMs,
+			P95LatencyMs:       k.P95LatencyMs,
+			DataThrough:        k.DataThrough,
 		})
 	}
 	topKeys := buildTopKeys(keyRows, costs)
@@ -237,12 +237,12 @@ func buildTopKeys(keys []*meteringv1.UsageKeyRow, costs map[string]int64) []*met
 	for i := 0; i < n; i++ {
 		k := sorted[i]
 		out = append(out, &meteringv1.UsageKeyTopRow{
-			ApiKeyId:       k.ApiKeyId,
-			ApiKeyName:     k.ApiKeyName,
-			TotalCostCents: costs[k.ApiKeyId] / 10000,
+			ApiKeyId:        k.ApiKeyId,
+			ApiKeyName:      k.ApiKeyName,
+			TotalCostCents:  costs[k.ApiKeyId] / 10000,
 			TotalCostMicros: costs[k.ApiKeyId],
-			RequestCount:   k.RequestCount,
-			TotalTokens:    k.TotalTokens,
+			RequestCount:    k.RequestCount,
+			TotalTokens:     k.TotalTokens,
 		})
 	}
 	return out
@@ -253,14 +253,14 @@ func buildUsageKeysSeries(buckets []UsageKeysBucketRow, _ map[string]int64) []*m
 	out := make([]*meteringv1.UsageKeysSeriesPoint, 0, len(buckets))
 	for _, b := range buckets {
 		out = append(out, &meteringv1.UsageKeysSeriesPoint{
-			Bucket:         b.Bucket,
-			RequestCount:   b.RequestCount,
-			ErrorCount:     b.ErrorCount,
-			TotalTokens:    b.TotalTokens,
-			TotalCostCents: b.TotalCostCents,
+			Bucket:          b.Bucket,
+			RequestCount:    b.RequestCount,
+			ErrorCount:      b.ErrorCount,
+			TotalTokens:     b.TotalTokens,
+			TotalCostCents:  b.TotalCostCents,
 			TotalCostMicros: b.TotalCostMicros,
-			AvgLatencyMs:   b.AvgLatencyMs,
-			P95LatencyMs:   b.P95LatencyMs,
+			AvgLatencyMs:    b.AvgLatencyMs,
+			P95LatencyMs:    b.P95LatencyMs,
 		})
 	}
 	return out

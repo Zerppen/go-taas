@@ -15,6 +15,21 @@ import (
 // trend (feature #36, AD3).
 const forecastMethod = "linear_trend"
 
+// forecastConfidenceLevel is the nominal coverage of the heuristic
+// prediction band. The band uses a normal approximation (1.96 x
+// population standard deviation x sqrt(step)); it is not a formal
+// prediction interval.
+const forecastConfidenceLevel = 0.95
+
+// forecastAssumptions states the model's explicit limits so callers do
+// not read the forecast as a commitment or a budget check.
+var forecastAssumptions = []string{
+	"Linear least-squares trend over complete historical buckets; seasonality, promotions and business changes are not modeled.",
+	"Prediction band is a normal-approximation heuristic (1.96 x population standard deviation x sqrt(forecast step)), not a guaranteed interval.",
+	"Forecast cost and tokens are fit independently and can diverge; forecast points cannot extend beyond the history length.",
+	"Forecast does not enforce or evaluate budgets or quotas; compare the result with the current budget and quota pages.",
+}
+
 // forecastDimensions is the set of supported forecast dimensions
 // (feature #36, AD1). The user surface restricts to model/api_key.
 var forecastDimensions = map[string]bool{
@@ -345,13 +360,15 @@ func buildForecastResponse(history []forecastBucket, watermark, bucketSize int64
 	}
 
 	return &billingv1.GetForecastResponse{
-		Response:    okResponse(),
-		Method:      forecastMethod,
-		HorizonDays: horizonDays,
-		DataThrough: watermark,
-		History:     hist,
-		Forecast:    points,
-		Summary:     &billingv1.ForecastSummary{TotalTokens: sumTokens, TotalCostCents: sumCost},
+		Response:        okResponse(),
+		Method:          forecastMethod,
+		HorizonDays:     horizonDays,
+		DataThrough:     watermark,
+		History:         hist,
+		Forecast:        points,
+		Summary:         &billingv1.ForecastSummary{TotalTokens: sumTokens, TotalCostCents: sumCost},
+		ConfidenceLevel: forecastConfidenceLevel,
+		Assumptions:     append([]string(nil), forecastAssumptions...),
 	}
 }
 

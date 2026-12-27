@@ -10,6 +10,8 @@ import { formatMajor } from '../../display';
 export default function SummaryCards({ overview }: { overview: OptimizationOverview | null }) {
   const { t } = useI18n();
   const total = overview?.totalEstimatedMonthlySaving || '0.00';
+  const customerSaving = overview?.customerEstimatedMonthlySaving || '0.00';
+  const platformSaving = overview?.platformEstimatedMonthlySaving || '0.00';
   const active = overview?.activeCount || '0';
   const dismissed = overview?.dismissedCount || '0';
   const lastRefresh = overview?.lastRefreshAt || '0';
@@ -21,6 +23,11 @@ export default function SummaryCards({ overview }: { overview: OptimizationOverv
         <div className="usage-kpi-label">{t('optimization.totalSaving')}</div>
         <div className="usage-kpi-value">{formatMajor(total)}</div>
         <div className="usage-kpi-note">{t('optimization.perMonth')}</div>
+        <div className="usage-kpi-note" data-testid="optimization-saving-split">
+          {t('optimization.beneficiary.customer')} {formatMajor(customerSaving)} ·{' '}
+          {t('optimization.beneficiary.platform')} {formatMajor(platformSaving)}
+        </div>
+        <div className="usage-kpi-note">{t('optimization.estimateNote')}</div>
       </div>
       <div className="usage-kpi" data-testid="optimization-active-count">
         <div className="usage-kpi-label">{t('optimization.active')}</div>

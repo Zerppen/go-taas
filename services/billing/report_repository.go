@@ -299,7 +299,7 @@ func (r *ReportRepository) AggregateChargeRecords(ctx context.Context, orgFilter
 		acc.CompletionTokens += cr.CompletionTokens
 		acc.CachedTokens += cr.CachedTokens
 		acc.ReasoningTokens += cr.ReasoningTokens
-		acc.TotalTokens += cr.PromptTokens + cr.CompletionTokens + cr.CachedTokens + cr.ReasoningTokens
+		acc.TotalTokens += cr.PromptTokens + cr.CompletionTokens + cr.ReasoningTokens
 		acc.CostCents += int64(cr.Amount*100 + 0.5)
 	}
 	out := make([]ReportBucketRow, 0, len(byKey))

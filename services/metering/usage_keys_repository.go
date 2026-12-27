@@ -12,15 +12,15 @@ import (
 
 // UsageKeysBucketRow is one time bucket of the per-key aggregation.
 type UsageKeysBucketRow struct {
-	Bucket         int64
-	RequestCount   int64
-	ErrorCount     int64
-	TotalTokens    int64
-	TotalCostCents int64
+	Bucket          int64
+	RequestCount    int64
+	ErrorCount      int64
+	TotalTokens     int64
+	TotalCostCents  int64
 	TotalCostMicros int64
-	AvgLatencyMs   int64
-	P95LatencyMs   int64
-	BucketSeconds  int64
+	AvgLatencyMs    int64
+	P95LatencyMs    int64
+	BucketSeconds   int64
 }
 
 // UsageKeyAggRow is one API key's aggregate in the per-key table.
@@ -29,16 +29,16 @@ type UsageKeyAggRow struct {
 	OrganizationID string
 	// OwnerUserID and ProjectID are the key's attribution snapshot from
 	// the request logs.
-	OwnerUserID string
-	ProjectID   string
-	RequestCount   int64
-	ErrorCount     int64
-	TotalTokens    int64
-	TotalCostCents int64
+	OwnerUserID     string
+	ProjectID       string
+	RequestCount    int64
+	ErrorCount      int64
+	TotalTokens     int64
+	TotalCostCents  int64
 	TotalCostMicros int64
-	AvgLatencyMs   int64
-	P95LatencyMs   int64
-	DataThrough    int64
+	AvgLatencyMs    int64
+	P95LatencyMs    int64
+	DataThrough     int64
 }
 
 // UsageKeysRepository aggregates request_logs and charge_records into
@@ -241,7 +241,7 @@ func (a *usageKeyBucketAccum) add(row RequestLog) {
 	}
 	a.latencySum += row.LatencyMs
 	a.latencies = append(a.latencies, row.LatencyMs)
-	a.totalTokens += row.PromptTokens + row.CompletionTokens + row.CachedTokens + row.ReasoningTokens
+	a.totalTokens += row.PromptTokens + row.CompletionTokens + row.ReasoningTokens
 }
 
 func (a *usageKeyBucketAccum) row(bucketSize int64) UsageKeysBucketRow {
@@ -276,7 +276,7 @@ func (a *usageKeyAccum) add(row RequestLog) {
 	}
 	a.latencySum += row.LatencyMs
 	a.latencies = append(a.latencies, row.LatencyMs)
-	a.totalTokens += row.PromptTokens + row.CompletionTokens + row.CachedTokens + row.ReasoningTokens
+	a.totalTokens += row.PromptTokens + row.CompletionTokens + row.ReasoningTokens
 }
 
 func (a *usageKeyAccum) row(_ int64) UsageKeyAggRow {

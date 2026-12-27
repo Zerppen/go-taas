@@ -99,12 +99,20 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     // Proto enum names arrive as CONSTANT_CASE (AUDIT_RESULT_SUCCESS,
     // AUTOSCALING_STATE_SCALING_UP). Try progressively shorter suffixes so
     // state.success and state.scaling-up resolve without per-page mapping.
-    if (/^[A-Z][A-Z0-9_]*$/.test(value) && value.includes('_')) {
-      const parts = value.toLowerCase().split('_');
-      for (let i = 0; i < parts.length; i += 1) {
-        const key = `${namespace}.${parts.slice(i).join('-')}`;
-        const hit = dictionaries[lang][key] ?? dictionaries.en[key];
-        if (hit) return hit;
+    if (/^[A-Z][A-Z0-9_]*$/.test(value)) {
+      // Also resolve a bare uppercase value (PREPAID -> state.prepaid) and
+      // progressively shorter suffixes of a CONSTANT_CASE name.
+      const lower = value.toLowerCase();
+      const directLower =
+        dictionaries[lang][`${namespace}.${lower}`] ?? dictionaries.en[`${namespace}.${lower}`];
+      if (directLower) return directLower;
+      if (value.includes('_')) {
+        const parts = lower.split('_');
+        for (let i = 0; i < parts.length; i += 1) {
+          const key = `${namespace}.${parts.slice(i).join('-')}`;
+          const hit = dictionaries[lang][key] ?? dictionaries.en[key];
+          if (hit) return hit;
+        }
       }
     }
     return value;

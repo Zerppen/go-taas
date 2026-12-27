@@ -35,6 +35,13 @@ function modeBadge(mode: string, label: string) {
   return <span className={`badge ${mode}`} data-testid={`mode-badge-${mode}`}>{label}</span>;
 }
 
+// centsToInput converts an int64-cents string to an editable display amount.
+function centsToInput(cents: string | undefined): string {
+  const n = Number(cents || '0');
+  if (!Number.isFinite(n)) return '0';
+  return String(n / 100);
+}
+
 export default function AccountsPage() {
   const { orgId } = useOrg();
   const { t, tEnum } = useI18n();
@@ -549,6 +556,14 @@ function QuotaDialog({
       : '0',
   );
   const [policy, setPolicy] = useState(account.overdrawPolicy || 'block');
+  const [autoEnabled, setAutoEnabled] = useState(Boolean(account.autoRechargeEnabled));
+  const [autoThreshold, setAutoThreshold] = useState(
+    centsToInput(account.autoRechargeThresholdCents),
+  );
+  const [autoTopup, setAutoTopup] = useState(centsToInput(account.autoRechargeTopupCents));
+  const [autoDailyCap, setAutoDailyCap] = useState(
+    centsToInput(account.autoRechargeDailyCapCents),
+  );
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -560,6 +575,10 @@ function QuotaDialog({
         mode,
         monthlyQuotaCents: Math.round(parseFloat(quota || '0') * 100),
         overdrawPolicy: policy,
+        autoRechargeEnabled: autoEnabled,
+        autoRechargeThresholdCents: Math.round(parseFloat(autoThreshold || '0') * 100),
+        autoRechargeTopupCents: Math.round(parseFloat(autoTopup || '0') * 100),
+        autoRechargeDailyCapCents: Math.round(parseFloat(autoDailyCap || '0') * 100),
       });
       onDone(account.accountId);
     } catch (e) {
@@ -605,6 +624,52 @@ function QuotaDialog({
           <option value="warn">{tEnum('state', 'warn')}</option>
         </select>
       </label>
+      <fieldset>
+        <legend>{t('accounts.autoRecharge')}</legend>
+        <div className="muted small">{t('accounts.autoRechargeHint')}</div>
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            data-testid="quota-auto-recharge-enabled"
+            checked={autoEnabled}
+            onChange={(e) => setAutoEnabled(e.target.checked)}
+          />
+          {t('accounts.fieldAutoRechargeEnabled')}
+        </label>
+        <label>
+          {t('accounts.fieldAutoRechargeThreshold', { currency: displayCurrencyLabel() })}
+          <input
+            type="number"
+            min="0"
+            step="0.01"
+            data-testid="quota-auto-recharge-threshold"
+            value={autoThreshold}
+            onChange={(e) => setAutoThreshold(e.target.value)}
+          />
+        </label>
+        <label>
+          {t('accounts.fieldAutoRechargeTopup', { currency: displayCurrencyLabel() })}
+          <input
+            type="number"
+            min="0"
+            step="0.01"
+            data-testid="quota-auto-recharge-topup"
+            value={autoTopup}
+            onChange={(e) => setAutoTopup(e.target.value)}
+          />
+        </label>
+        <label>
+          {t('accounts.fieldAutoRechargeDailyCap', { currency: displayCurrencyLabel() })}
+          <input
+            type="number"
+            min="0"
+            step="0.01"
+            data-testid="quota-auto-recharge-daily-cap"
+            value={autoDailyCap}
+            onChange={(e) => setAutoDailyCap(e.target.value)}
+          />
+        </label>
+      </fieldset>
       <div className="dialog-actions">
         <button className="secondary" onClick={onClose}>
           {t('common.cancel')}
@@ -717,6 +782,34 @@ function AccountDetailDialog({
           <div className="muted">{t('accounts.cycleStart')}</div>
           <div>{formatTime(account.cycleStartedAt)}</div>
         </div>
+        <div>
+          <div className="muted">{t('accounts.autoRecharge')}</div>
+          <div data-testid="detail-auto-recharge-state">
+            {account.autoRechargeEnabled
+              ? t('accounts.autoRechargeOn')
+              : t('accounts.autoRechargeOff')}
+          </div>
+        </div>
+        <div>
+          <div className="muted">{t('accounts.autoRechargeThresholdLabel')}</div>
+          <div data-testid="detail-auto-recharge-threshold">
+            {formatMoney(account.autoRechargeThresholdCents || '0', account.currency)}
+          </div>
+        </div>
+        <div>
+          <div className="muted">{t('accounts.autoRechargeTopupLabel')}</div>
+          <div data-testid="detail-auto-recharge-topup">
+            {formatMoney(account.autoRechargeTopupCents || '0', account.currency)}
+          </div>
+        </div>
+        <div>
+          <div className="muted">{t('accounts.autoRechargeDailyCapLabel')}</div>
+          <div data-testid="detail-auto-recharge-daily-cap">
+            {Number(account.autoRechargeDailyCapCents || '0') > 0
+              ? formatMoney(account.autoRechargeDailyCapCents, account.currency)
+              : t('common.unlimited')}
+          </div>
+        </div>
       </div>
 
       <h3>{t('accounts.transactions')}</h3>
@@ -730,10 +823,10 @@ function AccountDetailDialog({
             setTypeFilter(e.target.value);
           }}
         >
-          <option value="">all</option>
-          <option value="recharge">recharge</option>
-          <option value="deduction">deduction</option>
-          <option value="refund">refund</option>
+          <option value="">{t('accounts.typeAll')}</option>
+          <option value="recharge">{t('accounts.typeRecharge')}</option>
+          <option value="deduction">{t('accounts.typeDeduction')}</option>
+          <option value="refund">{t('accounts.typeRefund')}</option>
         </select>
       </label>
       {loading ? (
@@ -758,7 +851,7 @@ function AccountDetailDialog({
               <tr key={tx.transactionId} data-testid={`transaction-row-${tx.transactionId}`}>
                 <td>{formatTime(tx.createdAt)}</td>
                 <td>
-                  <span className={`badge ${tx.type}`}>{tx.type}</span>
+                  <span className={`badge ${tx.type}`}>{tEnum('state', tx.type)}</span>
                 </td>
                 <td>{formatMoney(tx.amountCents)}</td>
                 <td>{formatMoney(tx.balanceAfterCents)}</td>

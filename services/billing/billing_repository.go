@@ -315,14 +315,16 @@ func (r *Repository) ReleaseStaleAccrual(ctx context.Context, before time.Time) 
 }
 
 // MonthToDateTokens returns the organization's cumulative charged token
-// volume for (model, card) in the month containing before, excluding
-// the current hour — the D3 tier-selection input.
+// volume for (model, card) in the month containing before, excluding the
+// current hour — the D3 tier-selection input. cached_tokens is a subset of
+// prompt_tokens, so adding it would inflate the tier volume; prompt,
+// completion and reasoning are the distinct billed token classes.
 func (r *Repository) MonthToDateTokens(ctx context.Context, orgID, modelID, cardType string, monthStart, before int64) (int64, error) {
 	var agg struct {
 		Total int64
 	}
 	err := r.DB(ctx).Model(&ChargeRecord{}).
-		Select("COALESCE(SUM(prompt_tokens + completion_tokens + cached_tokens + reasoning_tokens),0) AS total").
+		Select("COALESCE(SUM(prompt_tokens + completion_tokens + reasoning_tokens),0) AS total").
 		Where("organization_id = ? AND model_id = ? AND accelerator_type = ? AND period_start >= ? AND period_start < ?",
 			orgID, modelID, cardType, monthStart, before).
 		Scan(&agg).Error
@@ -473,10 +475,23 @@ func (r *Repository) FindPrice(ctx context.Context, priceID string) (*PriceEntry
 	return &row, nil
 }
 
-// DeletePrice removes one price version. Committed charges keep their
-// stored amount and price_id, so the ledger is unaffected; only future
-// settlement stops reading the version.
+// ErrPriceInUse reports a delete attempt on a price version that a charge
+// record still references. Keeping the version preserves the audit trail
+// from a charge back to the exact rate row that produced it.
+var ErrPriceInUse = errors.New("price is referenced by charge records")
+
+// DeletePrice removes an unused price version. A version referenced by any
+// charge record is kept so the audit trace survives; the caller maps
+// ErrPriceInUse to a business error. Charges keep their stored amount and
+// price_id regardless.
 func (r *Repository) DeletePrice(ctx context.Context, priceID string) (bool, error) {
+	var references int64
+	if err := r.DB(ctx).Model(&ChargeRecord{}).Where("price_id = ?", priceID).Count(&references).Error; err != nil {
+		return false, err
+	}
+	if references > 0 {
+		return false, ErrPriceInUse
+	}
 	result := r.DB(ctx).Where("id = ?", priceID).Delete(&PriceEntry{})
 	if result.Error != nil {
 		return false, result.Error

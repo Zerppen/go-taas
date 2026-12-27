@@ -19,8 +19,8 @@ type ErrorBucketRow struct {
 
 // ErrorCauseAggRow is one error code's aggregate in the top-causes table.
 type ErrorCauseAggRow struct {
-	ErrorCode   string
-	ErrorCount  int64
+	ErrorCode    string
+	ErrorCount   int64
 	RequestCount int64
 }
 

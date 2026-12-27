@@ -388,6 +388,17 @@ func TestFVTOptimizationRuleMatrix(t *testing.T) {
 	r1, _ := items[0].(map[string]any)
 	alternatives, _ := r1["alternatives"].([]any)
 	assert.NotEmpty(t, alternatives, "R1 must list the cheaper alternative")
+	assert.Equal(t, "customer", r1["beneficiary"], "R1 is a customer bill saving estimate")
+	assert.Equal(t, "billable_spend", r1["savingsBasis"])
+	assumptions, _ := r1["assumptions"].([]any)
+	require.NotEmpty(t, assumptions, "R1 must state what it did and did not verify")
+	assert.Contains(t, fmt.Sprint(assumptions), "capability")
+	inputsJSON, _ := r1["inputsJson"].(string)
+	require.NotEmpty(t, inputsJSON)
+	var inputs map[string]any
+	require.NoError(t, json.Unmarshal([]byte(inputsJSON), &inputs))
+	assert.Contains(t, inputs, "current_monthly_cost")
+	assert.Contains(t, inputs, "candidate_monthly_cost")
 	acting, _ := r1["actingPage"].(map[string]any)
 	require.NotNil(t, acting)
 	route, _ := acting["route"].(string)
@@ -400,6 +411,10 @@ func TestFVTOptimizationRuleMatrix(t *testing.T) {
 	require.NotNil(t, overview)
 	total, _ := overview["totalEstimatedMonthlySaving"].(string)
 	assert.NotEmpty(t, total)
+	customer, _ := overview["customerEstimatedMonthlySaving"].(string)
+	platform, _ := overview["platformEstimatedMonthlySaving"].(string)
+	assert.NotEmpty(t, customer, "overview splits customer savings")
+	assert.NotEmpty(t, platform, "overview splits platform savings")
 }
 
 // TestFVTOptimizationDismissRestoreLifecycle covers the dismiss and

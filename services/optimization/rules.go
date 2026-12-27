@@ -38,6 +38,9 @@ type ComputedRecommendation struct {
 	Alternatives           []AlternativeEntry
 	ActingPageAdmin        ActingLink
 	ActingPageUser         ActingLink
+	Assumptions            []string
+	SavingsBasis           string
+	Beneficiary            string
 }
 
 // AlternativeEntry is one R1 runner-up candidate (the drawer's
@@ -104,6 +107,7 @@ type orgModelUsage struct {
 	PromptTokens     int64
 	CompletionTokens int64
 	CachedTokens     int64
+	ReasoningTokens  int64
 	Spend            float64
 	// byCard keeps the per-card groups for the per-card arithmetic.
 	byCard map[string]ChargeGroup
@@ -128,6 +132,7 @@ func rollupByOrgModel(groups []ChargeGroup) map[string]*orgModelUsage {
 		u.PromptTokens += g.PromptTokens
 		u.CompletionTokens += g.CompletionTokens
 		u.CachedTokens += g.CachedTokens
+		u.ReasoningTokens += g.ReasoningTokens
 		u.Spend += g.Spend
 		u.byCard[g.Card] = g
 	}
@@ -193,6 +198,7 @@ func ruleSubstitution(ctx context.Context, rc *ruleContext) ([]ComputedRecommend
 	}
 
 	usage := rollupByOrgModel(groups)
+	factor := monthlyFactor(rc.cfg.WindowDays)
 	var out []ComputedRecommendation
 	for _, u := range usage {
 		modelA, ok := modelByID[u.ModelID]
@@ -204,7 +210,7 @@ func ruleSubstitution(ctx context.Context, rc *ruleContext) ([]ComputedRecommend
 		if u.Requests < int64(rc.cfg.R1.MinRequests) {
 			continue
 		}
-		if u.PromptTokens+u.CompletionTokens < rc.cfg.R1.MinBilledTokens {
+		if u.PromptTokens+u.CompletionTokens+u.ReasoningTokens < rc.cfg.R1.MinBilledTokens {
 			continue
 		}
 		// Context gate (AD12): A's context length must be configured;
@@ -247,21 +253,37 @@ func ruleSubstitution(ctx context.Context, rc *ruleContext) ([]ComputedRecommend
 		if len(candidates) == 0 {
 			continue
 		}
+		sort.Slice(candidates, func(i, j int) bool {
+			if candidates[i].model.Name != candidates[j].model.Name {
+				return candidates[i].model.Name < candidates[j].model.Name
+			}
+			return candidates[i].model.ID < candidates[j].model.ID
+		})
 		// Per candidate: the honest per-card arithmetic (negative
-		// groups offset).
+		// groups offset). Costs and savings are normalized to a
+		// 30-day month so a non-30-day window is not mislabeled.
 		type scored struct {
 			cand       candidate
 			total      float64
+			current    float64
+			candidate  float64
 			perCard    []map[string]any
 			bestInput  float64
 			bestOutput float64
 		}
 		var scoredCandidates []scored
 		for _, cand := range candidates {
-			var total float64
+			var total, currentTotal, candidateTotal float64
 			var perCard []map[string]any
-			var bestInput, bestOutput float64
-			for card, g := range u.byCard {
+			bestInput, bestOutput := -1.0, -1.0
+			// Deterministic card order (the map iteration is random).
+			cards := make([]string, 0, len(u.byCard))
+			for card := range u.byCard {
+				cards = append(cards, card)
+			}
+			sort.Strings(cards)
+			for _, card := range cards {
+				g := u.byCard[card]
 				ratesB, err := applicableRates(ctx, rc, cand.model.ID, card)
 				if err != nil {
 					return nil, err
@@ -269,25 +291,52 @@ func ruleSubstitution(ctx context.Context, rc *ruleContext) ([]ComputedRecommend
 				if ratesB == nil {
 					continue // unpriced group
 				}
-				spendA := g.Spend
-				spendB := float64(g.PromptTokens)/1e6*ratesB.Input + float64(g.CompletionTokens)/1e6*ratesB.Output
-				saving := spendA - spendB
+				current := g.Spend * factor
+				// Mirror billing D2: cached prompt tokens use the cached
+				// rate (falling back to input when no cache discount is
+				// configured), and reasoning is a separate generated
+				// token class priced at the output rate.
+				cachedTokens := g.CachedTokens
+				if cachedTokens > g.PromptTokens {
+					cachedTokens = g.PromptTokens
+				}
+				uncachedTokens := g.PromptTokens - cachedTokens
+				cachedRate := ratesB.Cached
+				if cachedRate <= 0 {
+					cachedRate = ratesB.Input
+				}
+				candidateCost := (float64(uncachedTokens)/1e6*ratesB.Input +
+					float64(cachedTokens)/1e6*cachedRate +
+					float64(g.CompletionTokens+g.ReasoningTokens)/1e6*ratesB.Output) * factor
+				saving := current - candidateCost
 				total += saving
-				bestInput, bestOutput = ratesB.Input, ratesB.Output
+				currentTotal += current
+				candidateTotal += candidateCost
+				if bestInput < 0 || ratesB.Input < bestInput {
+					bestInput = ratesB.Input
+				}
+				if bestOutput < 0 || ratesB.Output < bestOutput {
+					bestOutput = ratesB.Output
+				}
 				perCard = append(perCard, map[string]any{
 					"card":                               card,
 					"requests":                           g.Requests,
 					"prompt_tokens":                      g.PromptTokens,
 					"completion_tokens":                  g.CompletionTokens,
-					"spend":                              round2(spendA),
-					"candidate_spend":                    round2(spendB),
+					"cached_tokens":                      g.CachedTokens,
+					"reasoning_tokens":                   g.ReasoningTokens,
+					"current_monthly_cost":               round2(current),
+					"candidate_monthly_cost":             round2(candidateCost),
 					"candidate_input_price_per_million":  ratesB.Input,
 					"candidate_output_price_per_million": ratesB.Output,
 					"saving":                             round2(saving),
 				})
 			}
+			if bestInput < 0 { // no priced card
+				continue
+			}
 			if total >= rc.cfg.R1.MinSaving {
-				scoredCandidates = append(scoredCandidates, scored{cand: cand, total: total, perCard: perCard, bestInput: bestInput, bestOutput: bestOutput})
+				scoredCandidates = append(scoredCandidates, scored{cand: cand, total: total, current: currentTotal, candidate: candidateTotal, perCard: perCard, bestInput: bestInput, bestOutput: bestOutput})
 			}
 		}
 		if len(scoredCandidates) == 0 {
@@ -321,19 +370,21 @@ func ruleSubstitution(ctx context.Context, rc *ruleContext) ([]ComputedRecommend
 			"requests":               u.Requests,
 			"prompt_tokens":          u.PromptTokens,
 			"completion_tokens":      u.CompletionTokens,
+			"cached_tokens":          u.CachedTokens,
+			"reasoning_tokens":       u.ReasoningTokens,
+			"current_monthly_cost":   round2(best.current),
+			"candidate_monthly_cost": round2(best.candidate),
 			"model_a":                modelA.Name,
 			"model_a_context_length": lengthA,
 			"model_b":                best.cand.model.Name,
 			"model_b_context_length": best.cand.length,
 			"model_b_grant":          map[bool]string{true: "granted", false: "public"}[best.cand.granted],
+			"compatibility_checked":  "context_length_and_entitlement_only",
 			"per_card":               best.perCard,
 		}
-		arithmetic := fmt.Sprintf("(%s x %dM prompt + %s x %dM completion) - (%s x %dM + %s x %dM) = %s %s/month",
-			formatPrice(rc.cfg.Currency), u.PromptTokens/1e6,
-			formatPrice(rc.cfg.Currency), u.CompletionTokens/1e6,
-			formatPrice(rc.cfg.Currency), u.PromptTokens/1e6,
-			formatPrice(rc.cfg.Currency), u.CompletionTokens/1e6,
-			rc.cfg.Currency, formatAmount(best.total))
+		arithmetic := fmt.Sprintf("%s current - %s candidate = %s %s/month (sum of priced cards, normalized to 30 days)",
+			formatAmount(best.current), formatAmount(best.candidate),
+			formatAmount(best.total), rc.cfg.Currency)
 		out = append(out, ComputedRecommendation{
 			Rule:                   RuleSubstitution,
 			TargetType:             TargetOrgModel,
@@ -346,8 +397,16 @@ func ruleSubstitution(ctx context.Context, rc *ruleContext) ([]ComputedRecommend
 			Inputs:                 inputs,
 			Arithmetic:             arithmetic,
 			Alternatives:           alternatives,
-			ActingPageAdmin:        ActingLink{Route: "/admin/models/" + best.cand.model.ID + "/authorizations", Label: "Configure grants"},
+			ActingPageAdmin:        ActingLink{Route: "/admin/models/" + best.cand.model.ID + "/authorizations", Label: "Review model grants"},
 			ActingPageUser:         ActingLink{Route: "/models", Label: "View model catalog"},
+			SavingsBasis:           SavingsBasisBillableSpend,
+			Beneficiary:            BeneficiaryCustomer,
+			Assumptions: []string{
+				"Compatibility is checked only for context length and model entitlement; capability, hardware fit and throughput equivalence are not evaluated.",
+				"Candidate cost uses the applicable card rates at the snapshot time; cards without a candidate price are excluded.",
+				"Current cost is actual billed spend over the window, normalized to 30 days. Tier mix, token mix and future traffic can change the saving.",
+				"Advisory only: no model or grant is changed automatically. Other recommendations may overlap.",
+			},
 		})
 	}
 	return out, nil
@@ -369,6 +428,7 @@ func applicableRates(ctx context.Context, rc *ruleContext, modelID, card string)
 // ruleBatch is R2 — batch migration (per org, per key, per model;
 // architecture 13.3).
 func ruleBatch(ctx context.Context, rc *ruleContext) ([]ComputedRecommendation, error) {
+	factor := monthlyFactor(rc.cfg.WindowDays)
 	groups, err := rc.charges.ChargeGroups(ctx, rc.windowStart)
 	if err != nil {
 		return nil, err
@@ -445,18 +505,21 @@ func ruleBatch(ctx context.Context, rc *ruleContext) ([]ComputedRecommendation, 
 		if offlineRatio < rc.cfg.R2.OfflineRatio && bigRatio < rc.cfg.R2.OfflineRatio {
 			continue
 		}
-		saving := batch.BatchDiscountFactor * ks.Spend
+		monthlySpend := ks.Spend * factor
+		saving := batch.BatchDiscountFactor * monthlySpend
 		suggestion := fmt.Sprintf("Key %s's offline workload on %s fits the batch API", ks.APIKeyID, modelRow.Name)
 		inputs := map[string]any{
-			"window_days":        rc.cfg.WindowDays,
-			"requests":           ks.Requests,
-			"spend":              round2(ks.Spend),
-			"offline_ratio":      round4(offlineRatio),
-			"large_prompt_ratio": round4(bigRatio),
-			"batch_discount":     batch.BatchDiscountFactor,
+			"window_days":           rc.cfg.WindowDays,
+			"requests":              ks.Requests,
+			"spend":                 round2(monthlySpend),
+			"window_spend":          round2(ks.Spend),
+			"offline_ratio":         round4(offlineRatio),
+			"large_prompt_ratio":    round4(bigRatio),
+			"batch_discount":        batch.BatchDiscountFactor,
+			"compatibility_checked": "offline_or_large_prompt_share_only",
 		}
 		arithmetic := fmt.Sprintf("%s x %s = %s %s/month",
-			formatAmount(batch.BatchDiscountFactor), formatAmount(ks.Spend),
+			formatAmount(batch.BatchDiscountFactor), formatAmount(monthlySpend),
 			rc.cfg.Currency, formatAmount(saving))
 		out = append(out, ComputedRecommendation{
 			Rule:                   RuleBatch,
@@ -470,8 +533,15 @@ func ruleBatch(ctx context.Context, rc *ruleContext) ([]ComputedRecommendation, 
 			EstimatedMonthlySaving: round2(saving),
 			Inputs:                 inputs,
 			Arithmetic:             arithmetic,
-			ActingPageAdmin:        ActingLink{Route: "/admin/batch", Label: "Submit batch job"},
-			ActingPageUser:         ActingLink{Route: "/batch", Label: "Submit batch job"},
+			ActingPageAdmin:        ActingLink{Route: "/admin/batch", Label: "Open batch jobs"},
+			ActingPageUser:         ActingLink{Route: "/batch", Label: "Open batch jobs"},
+			SavingsBasis:           SavingsBasisBatchDiscount,
+			Beneficiary:            BeneficiaryCustomer,
+			Assumptions: []string{
+				"Assumes the configured batch discount applies to the whole mapped spend and the offline/large-prompt share persists.",
+				"Batch latency, model feature compatibility and queue limits are not evaluated.",
+				"Advisory only: no workload is moved automatically. Other recommendations may overlap.",
+			},
 		})
 	}
 	return out, nil
@@ -602,6 +672,7 @@ func ruleIdleService(ctx context.Context, rc *ruleContext) ([]ComputedRecommenda
 			"idle_requests_per_day": round4(requestsPerDay),
 			"idle_window_days":      rc.cfg.R3.IdleWindowDays,
 		}
+		inputs["monthly_infrastructure_cost"] = round2(saving)
 		arithmetic := fmt.Sprintf("%d replicas x %s/hour x 24 x 30 = %s %s/month",
 			svc.Replicas, formatAmount(hourlyCost), rc.cfg.Currency, formatAmount(saving))
 		out = append(out, ComputedRecommendation{
@@ -615,7 +686,15 @@ func ruleIdleService(ctx context.Context, rc *ruleContext) ([]ComputedRecommenda
 			EstimatedMonthlySaving: round2(saving),
 			Inputs:                 inputs,
 			Arithmetic:             arithmetic,
-			ActingPageAdmin:        ActingLink{Route: "/admin/autoscaling", Label: "Enable scale-to-zero"},
+			ActingPageAdmin:        ActingLink{Route: "/admin/autoscaling", Label: "Open autoscaling settings"},
+			SavingsBasis:           SavingsBasisIdleInfra,
+			Beneficiary:            BeneficiaryPlatform,
+			Assumptions: []string{
+				"Measures platform-side idle infrastructure cost, not a customer invoice reduction.",
+				"Assumes idle services can scale to zero and the configured hourly card cost stays constant over 30 days.",
+				"Request bursts, cold-start latency and replica floor requirements are not evaluated.",
+				"Advisory only: no autoscaling policy is changed automatically.",
+			},
 		})
 	}
 	return out, nil
@@ -643,6 +722,7 @@ func effectiveAutoscaling(autoscalingJSON string, global *PolicyRow) (enabled bo
 // ruleCache is R4 — cache-hit improvement (per org, per model;
 // architecture 13.3).
 func ruleCache(ctx context.Context, rc *ruleContext) ([]ComputedRecommendation, error) {
+	factor := monthlyFactor(rc.cfg.WindowDays)
 	groups, err := rc.charges.ChargeGroups(ctx, rc.windowStart)
 	if err != nil {
 		return nil, err
@@ -694,7 +774,13 @@ func ruleCache(ctx context.Context, rc *ruleContext) ([]ComputedRecommendation, 
 		var total float64
 		var discountTokens float64
 		var perCard []map[string]any
-		for card, g := range u.byCard {
+		cards := make([]string, 0, len(u.byCard))
+		for card := range u.byCard {
+			cards = append(cards, card)
+		}
+		sort.Strings(cards)
+		for _, card := range cards {
+			g := u.byCard[card]
 			rates, err := applicableRates(ctx, rc, u.ModelID, card)
 			if err != nil {
 				return nil, err
@@ -708,7 +794,7 @@ func ruleCache(ctx context.Context, rc *ruleContext) ([]ComputedRecommendation, 
 			}
 			cacheMiss := g.PromptTokens - g.CachedTokens
 			assumedCached := rc.cfg.R4.DefaultHitAssumption * float64(cacheMiss)
-			saving := assumedCached / 1e6 * discount
+			saving := assumedCached / 1e6 * discount * factor
 			total += saving
 			discountTokens += float64(cacheMiss) * discount
 			perCard = append(perCard, map[string]any{
@@ -742,7 +828,7 @@ func ruleCache(ctx context.Context, rc *ruleContext) ([]ComputedRecommendation, 
 			formatAmount(rc.cfg.R4.DefaultHitAssumption),
 			(u.PromptTokens-u.CachedTokens)/1e6,
 			formatPrice(rc.cfg.Currency)+formatAmount(weightedDiscount),
-			rc.cfg.Currency, formatAmount(total))
+			rc.cfg.Currency, formatAmount(total)) + fmt.Sprintf(" (from %d-day window, normalized to 30 days)", rc.cfg.WindowDays)
 		out = append(out, ComputedRecommendation{
 			Rule:                   RuleCache,
 			TargetType:             TargetOrgModel,
@@ -754,11 +840,28 @@ func ruleCache(ctx context.Context, rc *ruleContext) ([]ComputedRecommendation, 
 			EstimatedMonthlySaving: round2(total),
 			Inputs:                 inputs,
 			Arithmetic:             arithmetic,
-			ActingPageAdmin:        ActingLink{Route: "/admin/pricing", Label: "View pricing"},
-			ActingPageUser:         ActingLink{Route: "/pricing", Label: "View pricing"},
+			ActingPageAdmin:        ActingLink{Route: "/admin/pricing", Label: "Review pricing"},
+			ActingPageUser:         ActingLink{Route: "/pricing", Label: "Review pricing"},
+			SavingsBasis:           SavingsBasisAssumedCache,
+			Beneficiary:            BeneficiaryCustomer,
+			Assumptions: []string{
+				"Assumes the configured default cache-hit rate is achievable on currently uncached prompt tokens.",
+				"Uses the cached-token price difference at the snapshot time; actual hit rate, prompt structure and traffic mix may differ.",
+				"Only models served by a configured prefix-cache engine are considered.",
+				"Advisory only: no prompt or deployment is changed automatically. Other recommendations may overlap.",
+			},
 		})
 	}
 	return out, nil
+}
+
+// monthlyFactor normalizes a window's cost to a 30-day month so the
+// "monthly" label is not applied to an arbitrary window.
+func monthlyFactor(windowDays int) float64 {
+	if windowDays <= 0 {
+		windowDays = 1
+	}
+	return 30 / float64(windowDays)
 }
 
 // round2 rounds to 2 decimal places (the stored precision).

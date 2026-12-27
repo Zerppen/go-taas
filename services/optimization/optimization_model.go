@@ -67,6 +67,20 @@ const (
 	TriggerAdmin  = "admin"
 )
 
+// Savings basis and beneficiary values (design D12): every estimate
+// states what it measures and who benefits. R1/R2/R4 estimate a
+// customer bill/spend effect; R3 estimates platform-side idle
+// infrastructure cost.
+const (
+	SavingsBasisBillableSpend = "billable_spend"
+	SavingsBasisBatchDiscount = "batch_discount"
+	SavingsBasisIdleInfra     = "idle_infrastructure_cost"
+	SavingsBasisAssumedCache  = "assumed_cache_discount"
+
+	BeneficiaryCustomer = "customer"
+	BeneficiaryPlatform = "platform"
+)
+
 // Bounds constants (architecture Section 4).
 const (
 	// maxDismissNoteLen bounds the dismiss free-text note.
@@ -126,6 +140,13 @@ type Recommendation struct {
 	ActingPageAdmin datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	// ActingPageUser is the end-user acting link {route, label} (AD16).
 	ActingPageUser datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
+	// Assumptions is the JSON string array of explicit limits behind the
+	// estimate. Flat, not a relation: one row is one condition.
+	Assumptions datatypes.JSON `gorm:"type:jsonb;not null;default:'[]'"`
+	// SavingsBasis names what the saving is measured against.
+	SavingsBasis string `gorm:"size:32;not null;default:''"`
+	// Beneficiary is customer | platform.
+	Beneficiary string `gorm:"size:16;not null;default:''"`
 	// FirstSeenAt is preserved by the upsert: the first time this
 	// fingerprint appeared.
 	FirstSeenAt time.Time

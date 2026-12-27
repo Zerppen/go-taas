@@ -26,9 +26,10 @@ service BillingService {
     option (google.api.http) = {get: "/api/v1/admin/billing/prices"};
   }
 
-  // DeletePrice removes one price version. Charges already committed keep
-  // their stored amount and price_id; only future settlement stops using
-  // the version. An unknown id returns 10509.
+  // DeletePrice removes an unused price version. A version referenced by
+  // any charge record is kept as audit evidence and the call returns 10516;
+  // committed charges always keep their stored amount and price_id. An
+  // unknown id returns 10501 (CodePriceNotFound).
   // Admin-surface API: served under /api/v1/admin.
   rpc DeletePrice(DeletePriceRequest) returns (DeletePriceResponse) {
     option (google.api.http) = {delete: "/api/v1/admin/billing/prices/{price_id}"};
@@ -1496,4 +1497,12 @@ message GetForecastResponse {
   repeated ForecastBucket history = 5;
   repeated ForecastPoint forecast = 6;
   ForecastSummary summary = 7;
+  // confidence_level is the nominal coverage of the prediction band
+  // (0.95). The band is a normal-approximation heuristic, not a formal
+  // guarantee: it widens as 1.96 x population standard deviation x
+  // sqrt(forecast step).
+  double confidence_level = 8;
+  // assumptions lists the method's explicit limits and modeling
+  // assumptions so the UI can label the forecast honestly.
+  repeated string assumptions = 9;
 }

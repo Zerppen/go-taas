@@ -5,6 +5,7 @@
 // route /admin/forecast, API /api/v1/admin/forecast.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { navigate } from '../router';
 import { useApi } from '../surface';
 import { useOrg } from '../org';
 import { useI18n } from '../i18n';
@@ -36,6 +37,8 @@ interface GetForecastResponse {
   history: ForecastBucket[];
   forecast: ForecastPoint[];
   summary: { totalTokens: string; totalCostCents: string };
+  confidenceLevel: number;
+  assumptions: string[];
 }
 
 const RANGE_PRESETS = [
@@ -304,6 +307,32 @@ export default function ForecastPage() {
               <div className="usage-kpi-note">{t('forecast.confidenceNote')}</div>
             </div>
           </div>
+
+          <section className="panel" data-testid="forecast-method">
+            <h3>{t('forecast.methodTitle')}</h3>
+            <div className="usage-panel-hint">
+              {t('forecast.methodValue', {
+                method: data?.method || '—',
+                level: Math.round((data?.confidenceLevel || 0) * 100),
+              })}
+            </div>
+            <ul className="muted">
+              {(data?.assumptions || []).map((a) => (
+                <li key={a}>{a}</li>
+              ))}
+            </ul>
+            <p className="muted" data-testid="forecast-budget-note">
+              {t('forecast.budgetNote')}{' '}
+              <button
+                type="button"
+                className="link-button"
+                data-testid="forecast-open-budgets"
+                onClick={() => navigate('/admin/budgets')}
+              >
+                {t('forecast.openBudgets')}
+              </button>
+            </p>
+          </section>
 
           <section className="panel usage-trend-panel">
             <div className="usage-panel-head">

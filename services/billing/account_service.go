@@ -734,7 +734,7 @@ func (s *Service) reserveMicros(ctx context.Context, model string, maxOutputToke
 			return 0
 		}
 	}
-	return EstimateAccrualMicros(entry, 0, tokens, 0)
+	return EstimateAccrualMicros(entry, 0, tokens, 0, 0)
 }
 
 // outstandingHolds returns the micros reserved by in-flight requests in one

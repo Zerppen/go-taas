@@ -180,6 +180,10 @@ const amountScale = 1_000_000
 // priced at the input rate and the cache hits are priced once at the cache
 // rate. A configured cache rate of 0 means "not discounted" (model.proto),
 // so cache hits then use the effective input rate rather than becoming free.
+// reasoning_tokens is the generated-token count reported separately from
+// completion_tokens (adapters normalize OpenAI-style usage where reasoning is
+// a subset of completion), so it prices at the output rate as an additional
+// term rather than being dropped.
 func computeAmount(group *UsageGroup, entry *PriceEntry, tierInputRate, tierOutputRate float64) float64 {
 	inputRate := entry.InputPricePerMillion
 	outputRate := entry.OutputPricePerMillion
@@ -190,6 +194,7 @@ func computeAmount(group *UsageGroup, entry *PriceEntry, tierInputRate, tierOutp
 	uncached, cached := splitPromptTokens(group.PromptTokens, group.CachedTokens)
 	amount := float64(uncached)*inputRate/1_000_000 +
 		float64(group.CompletionTokens)*outputRate/1_000_000 +
+		float64(group.ReasoningTokens)*outputRate/1_000_000 +
 		float64(cached)*effectiveCachedRate(inputRate, entry.CachedPricePerMillion)/1_000_000
 	return math.Round(amount*amountScale) / amountScale
 }
@@ -246,7 +251,7 @@ func CentsToMicros(cents int64) int64 { return cents * MicrosPerCent }
 //   - A nil entry (no price yet) accrues nothing: an unpriceable request
 //     cannot be turned into money, and inventing a number would block a
 //     tenant for a configuration gap.
-func EstimateAccrualMicros(entry *PriceEntry, promptTokens, completionTokens, cachedTokens int64) int64 {
+func EstimateAccrualMicros(entry *PriceEntry, promptTokens, completionTokens, reasoningTokens, cachedTokens int64) int64 {
 	if entry == nil {
 		return 0
 	}
@@ -265,6 +270,7 @@ func EstimateAccrualMicros(entry *PriceEntry, promptTokens, completionTokens, ca
 	uncached, cached := splitPromptTokens(promptTokens, cachedTokens)
 	amount := float64(uncached)*inputRate/1_000_000 +
 		float64(completionTokens)*outputRate/1_000_000 +
+		float64(reasoningTokens)*outputRate/1_000_000 +
 		float64(cached)*effectiveCachedRate(inputRate, entry.CachedPricePerMillion)/1_000_000
 	return AmountMicros(amount)
 }

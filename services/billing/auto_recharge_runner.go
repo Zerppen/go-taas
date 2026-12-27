@@ -115,7 +115,7 @@ func (s *Service) autoRechargeOne(ctx context.Context, acc *Account) error {
 	}
 	// Auto-pay via the mock channel; the ledger row is tagged auto_recharge so
 	// the daily-cap query can see it.
-	_, err = s.payPaymentIntent(ctx, intent.ID, MoneyMovement{
+	_, err = s.completePaymentIntent(ctx, intent.ID, MoneyMovement{
 		Note:   "auto-recharge",
 		Source: SourceAutoRecharge,
 	})

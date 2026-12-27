@@ -16,6 +16,7 @@ import {
   type ListReportsResponse,
   type ListScheduleRunsResponse,
   type ListSchedulesResponse,
+  type OrganizationSummary,
   type Report,
   type ReportSchedule,
 } from '../api';
@@ -82,9 +83,19 @@ function downloadCSV(csv: string, filename: string) {
   URL.revokeObjectURL(url);
 }
 
+// normalizeReportEnum strips a proto enum prefix so both the canonical
+// lowercase wire value (model) and the enum name (REPORT_DIMENSION_MODEL)
+// map to the same lookup key.
+function normalizeReportEnum(value: string, prefix: string): string {
+  const upper = value.toUpperCase();
+  const full = `${prefix}_`;
+  const bare = upper.startsWith(full) ? value.slice(full.length) : value;
+  return bare.toLowerCase();
+}
+
 // dimensionLabel maps a wire dimension to a display label.
 function dimensionLabel(d: string, t: (k: string) => string): string {
-  switch (d) {
+  switch (normalizeReportEnum(d, 'REPORT_DIMENSION')) {
     case 'organization':
       return t('reports.dimOrganization');
     case 'api_key':
@@ -93,6 +104,46 @@ function dimensionLabel(d: string, t: (k: string) => string): string {
       return t('reports.dimModel');
     default:
       return d;
+  }
+}
+
+// granularityLabel maps a wire granularity to a display label.
+function granularityLabel(g: string, t: (k: string) => string): string {
+  switch (normalizeReportEnum(g, 'REPORT_GRANULARITY')) {
+    case 'daily':
+      return t('reports.granDaily');
+    case 'hourly':
+      return t('reports.granHourly');
+    default:
+      return g;
+  }
+}
+
+// frequencyLabel maps a schedule frequency to a display label.
+function frequencyLabel(f: string, t: (k: string) => string): string {
+  switch (normalizeReportEnum(f, 'REPORT_FREQUENCY')) {
+    case 'daily':
+      return t('reports.freqDaily');
+    case 'weekly':
+      return t('reports.freqWeekly');
+    case 'monthly':
+      return t('reports.freqMonthly');
+    default:
+      return f;
+  }
+}
+
+// relativeRangeLabel maps a schedule relative range to a display label.
+function relativeRangeLabel(range: string, t: (k: string) => string): string {
+  switch (normalizeReportEnum(range, 'RELATIVE_RANGE')) {
+    case 'last_7_days':
+      return t('reports.relLast7Days');
+    case 'last_30_days':
+      return t('reports.relLast30Days');
+    case 'last_month':
+      return t('reports.relLastMonth');
+    default:
+      return range;
   }
 }
 
@@ -109,6 +160,26 @@ export default function BillingReportsPage() {
   const { t } = useI18n();
   const [tab, setTab] = useState<'reports' | 'schedules'>('reports');
   const [notice, setNotice] = useState('');
+  // Full organization directory for the report/schedule org pickers.
+  const [organizations, setOrganizations] = useState<OrganizationSummary[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .get<{ organizations?: OrganizationSummary[] }>(
+        '/api/v1/admin/tenancy/organizations?page.limit=100',
+        orgId,
+      )
+      .then((data) => {
+        if (active) setOrganizations(data.organizations || []);
+      })
+      .catch(() => {
+        // The current organization remains selectable when the directory fails.
+      });
+    return () => {
+      active = false;
+    };
+  }, [orgId]);
 
   // Reports state.
   const [reports, setReports] = useState<Report[]>([]);
@@ -341,6 +412,15 @@ export default function BillingReportsPage() {
     setTab('schedules');
   };
 
+  // Current-org option is retained even when the directory omitted it.
+  const organizationOptions = organizations.map((org) => ({
+    id: org.organizationId,
+    label: org.displayName ? `${org.displayName} — ${org.organizationId}` : org.organizationId,
+  }));
+  if (orgId && !organizationOptions.some((org) => org.id === orgId)) {
+    organizationOptions.unshift({ id: orgId, label: orgId });
+  }
+
   return (
     <div className="page" data-testid="billing-reports-page">
       <div className="page-header">
@@ -411,7 +491,11 @@ export default function BillingReportsPage() {
                   onChange={(e) => setReportOrg(e.target.value)}
                 >
                   <option value="">{t('reports.allOrganizations')}</option>
-                  {orgId && <option value={orgId}>{orgId}</option>}
+                  {organizationOptions.map((org) => (
+                    <option key={org.id} value={org.id}>
+                      {org.label}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div className="form-row">
@@ -534,7 +618,7 @@ export default function BillingReportsPage() {
                       <td>{r.name}</td>
                       <td>{dimensionLabel(r.dimension, t)}</td>
                       <td>{rangeLabel(r)}</td>
-                      <td>{r.granularity}</td>
+                      <td>{granularityLabel(r.granularity, t)}</td>
                       <td data-testid={`report-status-${r.reportId}`}>
                         <StateBadge state={r.status} />
                         {generatingId === r.reportId && (
@@ -618,7 +702,11 @@ export default function BillingReportsPage() {
                 onChange={(e) => setScheduleOrg(e.target.value)}
               >
                 <option value="">{t('reports.allOrganizations')}</option>
-                {orgId && <option value={orgId}>{orgId}</option>}
+                {organizationOptions.map((org) => (
+                  <option key={org.id} value={org.id}>
+                    {org.label}
+                  </option>
+                ))}
               </select>
             </div>
             <div className="form-row">
@@ -723,8 +811,8 @@ export default function BillingReportsPage() {
                     <tr key={sc.scheduleId} data-testid={`schedule-row-${sc.scheduleId}`}>
                       <td>{sc.name}</td>
                       <td>{dimensionLabel(sc.dimension, t)}</td>
-                      <td>{t(`reports.rel${sc.relativeRange.replace(/_/g, '')}`)}</td>
-                      <td>{sc.frequency}</td>
+                      <td>{relativeRangeLabel(sc.relativeRange, t)}</td>
+                      <td>{frequencyLabel(sc.frequency, t)}</td>
                       <td>
                         <StateBadge state={sc.status} />
                       </td>

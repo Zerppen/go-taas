@@ -19,6 +19,7 @@ type ChargeGroup struct {
 	PromptTokens     int64
 	CompletionTokens int64
 	CachedTokens     int64
+	ReasoningTokens  int64
 	Spend            float64
 }
 
@@ -138,6 +139,7 @@ func (r *gormChargeReader) ChargeGroups(ctx context.Context, since time.Time) ([
 			"SUM(prompt_tokens) AS prompt_tokens, "+
 			"SUM(completion_tokens) AS completion_tokens, "+
 			"SUM(cached_tokens) AS cached_tokens, "+
+			"SUM(reasoning_tokens) AS reasoning_tokens, "+
 			"SUM(amount) AS spend").
 		Where("priced = ? AND period_start >= ?", true, since.Unix()).
 		Group("organization_id, api_key_id, model_id, accelerator_type").

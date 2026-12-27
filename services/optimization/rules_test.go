@@ -234,6 +234,104 @@ func TestRuleSubstitutionSkipsUngranted(t *testing.T) {
 	assert.Empty(t, rows)
 }
 
+// TestRuleSubstitutionMultiCardArithmetic covers R1's per-card totals:
+// the arithmetic sums each priced card instead of overwriting one
+// rate, exposes current/candidate cost, and labels the saving basis.
+func TestRuleSubstitutionMultiCardArithmetic(t *testing.T) {
+	db := newRulesDB(t)
+	seedRulesCommon(t, db)
+	now := time.Now().UTC()
+
+	// A second, more expensive card cell for both models.
+	exec(t, db, `INSERT INTO price_entries (id, model_id, accelerator_type, input_price_per_million, output_price_per_million, cached_price_per_million, currency, effective_from, tiers_json)
+		VALUES ('p1-card', 'm-big', 'a800', 100, 100, 1, 'CNY', ?, '[]')`, now.Unix()-86400)
+	exec(t, db, `INSERT INTO price_entries (id, model_id, accelerator_type, input_price_per_million, output_price_per_million, cached_price_per_million, currency, effective_from, tiers_json)
+		VALUES ('p2-card', 'm-small', 'a800', 5, 5, 0.5, 'CNY', ?, '[]')`, now.Unix()-86400)
+	// Two cards under the same (org, model): default saving 100-2=98,
+	// a800 saving 200-5=195, total 293; current 300, candidate 7.
+	exec(t, db, `INSERT INTO charge_records (id, organization_id, api_key_id, model_id, accelerator_type, period_start, period_end,
+		prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, request_count, amount, currency, price_id, tier_index, priced, month_to_date_tokens)
+		VALUES ('c-default', 'org-1', 'key-1', 'm-big', 'default', ?, ?, 1000000, 0, 0, 0, 20, 100, 'CNY', 'p1', -1, 1, 0)`,
+		now.AddDate(0, 0, -1).Unix(), now.Unix())
+	exec(t, db, `INSERT INTO charge_records (id, organization_id, api_key_id, model_id, accelerator_type, period_start, period_end,
+		prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, request_count, amount, currency, price_id, tier_index, priced, month_to_date_tokens)
+		VALUES ('c-card', 'org-1', 'key-1', 'm-big', 'a800', ?, ?, 1000000, 0, 0, 0, 20, 200, 'CNY', 'p1-card', -1, 1, 0)`,
+		now.AddDate(0, 0, -1).Unix(), now.Unix())
+
+	cfg := config.OptimizationConfig{
+		WindowDays: 30, TopNPerOrg: 50, Currency: "CNY",
+		R1:                  config.OptimizationR1Config{MinRequests: 1, MinBilledTokens: 1000, ContextRatio: 0.8, MinSaving: 1},
+		ModelContextLengths: map[string]int64{"qwen-72b": 131072, "qwen-7b": 131072},
+	}
+	engine := NewEngine(db, cfg, nil)
+	_, err := engine.Run(context.Background(), TriggerAdmin)
+	require.NoError(t, err)
+
+	repo := NewRepository(db)
+	rows, _, err := repo.List(context.Background(), Filter{Rule: RuleSubstitution}, SurfaceAdmin, "")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	row := rows[0].Recommendation
+	assert.InDelta(t, 293.0, row.EstimatedMonthlySaving, 0.01)
+	assert.Equal(t, SavingsBasisBillableSpend, row.SavingsBasis)
+	assert.Equal(t, BeneficiaryCustomer, row.Beneficiary)
+	assert.NotEmpty(t, row.Assumptions)
+	assert.Contains(t, row.Arithmetic, "300.00 current - 7.00 candidate = 293.00 CNY/month")
+
+	var inputs map[string]any
+	require.NoError(t, json.Unmarshal(row.Inputs, &inputs))
+	assert.Equal(t, float64(300), inputs["current_monthly_cost"])
+	assert.Equal(t, float64(7), inputs["candidate_monthly_cost"])
+	perCard, ok := inputs["per_card"].([]any)
+	require.True(t, ok)
+	assert.Len(t, perCard, 2)
+}
+
+// TestRuleSubstitutionCandidateCostUsesCachedAndReasoning verifies the
+// candidate estimate mirrors billing's D2 classes: cached prompt tokens
+// use the cached rate and reasoning tokens are a separate generated
+// token class at the output rate.
+func TestRuleSubstitutionCandidateCostUsesCachedAndReasoning(t *testing.T) {
+	db := newRulesDB(t)
+	seedRulesCommon(t, db)
+	now := time.Now().UTC()
+
+	exec(t, db, `INSERT INTO charge_records (id, organization_id, api_key_id, model_id, accelerator_type, period_start, period_end,
+		prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, request_count, amount, currency, price_id, tier_index, priced, month_to_date_tokens)
+		VALUES ('c1', 'org-1', 'key-1', 'm-big', 'default', ?, ?, 1000000, 100000, 200000, 300000, 1000, 100, 'CNY', 'p1', -1, 1, 0)`,
+		now.AddDate(0, 0, -1).Unix(), now.Unix())
+
+	cfg := config.OptimizationConfig{
+		WindowDays: 30, TopNPerOrg: 50, Currency: "CNY",
+		R1:                  config.OptimizationR1Config{MinRequests: 1, MinBilledTokens: 1000, ContextRatio: 0.8, MinSaving: 1},
+		ModelContextLengths: map[string]int64{"qwen-72b": 131072, "qwen-7b": 131072},
+	}
+	engine := NewEngine(db, cfg, nil)
+	_, err := engine.Run(context.Background(), TriggerAdmin)
+	require.NoError(t, err)
+
+	repo := NewRepository(db)
+	rows, _, err := repo.List(context.Background(), Filter{Rule: RuleSubstitution}, SurfaceAdmin, "")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	row := rows[0].Recommendation
+	// Candidate: 800K uncached*2 + 200K cached*0.2 + 400K generated*6
+	// = 1.6 + 0.04 + 2.4 = 4.04; current 100; saving 95.96.
+	assert.InDelta(t, 95.96, row.EstimatedMonthlySaving, 0.01)
+	assert.Contains(t, row.Arithmetic, "100.00 current - 4.04 candidate = 95.96 CNY/month")
+
+	var inputs map[string]any
+	require.NoError(t, json.Unmarshal(row.Inputs, &inputs))
+	assert.Equal(t, float64(4.04), inputs["candidate_monthly_cost"])
+	perCard, ok := inputs["per_card"].([]any)
+	require.True(t, ok)
+	require.Len(t, perCard, 1)
+	card, ok := perCard[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, float64(200000), card["cached_tokens"])
+	assert.Equal(t, float64(300000), card["reasoning_tokens"])
+}
+
 // TestPeakWindowParsing covers the peak-window helpers.
 func TestPeakWindowParsing(t *testing.T) {
 	start, end, ok := parseHourWindow("09:00-18:00")

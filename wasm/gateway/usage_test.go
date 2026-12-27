@@ -42,3 +42,22 @@ func TestExtractUsageKeepsGrossPromptForTopLevelCacheHits(t *testing.T) {
 	assert.Equal(t, int64(4), usage.cached)
 	assert.Equal(t, int64(5), usage.completion)
 }
+
+// OpenAI-compatible engines include reasoning in completion_tokens. The
+// gateway splits them so billing's completion+reasoning terms charge each
+// generated token once.
+func TestExtractUsageSplitsReasoningOutOfCompletion(t *testing.T) {
+	usage, ok := extractUsage(`{"usage":{"prompt_tokens":10,"completion_tokens":5,"reasoning_tokens":2}}`)
+
+	require.True(t, ok)
+	assert.Equal(t, int64(3), usage.completion)
+	assert.Equal(t, int64(2), usage.reasoning)
+}
+
+func TestExtractUsageClampsOversizedReasoningToCompletion(t *testing.T) {
+	usage, ok := extractUsage(`{"usage":{"prompt_tokens":10,"completion_tokens":2,"reasoning_tokens":9}}`)
+
+	require.True(t, ok)
+	assert.Equal(t, int64(0), usage.completion)
+	assert.Equal(t, int64(2), usage.reasoning)
+}

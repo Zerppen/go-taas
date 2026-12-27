@@ -16,10 +16,10 @@ import (
 
 // fakeSpendLimits is the SpendLimitResolver seam for the funds tests.
 type fakeSpendLimits struct {
-	userLimit   int64
+	userLimit    int64
 	projectLimit int64
-	memberLimit int64
-	memberErr   error
+	memberLimit  int64
+	memberErr    error
 }
 
 func (f fakeSpendLimits) ProjectMonthlySpendLimitCents(context.Context, string) (int64, error) {
@@ -136,9 +136,10 @@ func TestScopedSpentCentsFiltersScope(t *testing.T) {
 	assert.EqualValues(t, 1500, cents)
 }
 
-// TestDeletePriceRemovesOnlyTheVersion covers the admin delete: the row
-// disappears, an unknown id answers 10501, and a committed charge keeps
-// its amount.
+// TestDeletePriceRemovesOnlyUnusedVersions covers the admin delete: a
+// referenced version is kept for audit trace (10516), an unused version is
+// removed, an unknown id answers 10501, and a committed charge keeps its
+// amount.
 func TestDeletePriceRemovesOnlyTheVersion(t *testing.T) {
 	db := newBillingTestDB(t)
 	svc := NewForFVT(db, nil)
@@ -160,17 +161,35 @@ func TestDeletePriceRemovesOnlyTheVersion(t *testing.T) {
 	}).Error)
 
 	_, err = svc.DeletePrice(ctx, &billingv1.DeletePriceRequest{PriceId: stored.ID})
-	require.NoError(t, err)
+	assert.Equal(t, apierrors.CodePriceInUse, apierrors.CodeOf(err),
+		"a referenced version is audit evidence and cannot be deleted")
 
 	remaining, err := repo.FindPrice(ctx, stored.ID)
 	require.NoError(t, err)
-	assert.Nil(t, remaining)
+	require.NotNil(t, remaining, "the referenced version stays readable")
 
 	var charge ChargeRecord
 	require.NoError(t, db.Where("api_key_id = ?", "k1").First(&charge).Error)
 	assert.Equal(t, 0.5, charge.Amount, "a committed charge keeps its amount")
 
+	// An unused version can still be deleted.
+	unused, err := repo.UpsertPrice(ctx, &PriceEntry{
+		ModelID: "m2", AcceleratorType: "default",
+		InputPricePerMillion: 2, OutputPricePerMillion: 2,
+		Currency: "CNY", EffectiveFrom: 2, TiersJSON: []byte("[]"),
+	})
+	require.NoError(t, err)
+	_, err = svc.DeletePrice(ctx, &billingv1.DeletePriceRequest{PriceId: unused.ID})
+	require.NoError(t, err)
+	remaining, err = repo.FindPrice(ctx, unused.ID)
+	require.NoError(t, err)
+	assert.Nil(t, remaining)
+
 	_, err = svc.DeletePrice(ctx, &billingv1.DeletePriceRequest{PriceId: stored.ID})
+	assert.Equal(t, apierrors.CodePriceInUse, apierrors.CodeOf(err),
+		"repeating the delete does not bypass the audit guard")
+
+	_, err = svc.DeletePrice(ctx, &billingv1.DeletePriceRequest{PriceId: "missing"})
 	assert.Equal(t, apierrors.CodePriceNotFound, apierrors.CodeOf(err))
 
 	// An empty id is a malformed request rather than a miss.

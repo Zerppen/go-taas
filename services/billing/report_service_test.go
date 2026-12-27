@@ -54,7 +54,7 @@ func TestCreateReportValidation(t *testing.T) {
 	_, err = svc.CreateReport(adminCtx(), &billingv1.CreateReportRequest{
 		Name: "r", Dimension: billingv1.ReportDimension_REPORT_DIMENSION_MODEL,
 		Granularity: billingv1.ReportGranularity_REPORT_GRANULARITY_DAILY,
-		Since: 2000, Until: 1000,
+		Since:       2000, Until: 1000,
 	})
 	require.Error(t, err)
 	assert.Equal(t, apierrors.CodeMeteringRangeInvalid, apierrors.CodeOf(err))
@@ -63,7 +63,7 @@ func TestCreateReportValidation(t *testing.T) {
 	_, err = svc.CreateReport(adminCtx(), &billingv1.CreateReportRequest{
 		Name: "r", Dimension: billingv1.ReportDimension_REPORT_DIMENSION_MODEL,
 		Granularity: billingv1.ReportGranularity_REPORT_GRANULARITY_DAILY,
-		Since: 1000, Until: 1000 + 400*24*3600,
+		Since:       1000, Until: 1000 + 400*24*3600,
 	})
 	require.Error(t, err)
 	assert.Equal(t, apierrors.CodeMeteringRangeInvalid, apierrors.CodeOf(err))
@@ -197,7 +197,7 @@ func TestGetAndDownloadReport(t *testing.T) {
 	created, err := svc.CreateReport(adminCtx(), &billingv1.CreateReportRequest{
 		Name: "r", Dimension: billingv1.ReportDimension_REPORT_DIMENSION_MODEL,
 		Granularity: billingv1.ReportGranularity_REPORT_GRANULARITY_DAILY,
-		Since: day, Until: day + 86400,
+		Since:       day, Until: day + 86400,
 	})
 	require.NoError(t, err)
 
@@ -329,7 +329,7 @@ func TestCreateReportAdminOrgScoping(t *testing.T) {
 	svc.SetOrgGuard(tenancy.NewOrgGuard(svc.repo.db.DB(context.Background())))
 	_, err := svc.CreateReport(adminCtx(), &billingv1.CreateReportRequest{
 		Name: "r", Dimension: billingv1.ReportDimension_REPORT_DIMENSION_MODEL,
-		Granularity: billingv1.ReportGranularity_REPORT_GRANULARITY_DAILY,
+		Granularity:    billingv1.ReportGranularity_REPORT_GRANULARITY_DAILY,
 		OrganizationId: "org-b",
 	})
 	require.Error(t, err)

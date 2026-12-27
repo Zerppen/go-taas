@@ -194,7 +194,7 @@ func (s *Service) accrualFor(ctx context.Context, repo *Repository, line *UsageL
 			"request_id", line.RequestID, "model_id", line.ModelID, "err", err)
 		return 0
 	}
-	return EstimateAccrualMicros(entry, line.PromptTokens, line.CompletionTokens, line.CachedTokens)
+	return EstimateAccrualMicros(entry, line.PromptTokens, line.CompletionTokens, line.ReasoningTokens, line.CachedTokens)
 }
 
 // resolveCardFromService looks the service's accelerator type up in the

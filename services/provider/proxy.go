@@ -305,6 +305,12 @@ func (s *Service) mqClient() (mq.Client, error) {
 // pricing time so a cache hit is not charged twice. The details object is
 // decoded on its own: a malformed one is ignored instead of dropping the rest
 // of the usage.
+//
+// OpenAI-style providers also report reasoning_tokens as a subset of
+// completion_tokens, while billing's D2 formula prices completion and
+// reasoning as two separate generated-token classes. This adapter therefore
+// subtracts the reported reasoning count from completion (clamped at zero) so
+// a request is never charged twice for the same generated tokens.
 func parseUsage(body []byte) meteringUsage {
 	var envelope struct {
 		Usage struct {
@@ -322,6 +328,15 @@ func parseUsage(body []byte) meteringUsage {
 		PromptTokens:     envelope.Usage.PromptTokens,
 		CompletionTokens: envelope.Usage.CompletionTokens,
 		ReasoningTokens:  envelope.Usage.ReasoningTokens,
+	}
+	// Provider usage follows OpenAI semantics: completion_tokens includes
+	// reasoning_tokens. Split them so billing's completion+reasoning terms
+	// cover each generated token exactly once.
+	if usage.CompletionTokens > 0 && usage.ReasoningTokens > 0 {
+		if usage.ReasoningTokens > usage.CompletionTokens {
+			usage.ReasoningTokens = usage.CompletionTokens
+		}
+		usage.CompletionTokens -= usage.ReasoningTokens
 	}
 	if len(envelope.Usage.CachedTokens) > 0 {
 		// A top-level cached_tokens wins whenever the key is present, even

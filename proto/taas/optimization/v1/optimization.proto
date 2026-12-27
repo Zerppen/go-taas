@@ -121,6 +121,17 @@ message Recommendation {
   int64 first_seen_at = 18;
   int64 last_computed_at = 19;
   repeated AlternativeModel alternatives = 20; // R1 only
+  // assumptions are the explicit limits of the estimate: what the rule
+  // checked, what it did not check, and how the saving is annualized.
+  repeated string assumptions = 21;
+  // savings_basis names what the saving is measured against (for example
+  // billable_spend, batch_discount, idle_infrastructure_cost or
+  // assumed_cache_discount).
+  string savings_basis = 22;
+  // beneficiary is customer (invoice/billable spend impact) or platform
+  // (platform-side infrastructure cost). R1/R2/R4 are customer
+  // estimates; R3 is a platform estimate.
+  string beneficiary = 23;
 }
 
 // ActingPage is the one-click acting link (route + label).
@@ -155,6 +166,14 @@ message OptimizationOverview {
   string top_organization_id = 7; // admin only, empty on the user surface
   string top_organization_name = 8;
   string top_organization_saving = 9;
+  // customer_estimated_monthly_saving and
+  // platform_estimated_monthly_saving split the total by beneficiary so
+  // platform infrastructure savings are not conflated with customer
+  // bill savings. The total and the split both sum active
+  // recommendation estimates; conditions may overlap and the figures
+  // are not guaranteed savings.
+  string customer_estimated_monthly_saving = 10;
+  string platform_estimated_monthly_saving = 11;
 }
 
 message GetOptimizationOverviewRequest {}

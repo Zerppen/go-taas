@@ -198,12 +198,12 @@ func replayIntent(existing, requested *PaymentIntent) (*billingv1.CreatePaymentI
 // credits the account exactly once (feature-14 FR1.3, AC2). The status
 // transition and the ledger credit share one database transaction.
 func (s *Service) PayPaymentIntent(ctx context.Context, req *billingv1.PayPaymentIntentRequest) (*billingv1.PayPaymentIntentResponse, error) {
-	return s.payPaymentIntent(ctx, req.GetIntentId(), MoneyMovement{Source: SourcePayment})
+	return s.completePaymentIntent(ctx, req.GetIntentId(), MoneyMovement{Source: SourcePayment})
 }
 
-// payPaymentIntent is the shared payment implementation. The movement source
+// completePaymentIntent is the shared payment implementation. The movement source
 // distinguishes a console/API payment from an auto-recharge top-up.
-func (s *Service) payPaymentIntent(ctx context.Context, intentID string, movement MoneyMovement) (*billingv1.PayPaymentIntentResponse, error) {
+func (s *Service) completePaymentIntent(ctx context.Context, intentID string, movement MoneyMovement) (*billingv1.PayPaymentIntentResponse, error) {
 	payRepo, err := s.paymentRepository()
 	if err != nil {
 		return nil, err

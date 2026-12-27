@@ -81,6 +81,13 @@ module.exports = {
     browser.setValue('[data-testid="set-price-card"]', 'A800');
     browser.setValue('[data-testid="set-price-input-rate"]', '-1');
     browser.setValue('[data-testid="set-price-output-rate"]', '2');
+    // The model field is a free-text input with a catalog datalist, so an
+    // id outside the catalog is allowed and visibly flagged as unresolved.
+    browser.waitForElementPresent(
+      '[data-testid="pricing-model-unresolved"]',
+      5000,
+      'AC14: an unlisted model id is surfaced as unresolved'
+    );
     browser.click('[data-testid="set-price-save"]');
 
     // AC2: the inline error banner shows the 10507 message.
@@ -214,6 +221,34 @@ module.exports = {
       10000,
       'AC14: the saved price renders in the matrix'
     );
+  },
+
+  'AC14: a future effective price is marked scheduled in the matrix': function (browser) {
+    const org = browser.globals.orgA;
+    const model = `model-e2e-scheduled-${browser.globals.runId}`;
+    const future = Math.floor(Date.now() / 1000) + 86400;
+
+    api.request(browser, {
+      method: 'PUT',
+      path: '/api/v1/admin/billing/prices',
+      org,
+      body: {
+        modelId: model,
+        acceleratorType: 'A800',
+        inputPricePerMillion: 3,
+        outputPricePerMillion: 6,
+        effectiveFrom: future
+      }
+    }, (res) => {
+      api.assertOk(browser, res, 'AC14: create scheduled price');
+
+      browser.url(browser.globals.baseUrl + '/admin/pricing');
+      browser.waitForElementPresent(
+        `[data-testid="pricing-scheduled-${model}-A800"]`,
+        10000,
+        'AC14: future-effective price is labelled scheduled'
+      );
+    });
   },
 
   'AC15: bills page renders table and empty state': function (browser) {

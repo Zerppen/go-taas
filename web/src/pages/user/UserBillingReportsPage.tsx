@@ -80,8 +80,15 @@ function downloadCSV(csv: string, filename: string) {
   URL.revokeObjectURL(url);
 }
 
+function normalizeReportEnum(value: string, prefix: string): string {
+  const upper = value.toUpperCase();
+  const full = `${prefix}_`;
+  const bare = upper.startsWith(full) ? value.slice(full.length) : value;
+  return bare.toLowerCase();
+}
+
 function dimensionLabel(d: string, t: (k: string) => string): string {
-  switch (d) {
+  switch (normalizeReportEnum(d, 'REPORT_DIMENSION')) {
     case 'organization':
       return t('reports.dimOrganization');
     case 'api_key':
@@ -90,6 +97,43 @@ function dimensionLabel(d: string, t: (k: string) => string): string {
       return t('reports.dimModel');
     default:
       return d;
+  }
+}
+
+function granularityLabel(g: string, t: (k: string) => string): string {
+  switch (normalizeReportEnum(g, 'REPORT_GRANULARITY')) {
+    case 'daily':
+      return t('reports.granDaily');
+    case 'hourly':
+      return t('reports.granHourly');
+    default:
+      return g;
+  }
+}
+
+function frequencyLabel(f: string, t: (k: string) => string): string {
+  switch (normalizeReportEnum(f, 'REPORT_FREQUENCY')) {
+    case 'daily':
+      return t('reports.freqDaily');
+    case 'weekly':
+      return t('reports.freqWeekly');
+    case 'monthly':
+      return t('reports.freqMonthly');
+    default:
+      return f;
+  }
+}
+
+function relativeRangeLabel(range: string, t: (k: string) => string): string {
+  switch (normalizeReportEnum(range, 'RELATIVE_RANGE')) {
+    case 'last_7_days':
+      return t('reports.relLast7Days');
+    case 'last_30_days':
+      return t('reports.relLast30Days');
+    case 'last_month':
+      return t('reports.relLastMonth');
+    default:
+      return range;
   }
 }
 
@@ -500,7 +544,7 @@ export default function UserBillingReportsPage() {
                       <td>{r.name}</td>
                       <td>{dimensionLabel(r.dimension, t)}</td>
                       <td>{rangeLabel(r)}</td>
-                      <td>{r.granularity}</td>
+                      <td>{granularityLabel(r.granularity, t)}</td>
                       <td data-testid={`report-status-${r.reportId}`}>
                         <StateBadge state={r.status} />
                         {generatingId === r.reportId && (
@@ -672,8 +716,8 @@ export default function UserBillingReportsPage() {
                     <tr key={sc.scheduleId} data-testid={`schedule-row-${sc.scheduleId}`}>
                       <td>{sc.name}</td>
                       <td>{dimensionLabel(sc.dimension, t)}</td>
-                      <td>{t(`reports.rel${sc.relativeRange.replace(/_/g, '')}`)}</td>
-                      <td>{sc.frequency}</td>
+                      <td>{relativeRangeLabel(sc.relativeRange, t)}</td>
+                      <td>{frequencyLabel(sc.frequency, t)}</td>
                       <td>
                         <StateBadge state={sc.status} />
                       </td>
