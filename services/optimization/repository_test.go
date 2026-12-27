@@ -347,6 +347,31 @@ func TestRepositoryOverviewAggregates(t *testing.T) {
 	assert.Empty(t, ovUser.TopOrgID) // the top-org card is admin-only
 }
 
+// TestRepositoryOverviewSavingsByBeneficiary covers the customer /
+// platform split and the empty-beneficiary fallback to customer. The
+// grouping uses the raw beneficiary column so the query is valid under
+// PostgreSQL's GROUP BY rules.
+func TestRepositoryOverviewSavingsByBeneficiary(t *testing.T) {
+	db := newRepoDB(t)
+	repo := NewRepository(db)
+	ctx := context.Background()
+
+	customer := entry(RuleSubstitution, "org-1", "switch to b", 500)
+	customer.Beneficiary = BeneficiaryCustomer
+	platform := entry(RuleCache, "org-1", "cache prompts", 300)
+	platform.Beneficiary = BeneficiaryPlatform
+	unknown := entry(RuleBatch, "org-2", "batch jobs", 100)
+	unknown.Beneficiary = ""
+
+	require.NoError(t, repo.UpsertSnapshot(ctx, []ComputedRecommendation{customer, platform, unknown}, "CNY", time.Now().UTC(), time.Now().UTC(), TriggerAdmin))
+
+	ov, err := repo.Overview(ctx, SurfaceAdmin, "")
+	require.NoError(t, err)
+	assert.InDelta(t, 600.0, ov.CustomerSaving, 0.001)
+	assert.InDelta(t, 300.0, ov.PlatformSaving, 0.001)
+	assert.InDelta(t, 900.0, ov.TotalSaving, 0.001)
+}
+
 // TestRepositoryListPaginationAndOrder covers the ranking order and
 // the pagination window.
 func TestRepositoryListPaginationAndOrder(t *testing.T) {

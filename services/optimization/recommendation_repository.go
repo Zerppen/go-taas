@@ -286,26 +286,22 @@ func (r *Repository) Overview(ctx context.Context, surface, orgScope string) (*O
 	}
 
 	// Split active savings by beneficiary so platform infrastructure
-	// savings are never presented as customer bill savings.
-	var byBeneficiary []struct {
-		Beneficiary string
-		Total       float64
+	// savings are never presented as customer bill savings. Two
+	// conditional sums avoid grouping on a raw column under
+	// PostgreSQL's strict GROUP BY rules; a missing/unknown
+	// beneficiary always falls back to the customer side.
+	var savingsByBeneficiary struct {
+		Customer float64
+		Platform float64
 	}
 	if err := base.Session(&gorm.Session{}).
 		Where("d.id IS NULL").
-		Select("CASE WHEN rec.beneficiary = ? THEN ? ELSE ? END AS beneficiary, COALESCE(SUM(rec.estimated_monthly_saving), 0) AS total", BeneficiaryPlatform, BeneficiaryPlatform, BeneficiaryCustomer).
-		Group("CASE WHEN rec.beneficiary = 'platform' THEN 'platform' ELSE 'customer' END").
-		Scan(&byBeneficiary).Error; err != nil {
+		Select("COALESCE(SUM(CASE WHEN rec.beneficiary = ? THEN 0 ELSE rec.estimated_monthly_saving END), 0) AS customer, COALESCE(SUM(CASE WHEN rec.beneficiary = ? THEN rec.estimated_monthly_saving ELSE 0 END), 0) AS platform", BeneficiaryPlatform, BeneficiaryPlatform).
+		Scan(&savingsByBeneficiary).Error; err != nil {
 		return nil, err
 	}
-	var customerSaving, platformSaving float64
-	for _, b := range byBeneficiary {
-		if b.Beneficiary == BeneficiaryPlatform {
-			platformSaving = b.Total
-		} else {
-			customerSaving = b.Total
-		}
-	}
+	customerSaving := savingsByBeneficiary.Customer
+	platformSaving := savingsByBeneficiary.Platform
 
 	var dismissed int64
 	if err := base.Session(&gorm.Session{}).
