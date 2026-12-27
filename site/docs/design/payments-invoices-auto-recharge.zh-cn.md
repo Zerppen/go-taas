@@ -35,15 +35,15 @@
 
 | # | 决策 | 理由 |
 | --- | --- | --- |
-| D1 | **支付渠道是可插拔注册表** —— `payment_channels` 表（渠道 id、类型、显示名、配置、启用状态）与 `PaymentIntent` 流程：`CreatePaymentIntent` → 渠道跳转/二维码 → 渠道回调 → 幂等入账。v1 内置一个**模拟渠道**（控制台"模拟支付"按钮），使流程无需真实 PSP 即可端到端可测；真实 PSP 适配器（Stripe/支付宝/微信）作为后续行 | 流程本身才是价值所在；模拟渠道让它在 compose 栈中端到端可测 |
+| D1 | **支付渠道是可插拔注册表** —— `payment_channels` 表（渠道 id、类型、显示名、配置、启用状态）与 `PaymentIntent` 流程：`CreatePaymentIntent` → 渠道跳转/二维码 → 渠道回调 → 幂等入账。v1 内置一个**模拟渠道**，通过 `billing.payment.mockEnabled` **显式开启**（默认 **false**；compose 栈为本地演示设为 true）。仅当开启时才会播种模拟渠道，且禁用期间创建/支付会拒绝模拟渠道。真实 PSP 适配器（Stripe/支付宝/微信）作为后续行 | 模拟渠道在一次裸 POST 上即可入账，因此默认开启会在生产形成免费加钱路径；显式开启让流程在 compose 可测而不把该风险带入生产 |
 | D2 | **支付意图恰好入账一次** —— `payment_intents` 表（意图 id、账户 id、金额分、渠道、状态、幂等键、引用、创建/支付/过期时间戳）；渠道回调将其标记为已支付并写入一条 `recharge` 交易（复用功能 #8 的幂等键机制） | 镜像功能 #8 的充值幂等；重试的回调不会重复入账 |
-| D3 | **发票由账单派生** —— `invoices` 表（发票 id、账单 id、组织 id、周期、总金额分、币种、状态、开具/支付时间戳、下载 URL）；`ListInvoices`/`GetInvoice`/`DownloadInvoice` RPC。发票按需（或由 runner）从已结算账单生成，是其可展示的呈现 | 账单是事实来源；发票是其上的呈现层 |
-| D4 | **自动充值是一条按账户的阈值规则** —— 账户上的 `auto_recharge` 字段（启用、阈值分、充值分、每日上限分）；runner 检查预付账户，当余额低于阈值时发起支付意图，受每日上限约束 | 有界、可预测的充值；每日上限防止失控支出 |
-| D5 | **新增错误码** —— `CodePaymentChannelInvalid`、`CodePaymentIntentInvalid`、`CodeInvoiceNotFound`、`CodeAutoRechargeInvalid` | 校验与不存在保持区分，镜像功能 #8 的模式 |
+| D3 | **发票由账单派生** —— `invoices` 表（发票 id、账单键、组织 id、周期、总金额分、币种、状态、开具/支付时间戳）；`ListInvoices`/`GetInvoice`/`DownloadInvoice` RPC，以及按 `(organization, billing month)` 的 `GenerateInvoice`、`MarkInvoicePaid` 和 `VoidInvoice`。生成时由计费记录计算该月账单，并按确定性账单键 `org:<monthStart>` 每个 `(org, month)` 至多创建一张发票；状态为 `issued`、`paid` 或 `void`。重复标记已支付或作废是空操作；已支付发票不可作废，已作废发票不可标记已支付（10515） | 账单是事实来源，发票是其上的呈现层；账单键让生成幂等，显式状态迁移保持文档可审计 |
+| D4 | **自动充值是一条按账户的阈值规则** —— 账户上的 `auto_recharge` 字段（启用、阈值分、充值分、每日上限分）；runner 仅在 `billing.autoRecharge.enabled` 与 `billing.payment.mockEnabled` 同时为真时注册，检查预付账户，当余额低于阈值时发起充值支付意图，除非 UTC 当日上限已耗尽。充值额会被钳制到当日剩余上限；意图使用幂等键 `auto:<account>:<unix>`、引用 `auto-recharge`、流水来源 `auto_recharge`；没有启用的模拟渠道时 runner 不执行任何操作 | 有界、可预测的充值；每日上限防止失控支出，且受模拟开关约束的 runner 不会遗留无法支付的意图 |
+| D5 | **新增错误码** —— `CodePaymentChannelInvalid`、`CodePaymentIntentInvalid`、`CodeInvoiceNotFound`、`CodeAutoRechargeInvalid`、`CodeInvoiceInvalid`（10515） | 校验、不存在与非法状态迁移保持区分，镜像功能 #8 的模式 |
 
 ## 2. 目标与非目标
 
-**目标**：带模拟渠道的支付渠道注册表；支付意图流程（创建 → 支付 → 幂等入账）；从已结算账单生成并下载发票；按账户的自动充值阈值规则与每日上限；支付、发票与自动充值配置的控制台页面；激活新增错误码。
+**目标**：带可显式开启模拟渠道的支付渠道注册表；支付意图流程（创建 → 支付 → 幂等入账）；从已结算账单生成并下载发票，以及标记已支付/作废迁移；按账户的自动充值阈值规则与每日上限；支付、发票与自动充值配置的控制台页面；激活新增错误码。
 
 **非目标**（延后）：真实 PSP 适配器（Stripe/支付宝/微信）；通过支付渠道退款（功能 #8 的 `Refund` 仍是机制）；多币种与 FX；催收；租户自助支付（v1 仅管理面）；发票邮件投递。
 
@@ -61,32 +61,32 @@
 
 | # | 旅程 | 步骤 |
 | --- | --- | --- |
-| J1 | **为预付账户注资** | 管理员打开账户详情 → 点击"充值" → 选择支付渠道 → 模拟渠道显示"模拟支付"按钮 → 意图标记为已支付，余额入账 |
-| J2 | **自动充值保持账户有资金** | 管理员启用自动充值（阈值 $10、充值 $50、每日上限 $100）→ 用量将余额耗至 $10 以下 → runner 发起支付意图 → 模拟渠道自动支付 → 余额充值至 $60 |
-| J3 | **为计费周期开票** | 管理员打开发票页 → 从已结算账单生成发票 → 下载 PDF → 发票与账单总额一致 |
+| J1 | **为预付账户注资** | 管理员打开支付页 → 添加或启用渠道 → 点击"创建支付意图" → 选择预付账户、金额、渠道与引用（幂等键自动生成且只读）→ 使用"模拟支付" → 意图标记为已支付，余额入账 |
+| J2 | **自动充值保持账户有资金** | 在自动充值与模拟渠道均启用时，管理员在账户配置阈值 $10、充值 $50、每日上限 $100 → 用量将余额耗至 $10 以下 → runner 在剩余额度内发起充值的支付意图 → 模拟渠道自动支付 → 余额入账 |
+| J3 | **为计费周期开票** | 管理员打开发票页 → 输入组织与计费月份 → 由计算出的账单生成发票 → 下载、标记已支付或作废 → 发票与账单总额一致 |
 | J4 | **审计一笔支付** | 审计员打开支付意图 → 看到渠道、金额、状态及其产生的充值交易 |
 
 ## 5. 功能需求与验收标准
 
 ### FR1 — 支付渠道
 
-- **FR1.1** `CreatePaymentChannel`/`ListPaymentChannels`/`EnablePaymentChannel`/`DisablePaymentChannel` 管理渠道注册表。v1 内置一个**模拟渠道**（`mock`），始终可用。
-- **FR1.2** `CreatePaymentIntent`（`POST /api/v1/admin/billing/payment-intents`）为预付账户创建意图：`amount_cents > 0`、`channel`、调用方提供的 `idempotency_key`。返回带 `pay_url` 的意图（模拟渠道为控制台"模拟支付"URL）。
-- **FR1.3** 渠道回调（模拟渠道为 `POST /api/v1/admin/billing/payment-intents/{intent_id}:pay`）将意图标记为已支付并恰好入账一次（D2）。
+- **FR1.1** `CreatePaymentChannel`/`ListPaymentChannels`/`EnablePaymentChannel`/`DisablePaymentChannel` 管理渠道注册表（渠道 id、类型、显示名）。内置**模拟渠道**（`mock`）仅在 `billing.payment.mockEnabled` 为 true 时于启动时播种；生产保持 false，compose 栈通过 `BILLING_PAYMENT_MOCK_ENABLED=true` 开启。创建渠道要求非空的 id、类型与显示名（10511）；启用/禁用是行级操作。
+- **FR1.2** `CreatePaymentIntent`（`POST /api/v1/admin/billing/payment-intents`）为预付账户创建意图：`amount_cents > 0`、非空 `channel`、非空调用方提供的 `idempotency_key`，可选 `reference`。渠道必须存在且已启用，且仅当模拟支付开启时才接受模拟渠道（否则 10511）。非预付账户被拒绝（10512）。使用同一幂等键与相同的账户、金额、渠道、引用重放会返回原意图；以不同参数复用该键返回 10512。返回带 `pay_url` 的意图（对模拟渠道即控制台模拟的 `:pay` 端点）。
+- **FR1.3** 完成意图（`POST /api/v1/admin/billing/payment-intents/{intent_id}:pay`）要求启用模拟渠道且模拟支付开启、账户为预付；它在单个事务中把意图标记为已支付并恰好入账一次。重放已支付意图幂等并返回该已支付意图；未知意图或已处于非待支付终态的意图被拒绝。预付充值是充值而非发票，因此完成时不发布 `billing.invoice_paid` 事件。
 
 ### FR2 — 发票
 
-- **FR2.1** `ListInvoices`/`GetInvoice`/`DownloadInvoice` 返回从已结算账单派生的发票（D3）。`GenerateInvoice`（`POST /api/v1/admin/billing/invoices`）从账单 id 创建发票（幂等：每张账单一张发票）。
-- **FR2.2** 发票携带账单的周期、总金额分、币种与状态；下载返回可展示文档（v1 为 JSON/HTML 呈现；PDF 为后续）。
+- **FR2.1** `ListInvoices`/`GetInvoice`/`DownloadInvoice` 返回从已结算账单派生的发票（D3）。`GenerateInvoice`（`POST /api/v1/admin/billing/invoices`）接受 `organization_id` 与目标 UTC 计费月内的 `period_start`，由计费记录计算该月账单，并针对 `(organization, month)` 至多创建一张发票（按账单键 `org:<monthStart>` 幂等）。组织为空、周期非正或该月无账单返回 10504。每次调用都会以事件 id `inv-<invoice_id>` 向 webhook 与通知消费者发布 `billing.invoice_created`，包括幂等重放（消费者按事件 id 去重）。
+- **FR2.2** 发票携带周期（存储的结束时间为月初 + 30 天）、总金额分、币种与状态 `issued | paid | void`；下载返回可展示文档（v1 为 JSON/HTML 呈现；PDF 为后续）。`MarkInvoicePaid` 将 `issued → paid`，仅在实际状态迁移时以事件 id `inv-paid-<invoice_id>` 发布 `billing.invoice_paid`（重放为空操作且不重发），并以 10515 拒绝已作废发票。`VoidInvoice` 将 `issued → void`（重放为空操作），并以 10515 拒绝已支付发票。未知 id 返回 10513。
 
 ### FR3 — 自动充值
 
-- **FR3.1** `UpdateAccount` 增加自动充值字段：`auto_recharge_enabled`、`auto_recharge_threshold_cents`、`auto_recharge_topup_cents`、`auto_recharge_daily_cap_cents`。
-- **FR3.2** runner 检查启用自动充值的预付账户：当 `balance_cents < threshold` 时，为 `topup_cents` 发起支付意图，受每日上限约束（D4）。模拟渠道自动支付。
+- **FR3.1** `UpdateAccount` 增加可选的自动充值字段（`auto_recharge_enabled`、`auto_recharge_threshold_cents`、`auto_recharge_topup_cents`、`auto_recharge_daily_cap_cents`）；省略的可选字段保留已存储值。阈值/充值/每日上限为负返回 10514，启用自动充值要求账户为预付且充值金额为正（否则 10514）。
+- **FR3.2** runner 仅在 `billing.autoRecharge.enabled` 与 `billing.payment.mockEnabled` 同时为 true 时注册，查找启用自动充值且余额低于阈值的预付账户。对每个账户，它按此前 `auto_recharge` 交易计算 UTC 当日已用额度，当日上限耗尽则停止，否则将充值额钳制到剩余上限，创建模拟渠道意图（`auto:<account>:<unix>`，引用 `auto-recharge`）并自动支付。没有启用的模拟渠道或充值额非正时不执行任何操作；不会留下无法支付的自动意图。
 
 ### FR4 — 控制台
 
-- **FR4.1** 管理控制台新增支付页（渠道列表、支付意图）、发票页（列表、生成、下载），以及账户详情页上的自动充值控件。
+- **FR4.1** 管理控制台新增支付页（渠道列表含添加/启用/禁用，支付意图含创建与模拟支付）、发票页（列表、按组织与月份生成、下载、标记已支付/作废），以及账户配额对话框中的自动充值控件和账户详情上的摘要。
 
 ### 验收标准
 
@@ -101,6 +101,10 @@
 | AC7 | **给定**支付页，**当**管理员创建并支付意图，**则**意图状态与产生的充值交易渲染 | E2E |
 | AC8 | **给定**发票页，**当**管理员生成并下载发票，**则**渲染且与账单一致 | E2E |
 | AC9 | **给定**账户详情页，**当**管理员启用自动充值，**则**规则渲染且 runner 据此行动 | E2E |
+| AC10 | **给定**模拟支付被禁用（默认），**当**运维未预先创建模拟渠道且以 `channel=mock` 创建意图或支付模拟意图，**则**不播种模拟渠道且调用返回 10511；compose 栈可通过 `BILLING_PAYMENT_MOCK_ENABLED` 开启 | 单元 + FVT |
+| AC11 | **给定**已开具发票，**当**标记为已支付，**则**变为 `paid` 且仅发出一次 `billing.invoice_paid`；重放标记已支付为空操作且不重发；作废已支付发票与支付已作废发票均返回 10515；作废已开具发票使其变为 `void` | 单元 + FVT |
+| AC12 | **给定**有账单的组织与月份，**当**两次调用 `GenerateInvoice`，**则**两次返回同一发票 id 且每次以事件 id `inv-<id>` 发布 `billing.invoice_created`；账单总额与币种一致；无账单返回 10504 | 单元 + FVT |
+| AC13 | **给定**自动充值启用而模拟支付禁用，**当** runner 在余额低于阈值时运行，**则**不创建意图；模拟支付启用时，充值额钳制到 UTC 当日剩余上限并使用幂等键 `auto:<account>:<unix>` | 单元 + FVT |
 
 ### 支付流程
 
@@ -112,11 +116,11 @@ sequenceDiagram
     participant Bill as billing 模块
     participant DB as PostgreSQL
 
-    Admin->>Console: 打开账户，点击充值
+    Admin->>Console: 打开支付页，创建支付意图
     Console->>Bill: CreatePaymentIntent(account, amount, channel=mock)
     Bill->>DB: INSERT payment_intent (pending)
     Bill-->>Console: 返回带 pay_url 的意图
-    Console->>Bill: POST payment-intents/{id}:pay（模拟渠道）
+    Console->>Bill: POST payment-intents/{id}:pay（模拟，模拟渠道）
     Bill->>DB: 标记意图已支付，INSERT recharge 交易（幂等）
     Bill-->>Console: 意图已支付，余额入账
 ```
@@ -125,8 +129,8 @@ sequenceDiagram
 
 | 页面 / 组件 | 用途 | 关键 testid |
 | --- | --- | --- |
-| **支付页**（`/admin/billing/payments`） | 渠道列表、支付意图（状态、金额、账户）、创建意图对话框、模拟"模拟支付" | `payments-table`、`payment-intent-row-{id}`、`create-payment-intent`、`payment-intent-amount`、`payment-intent-channel`、`payment-intent-pay-{id}`、`payment-intent-status-{id}` |
-| **发票页**（`/admin/billing/invoices`） | 发票列表（周期、总额、状态）、从账单生成对话框、下载 | `invoices-table`、`invoice-row-{id}`、`generate-invoice`、`invoice-bill-select`、`invoice-download-{id}` |
-| **账户详情** | 自动充值控件（启用、阈值、充值、每日上限） | `auto-recharge-toggle`、`auto-recharge-threshold`、`auto-recharge-topup`、`auto-recharge-cap`、`auto-recharge-save` |
+| **支付页**（`/admin/billing/payments`） | 渠道表含添加渠道对话框与启用/禁用操作；支付意图（状态、金额、渠道、创建时间）含创建意图对话框（账户、金额、渠道、引用、自动生成且只读的幂等键、无启用渠道提示）与模拟"模拟支付" | `payments-table`、`payment-channel-create-open`、`payment-channel-row-{id}`、`payment-channel-actions-{id}`、`payment-intent-create-open`、`payment-intent-row-{id}`、`payment-intent-account`、`payment-intent-amount`、`payment-intent-channel`、`payment-intent-reference`、`payment-intent-idempotency-key`、`payment-intent-create-submit`、`payment-intent-pay-{id}`、`payment-intent-status-{id}` |
+| **发票页**（`/admin/billing/invoices`） | 发票列表（周期、总额、状态）、按组织与月份生成对话框、下载、标记已支付与作废行操作 | `invoices-table`、`invoice-row-{id}`、`invoice-generate-open`、`invoice-organization`、`invoice-month`、`invoice-generate-submit`、`invoice-download-{id}`、`invoice-mark-paid-{id}`、`invoice-void-{id}` |
+| **账户配额对话框 / 详情** | 配额对话框中的自动充值字段（启用、阈值、充值、每日上限）；账户详情上的只读自动充值摘要 | `quota-auto-recharge-enabled`、`quota-auto-recharge-threshold`、`quota-auto-recharge-topup`、`quota-auto-recharge-daily-cap`、`quota-submit`、`detail-auto-recharge-state`、`detail-auto-recharge-threshold`、`detail-auto-recharge-topup`、`detail-auto-recharge-daily-cap` |
 
 空状态：支付页显示"暂无支付意图"；发票页显示"暂无发票"；账户为后付时自动充值开关禁用。颜色语言：待支付意图 = 琥珀色，已支付 = 绿色，失败 = 红色；发票状态镜像账单状态。

@@ -51,16 +51,16 @@
 | --- | --- | --- |
 | D1 | 价格矩阵以 **`(model_id, accelerator_type)`** 为键，**按生效时间版本化**：每次 `SetPrice` 写入一条新的 `price_entries` 行（`(model_id, accelerator_type, effective_from)` 唯一）；时刻 *t* 适用的是 `effective_from ≤ t` 中最大者；`effective_from` 缺省为当前时间，同日重复编辑更新当日条目 | README 的模型 × 卡型承诺；版本化行提供可审计的价格历史（OpenAI 陷阱），并支持排期未来价格而无需调度器 |
 | D2 | 费率为**每 1M tokens、输入与输出分开**，外加固定的**缓存命中费率**（默认 0 — 0 表示未打折，缓存命中按生效输入费率计费）。`prompt_tokens` 是包含缓存命中的总 prompt 数，`cached_tokens` 是其子集；计费公式固定：`金额 = (prompt−cached)×输入 + completion×输出 + reasoning×输出 + cached×缓存`，全部 ÷ 1M，cached 不超过 prompt。推理 tokens 属于生成 tokens，按输出费率计 | 全行业通用惯例；特性 #4 的四个 token 计数无需改表即可映射；默认 0 的缓存费率仍由运营者配置，且不会把缓存命中变成未计价的输入 token |
-| D3 | **阶梯定价**是每条目内的有序档位列表 `{up_to_tokens, input_rate, output_rate}`，`up_to_tokens` 为组织在 `(model_id, accelerator_type)` 上的**当月累计 token 量**（四类求和）；档位按计算本次计费**之前**的月初至今用量选择（不做记录内拆分）；最后一档 `up_to_tokens = 0` 表示无上限；空档位列表即平价 | README 的阶梯定价承诺，取最简单、确定性、可测试的语义；记录内拆分属于期末找平，留待未来计费细化 |
+| D3 | **阶梯定价**是每条目内的有序档位列表 `{up_to_tokens, input_rate, output_rate}`，`up_to_tokens` 为组织在 `(model_id, accelerator_type)` 上的**当月累计 token 量**（**prompt + completion + reasoning**；cached 是 prompt 的子集，不重复相加）；档位按计算本次计费**之前**的月初至今用量选择（不做记录内拆分）；最后一档 `up_to_tokens = 0` 表示无上限；空档位列表即平价 | README 的阶梯定价承诺，取最简单、确定性、可测试的语义；记录内拆分属于期末找平，留待未来计费细化 |
 | D4 | **单一平台币种**，来自配置（`billing.currency`，默认 `USD`）；`SetPrice` 接受空币种（继承配置）或与配置完全一致的值 — 其他一律拒绝；计费记录与账单携带该币种 | v1 不做汇率换算；配置是唯一事实来源，避免「首条目锁定币种」的矩阵陷阱 |
 | D5 | `billing` 模块**直接消费 `metering.events`**（架构 §2.6）写入自己的按请求 `usage_lines`（按 `request_id` 幂等），因为 `billing.settlements` 事件按 `(api_key, hour)` 聚合、不含模型/卡型明细 — 而价格矩阵需要它们。RPC `IngestMeteringEvent` 仍是计量测试路径、不进入 billing；生产路径（网关 → MQ）始终会 | 计费需要结算事件缺失的 `(model, card)` 粒度；复制消费者是标准的拓扑解法，且特性 #4 已交付的表结构与契约保持原样 |
 | D6 | **请求的卡型**在摄取时按链路解析：事件自带的 `accelerator_type` 字段（新增、增量 — metering proto 字段 8 与 MQ 载荷）→ 按 `service_id` 查 `infer` 服务表（只读）→ 哨兵值 **`default`**。价格查找同样回退：`(model, card)` → `(model, "default")` → 未定价 | 网关知道自己路由到了哪张卡；服务查询覆盖省略该字段的发送方；`default` 给运营者一个按模型的兜底价格，让「未定价」成为选择而非事故 |
 | D7 | **计费由 `billing.settlements` 消费者触发**（特性 #4 的 D6 契约：事件即「该 key-小时已结算且终局」）**外加对账 runner**（与计量相同的资格规则：完整小时、`小时 + 1h + 宽限期`）作为崩溃/掉队安全网；两者共享同一 `PriceOnce(key, hour)` 路径；幂等性依赖 `charge_records` 的唯一索引 `(api_key_id, model_id, accelerator_type, period_start)` | 事件带来及时计费；runner 保证最终收敛 — 两者合起来镜像计量自身的消费者+runner 模式，且谁都不会重复计费 |
 | D8 | **无适用价格**的桶产出 `amount = 0`、`priced = false` 的计费记录（在控制台浮出），绝不报错，也绝不阻塞上游任何环节 | 缺价格是运营缺口，应当浮出而非管道故障；结算独立性双向保持 |
 | D9 | **账单是计算出来的、不落库**：`ListBills` 读取时按 `(组织, 自然月)` 聚合 `charge_records`；`bill_id` 确定性（`{org}-{YYYYMM}`）；余额、配额、冻结与支付是特性 #8 | 计费记录是持久凭证；其上的月度视图成本低且永远一致；账户模式需要独立设计 |
-| D10 | 新错误码：**10507 `CodePriceInvalid`**（负费率、空模型/卡型、畸形档位、币种不匹配）与 **10508 `CodeBillingRangeInvalid`**（计费查询 `since > until` 或跨度 > 366 天）；预留的 10502–10506 留给特性 #8 | 105xx 段属于 billing；校验/范围/未来资金类错误保持区分，镜像计量的 D9 模式 |
-| D11 | 控制台新增**「定价」页**（`/admin/pricing`）：矩阵表（模型、卡型、输入/输出/缓存费率、档位摘要、生效时间、币种）、设置价格对话框（模型下拉来自目录、卡型下拉来自实时加速卡清单并额外提供 `default` 行、费率、档位编辑器、生效日期，且**不再提供币种选择** —— 价格始终以平台结算币种录入，对话框不发送 `currency`，由服务端套用 `billing.currency`）、历史开关；以及**「账单」页**（`/admin/billing`）：月度账单汇总与计费记录下钻（按 key/模型/卡型行、金额、计价标记）。两者均为管理面、与 Usage 相同的组织范围 | 可通览的矩阵是行业验收底线（模式 5）；账单补上从价格到钱的闭环；页面拆分让定价（写多）与账单（只读）分离 |
-| D12 | **套餐/捆绑包延后**（与 #8 的余额纠缠），价格删除/矩阵重置与用量明细保留期同样延后（开放项） | 阶梯定价已覆盖用量折扣；其余是范围纪律 |
+| D10 | 新错误码：**10507 `CodePriceInvalid`**（负费率、空模型/卡型、畸形档位、币种不匹配）、**10508 `CodeBillingRangeInvalid`**（计费查询 `since > until` 或跨度 > 366 天）与 **10516 `CodePriceInUse`**（被任一计费记录引用的价格版本不可删除）；预留的 10502–10506 留给特性 #8 | 105xx 段属于 billing；校验/范围/未来资金类错误保持区分，镜像计量的 D9 模式 |
+| D11 | 控制台新增**「定价」页**（`/admin/pricing`）：矩阵表（模型、卡型、输入/输出/缓存费率、档位摘要、带**当前/计划中徽标**的生效时间、币种）、设置价格对话框（模型**文本输入 + 目录 datalist 建议**，允许输入未收录但精确匹配计量的模型 id 并提示未解析、卡型下拉来自实时加速卡清单并额外提供 `default` 行、费率、档位编辑器、生效日期，且**不再提供币种选择** —— 价格始终以平台结算币种录入，对话框不发送 `currency`，由服务端套用 `billing.currency`）、受保护的删除与历史开关；以及**「账单」页**（`/admin/billing`）：月度账单汇总与计费记录下钻（按 key/模型/卡型行、金额、计价标记）。模型目录费率单元格会附加代表性卡型。两者均为管理面、与 Usage 相同的组织范围 | 可通览的矩阵是行业验收底线（模式 5）；账单补上从价格到钱的闭环；页面拆分让定价（写多）与账单（只读）分离 |
+| D12 | **套餐/捆绑包延后**（与 #8 的余额纠缠）；价格删除**受保护**：未被引用的版本硬删除，被任一 `charge_records.price_id` 引用的版本作为审计凭证保留，调用返回 10516（未知 id 仍为 10501）；用量明细保留期仍为开放项 | 阶梯定价已覆盖用量折扣；已入账的计费必须可追溯到实际定价的版本，删除不能让计费历史成为孤儿 |
 
 ### 1.4 范围边界
 
@@ -107,7 +107,7 @@
 
 - **FR1.1** `SetPrice`（`PUT /api/v1/admin/billing/prices`）按 upsert 写入一条价格条目版本：`model_id`、`accelerator_type`、`input_price_per_million`、`output_price_per_million`、可选 `cached_price_per_million`（默认 0）、可选 `effective_from`（unix 秒；0/缺省 = 当前时间）、可选 `currency`（空 = 配置币种）、可选 `tiers`。已存在相同 `(model_id, accelerator_type, effective_from)` 的条目则原位更新；否则插入新版本。
 - **FR1.2** 校验（违规 → 10507，不写入任何内容）：`model_id` 与 `accelerator_type` 非空；所有费率 ≥ 0；`currency`（非空时）等于配置币种；档位 — 存在时 — 按 `up_to_tokens`（> 0）严格递增、每档费率 ≥ 0、且最后一档恰为 `up_to_tokens = 0`（无上限）。
-- **FR1.3** 条目一经写入即不可变，唯一例外是对相同 `(model, card, effective_from)` 键的 `SetPrice` 原位更新；v1 无删除（D12）。
+- **FR1.3** 条目一经写入即不可变，唯一例外是对相同 `(model, card, effective_from)` 键的 `SetPrice` 原位更新；`DeletePrice` 可删除未被引用的版本，但若任一 `charge_records.price_id` 引用该版本则以 **10516 `CodePriceInUse`** 拒绝，保持已入账计费可追溯；未知 id 返回 **10501 `CodePriceNotFound`**（D12）。
 
 ### FR2 — 价格查询
 
@@ -127,7 +127,7 @@
 - **FR4.1** `billing.settlements` 上的消费者把每个事件当作其 `(api_key_id, period)` 的计费触发器；对账 runner（可配置间隔，默认 60 秒）重新扫描**完整小时**（`now ≥ 小时起点 + 1h + 宽限期`，宽限默认 5 分钟 — 与计量结算相同的资格规则）内未计费的明细。两条路径共享同一 `PriceOnce(key, hour)` 实现。
 - **FR4.2** `PriceOnce` 将该 key 该小时的未计费明细按 `(model_id, accelerator_type)` 分组，逐组求和四类 token 与请求数，并每组写入一条 `charge_records` 行：`charge_id`（UUID v4）、org/key/model/card id、`period_start`/`period_end`、token 求和、`request_count`、`amount`、`currency`、`price_id`（可空）、`tier_index`（平价为 −1）、`priced`、`month_to_date_tokens`（本次计费**之前**该组织此 `(model, card)` 的当月累计量）、`charged_at` — 并在同一事务内标记参与明细的 `charged_charge_id`。
 - **FR4.3** 计费时价格查找：取 `(model, card)` 下 `effective_from ≤ period_start` 的最大者；无则对 `(model, "default")` 同样查找；仍无则 `priced = false`、`amount = 0`（D8）。
-- **FR4.4** 金额按 D2 公式；档位按 D3（用量 = 四类 token 求和，月初至今取同一 `(org, model, card)` 同一 UTC 自然月内此前计费记录的累计）。
+- **FR4.4** 金额按 D2 公式；档位按 D3（用量 = **prompt + completion + reasoning**，cached 是 prompt 的子集故不计入；月初至今取同一 `(org, model, card)` 同一 UTC 自然月内此前计费记录的累计）。
 - **FR4.5** 计费**幂等且崩溃安全**：`charge_records` 的唯一索引 `(api_key_id, model_id, accelerator_type, period_start)` 使重复计费记录不可能存在；崩溃的执行重新扫描未计费明细并收敛；重投的结算事件是空操作。
 - **FR4.6** MQ 或 DB 组件不可用时消费者与 runner 停用（既有 runner 模式）；计费失败记日志并在下一轮重试 — 绝不向上游传播。
 
@@ -141,7 +141,7 @@
 ### FR6 — 控制台定价与账单页面
 
 - **FR6.1** 「定价」导航项（`/admin/pricing`）打开矩阵：每个 `(model, card)` 一行 — 模型名、卡型、输入/输出/缓存费率（每 1M，标注币种）、档位摘要（如「2 档 · 10 亿起」）、生效时间徽标（当前 vs 已排期）、更新时间；「设置价格」按钮打开对话框。
-- **FR6.2** 设置价格对话框：模型下拉（来自模型目录）、卡型输入（带既有条目与已知服务卡型建议）、三个费率、档位编辑器（`up_to_tokens` + 输入/输出费率的行，末行为「无上限」）、生效时间（默认当前）、币种按配置只读展示；校验错误（10507）内联浮出。
+- **FR6.2** 设置价格对话框：模型文本输入 + 模型目录 datalist 建议（允许输入未收录但精确匹配的模型 id，并提示未解析）、卡型输入（带既有条目与已知服务卡型建议）、三个费率、档位编辑器（`up_to_tokens` + 输入/输出费率的行，末行为「无上限」）、生效时间（默认当前）、币种按配置只读展示；校验错误（10507）内联浮出。
 - **FR6.3** 矩阵上的历史开关展开单元格的全部版本（生效时间、费率、档位、更新时间）— FR2.2 的审计视图。
 - **FR6.4** 「账单」导航项（`/admin/billing`）展示当前组织的月度账单表（月份、金额、币种），并带该月计费记录的下钻对话框（按 key/模型/卡型行：tokens、请求数、金额、计价标记；未定价行高亮）。
 - **FR6.5** 两页均展示空态（「暂无价格 — 设置第一个矩阵条目」「该范围内暂无账单」）并在可见时按 60 秒轮询刷新。
@@ -234,10 +234,11 @@ flowchart TD
 
 | 条件 | 码 | 常量 | 备注 |
 | --- | --- | --- | --- |
-| 价格条目不存在（为直接查询预留） | 10501 | `CodePriceNotFound` | 既有；v1 API 不触发 |
+| 价格条目不存在（删除时未知 id） | 10501 | `CodePriceNotFound` | 既有；现由 `DeletePrice` 触发 |
 | 余额不足 / 账户 / 账单 / 结算 / 冻结失败 | 10502–10506 | 既有 | 为特性 #8 预留 |
 | 畸形价格（负费率、空 id、坏档位、币种不匹配） | 10507 | `CodePriceInvalid` | **新增**（D10） |
 | 计费查询时间范围畸形 | 10508 | `CodeBillingRangeInvalid` | **新增**（D10） |
+| 价格版本被计费记录引用 | 10516 | `CodePriceInUse` | **新增**；拒绝删除并保留审计凭证 |
 | 数据库 / MQ 基础设施故障 | 500 | `CodeInternal` | 经错误归一化 |
 
 ---
@@ -259,7 +260,7 @@ flowchart TD
 | AC11 | 对账 runner 在没有任何结算事件的情况下为完整小时内的未计费明细计价（崩溃恢复路径） | 单元 |
 | AC12 | `ListCharges` 返回组织范围内、过滤、分页、最新在前的计费记录；`ListBills` 返回带确定性 `bill_id` 的按月汇总；`since > until` 或跨度 > 366 天返回 10508 | FVT |
 | AC13 | 全链路 FVT：合成计量事件（带卡型）→ 计量结算 → `billing.settlements` → 金额正确的计费记录 → 反映它们的账单 | FVT |
-| AC14 | 定价页渲染矩阵（每 1M 费率含币种、档位摘要、生效徽标），设置价格对话框创建的条目刷新后出现，10507 校验错误内联浮出 | E2E |
+| AC14 | 定价页渲染矩阵（每 1M 费率含币种、档位摘要、当前/计划中徽标），设置价格对话框（模型输入带 datalist 建议与未解析提示）创建的条目刷新后出现，删除未引用条目成功而删除被引用条目浮出 10516，10507 校验错误内联浮出 | E2E |
 | AC15 | 账单页渲染月度汇总与计费下钻（tokens、请求数、金额、计价标记、未定价高亮）及空态 | E2E |
 | AC16 | 计费查询限定 `X-Organization-Id` 头范围：一个组织的查询绝不返回另一个组织的计费记录或账单 | FVT |
 
@@ -272,7 +273,7 @@ flowchart TD
 | 余额（预付）与配额（后付）账户模式；资金冻结；余额不足拒绝 | 特性 #8 |
 | 支付、发票、回执与催缴 | 未来（#8 之后） |
 | 套餐/捆绑包（预付 token 包） | 未来（与 #8 余额纠缠） |
-| 价格删除 / 矩阵重置（运营工具） | 未来控制台增强 |
+| 价格删除 / 矩阵重置 | 已实现受保护的删除（D12、FR1.3）；矩阵重置仍为未来控制台工具 |
 | 用量明细保留期（镜像凭证保留期） | 未来运维强化 |
 | 记录内档位拆分与期末找平 | D3 的未来细化 |
 | 已计费记录的追溯重定价 | v1 不做（计费记录是不可变凭证） |

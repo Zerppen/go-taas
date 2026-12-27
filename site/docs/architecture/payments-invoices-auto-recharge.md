@@ -14,7 +14,7 @@
 
 Feature #8 delivered the account core: per-organization prepaid/postpaid accounts, recharge and refund with idempotency keys, settlement-time deduction, inference gating, and an append-only transaction ledger. What the platform still cannot do is take money in automatically. This feature adds the payment surface: **payment channels** (a way to fund a prepaid account), **invoices** (a per-period billing document an organization can download), and **auto-recharge** (a threshold rule that tops up a prepaid account automatically).
 
-**Goals**: a payment channel registry with a mock channel; the payment-intent flow (create → pay → idempotent credit); invoice generation and download from settled bills; per-account auto-recharge threshold rules with a daily cap; console pages for payments, invoices, and auto-recharge configuration; activation of the new error codes.
+**Goals**: a payment channel registry with an opt-in mock channel; the payment-intent flow (create → pay → idempotent credit); invoice generation and download from settled bills with mark-paid/void transitions; per-account auto-recharge threshold rules with a daily cap; console pages for payments, invoices, and auto-recharge configuration; activation of the new error codes.
 
 **Non-goals** (deferred): real PSP adapters (Stripe/Alipay/WeChat); refunds through the payment channel (feature #8's `Refund` stays the mechanism); multi-currency and FX; dunning and collections; tenant self-service payment (admin surface only in v1); invoice email delivery.
 
@@ -22,12 +22,12 @@ Feature #8 delivered the account core: per-organization prepaid/postpaid account
 
 | # | Decision | Rationale |
 | --- | --- | --- |
-| AD1 | **Payment channels are a pluggable registry** — a `payment_channels` table (channel id, type, display name, config, enabled) and a `PaymentIntent` flow: `CreatePaymentIntent` → channel redirect/QR → channel callback → idempotent credit. v1 ships a **mock channel** (`mock`) that is always available and auto-pays on a `:pay` callback | The flow is the valuable part; a mock channel makes it testable end-to-end in the compose stack (design D1) |
+| AD1 | **Payment channels are a pluggable registry** — a `payment_channels` table (channel id, type, display name, config, enabled) and a `PaymentIntent` flow: `CreatePaymentIntent` → channel redirect/QR → channel callback → idempotent credit. v1 ships a **mock channel** (`mock`) that is **opt-in** via `billing.payment.mockEnabled` (default false), seeded only when enabled, and rejected by create/pay while disabled | The flow is the valuable part; a mock channel that auto-pays on a POST must not be enabled by default. Opt-in keeps the compose demo self-contained without making production a free-money path (design D1) |
 | AD2 | **A payment intent credits the account exactly once** — `payment_intents` table (intent id, account id, amount cents, channel, status, idempotency key, reference, created/paid/expired timestamps); the channel callback marks it paid and writes one `recharge` transaction (reusing feature #8's idempotency-key mechanism) | Mirrors feature #8's recharge idempotency; a retried callback cannot double-credit (design D2) |
-| AD3 | **Invoices are derived from bills** — `invoices` table (invoice id, bill id, organization id, period, total cents, currency, status, issued/paid timestamps, download URL); `ListInvoices`/`GetInvoice`/`DownloadInvoice` RPCs. An invoice is generated from a settled bill on demand (or by a runner) and is a presentable rendering of it | The bill is the source of truth; the invoice is a presentation layer over it (design D3) |
-| AD4 | **Auto-recharge is a per-account threshold rule** — `auto_recharge` fields on the account (enabled, threshold_cents, topup_cents, daily_cap_cents); a runner checks prepaid accounts and issues a payment intent when the balance falls below the threshold, bounded by the daily cap | Bounded, predictable top-up; the daily cap prevents runaway spend (design D4) |
-| AD5 | **New error codes** — `CodePaymentChannelInvalid`, `CodePaymentIntentInvalid`, `CodeInvoiceNotFound`, `CodeAutoRechargeInvalid` | Validation vs not-found stay distinct, mirroring the feature #8 pattern (design D5) |
-| AD6 | **The mock channel is a first-class citizen** — it is seeded at startup, always enabled, and its `:pay` callback is a synchronous, idempotent credit. Real PSP adapters implement the same `PaymentChannel` interface | The interface is the contract; the mock proves it and keeps the compose stack self-contained |
+| AD3 | **Invoices are derived from bills** — `invoices` table (invoice id, bill key, organization id, period, total cents, currency, status, issued/paid timestamps); `ListInvoices`/`GetInvoice`/`DownloadInvoice` RPCs plus `GenerateInvoice`, `MarkInvoicePaid`, and `VoidInvoice`. `GenerateInvoice` computes the UTC month's bill from charge records and creates at most one invoice per `(organization, month)` under the deterministic bill key `org:<monthStart>`; status is `issued`/`paid`/`void`. Mark-paid and void are state transitions, with paid↔void illegal (10515) | The bill is the source of truth; the invoice is a presentation layer over it. The bill key makes generation idempotent, and explicit transitions keep the document auditable (design D3) |
+| AD4 | **Auto-recharge is a per-account threshold rule** — `auto_recharge` fields on the account (enabled, threshold_cents, topup_cents, daily_cap_cents); a runner (registered only when `billing.autoRecharge.enabled` and `billing.payment.mockEnabled` are both true) checks prepaid accounts, and issues a payment intent for the top-up when the balance is below the threshold unless the UTC-day cap is exhausted, clamping to the remaining cap. Intent key `auto:<account>:<unix>`, reference `auto-recharge`, movement source `auto_recharge`; without an enabled mock channel it is a no-op | Bounded, predictable top-up; the daily cap prevents runaway spend, and mock-gating prevents pending intents that can never be paid (design D4) |
+| AD5 | **New error codes** — `CodePaymentChannelInvalid`, `CodePaymentIntentInvalid`, `CodeInvoiceNotFound`, `CodeAutoRechargeInvalid`, `CodeInvoiceInvalid` (10515) | Validation vs not-found vs illegal state transitions stay distinct, mirroring the feature #8 pattern (design D5) |
+| AD6 | **The mock channel is opt-in and first-class** — seeded only when `billing.payment.mockEnabled` is true, it implements the same `PaymentChannel` contract as a real PSP; its `:pay` callback is a synchronous, idempotent credit. Real PSP adapters implement the same interface | The interface is the contract; the mock proves it. Opt-in seeding keeps the mock from being an unintended credit path while compose can enable it explicitly |
 
 ## 3. Component Design
 
@@ -48,39 +48,41 @@ flowchart TD
 | Component | Responsibility in this feature |
 | --- | --- |
 | Control Gateway (`grpc-gateway`) | HTTP/JSON facade for the payment/invoice RPCs under `/api/v1/admin/billing`; passes `X-Organization-Id` through as gRPC metadata |
-| `billing` module (`services/billing`) | Payment channel registry, payment-intent flow, invoice generation/download, auto-recharge runner |
+| `billing` module (`services/billing`) | Payment channel registry, payment-intent flow, invoice generation/download/transitions, auto-recharge runner |
 | PostgreSQL | `payment_channels`, `payment_intents`, `invoices` tables (new); `accounts`/`transactions` gain auto-recharge fields |
-| Console | Payments page, Invoices page, auto-recharge controls on the account detail page |
+| Console | Payments page, Invoices page, auto-recharge controls in the account quota dialog and a summary on the account detail page |
 
 ### 3.1 File Layout and Function-Level Responsibilities
 
 | Module | File | Contents |
 | --- | --- | --- |
 | `services/billing` | `payment_model.go` | GORM models `PaymentChannel`, `PaymentIntent`, `Invoice` + `TableName` |
-| | `payment_repository.go` | `PaymentRepository`: `ListChannels`, `FindChannel`, `CreateIntent`, `FindIntentByID`, `MarkIntentPaid` (idempotent, one tx: mark paid + write recharge transaction via the account repo), `ListIntents` |
-| | `payment_service.go` | RPCs: `CreatePaymentChannel`, `ListPaymentChannels`, `EnablePaymentChannel`, `DisablePaymentChannel`, `CreatePaymentIntent`, `PayPaymentIntent` (mock channel), `ListPaymentIntents` |
-| | `invoice_repository.go` | `InvoiceRepository`: `GenerateFromBill` (idempotent: one invoice per bill), `FindInvoiceByID`, `ListInvoices`, `DownloadInvoice` |
-| | `invoice_service.go` | RPCs: `GenerateInvoice`, `ListInvoices`, `GetInvoice`, `DownloadInvoice` |
-| | `auto_recharge_runner.go` | `AutoRechargeRunner` (server.Runner, ticker) + `RunOnce(ctx)` extracted for tests; checks prepaid accounts with auto-recharge enabled, issues a payment intent bounded by the daily cap, auto-pays via the mock channel |
+| | `payment_repository.go` | `PaymentRepository`: `SeedMockChannel` (gated by mock config), `CreateChannel`, `ListChannels`, `FindChannel`, `SetChannelEnabled`, `CreateIntent`, `FindIntentByIdempotencyKey`, `FindIntentByID`, `MarkIntentPaidAtomic` (pending→paid in one tx), `ListIntents` |
+| | `payment_service.go` | RPCs: `CreatePaymentChannel`, `ListPaymentChannels`, `EnablePaymentChannel`, `DisablePaymentChannel`, `CreatePaymentIntent` (validations + idempotent replay/conflict), `PayPaymentIntent` / `completePaymentIntent` (mock channel, atomic credit, no invoice event), `ListPaymentIntents` |
+| | `invoice_repository.go` | `InvoiceRepository`: `GenerateFromBill` (idempotent: one invoice per bill key `org:<monthStart>`), `FindInvoiceByID`, `ListInvoices`, `MarkPaid`, `Void`, `DownloadContent` |
+| | `invoice_service.go` | RPCs: `GenerateInvoice` (computes the month's bill, publishes `billing.invoice_created` every call), `ListInvoices`, `GetInvoice`, `DownloadInvoice`, `MarkInvoicePaid` (paid transition emits `billing.invoice_paid` once), `VoidInvoice` |
+| | `auto_recharge_runner.go` | `AutoRechargeRunner` (server.Runner, ticker) + `RunOnce(ctx)` extracted for tests; `autoRechargeOne` checks the UTC-day cap, clamps the top-up, creates a mock-channel intent (`auto:<account>:<unix>`, reference `auto-recharge`), and auto-pays with source `auto_recharge` |
 | | `account_model.go` | `Account` gains auto-recharge fields: `AutoRechargeEnabled`, `AutoRechargeThresholdCents`, `AutoRechargeTopupCents`, `AutoRechargeDailyCapCents` |
+| | `account_repository.go` | `AutoRechargeCandidates` (prepaid, enabled, below threshold) and `AutoRechargedSinceCents` (UTC-day spend from `auto_recharge` recharge transactions) |
 | `proto/taas/billing/v1` | `billing.proto` | Additive: payment/invoice RPCs and messages (Section 5) |
-| `pkg/errors` + `pkg/config` | `codes.go`/`messages.go`; `api.go`/`configuration.go` | New error codes; `BillingAutoRechargeConfig{Enabled, Interval}` under `billing.autoRecharge` |
-| `apps/taas-server` + `web/src` + `test` | `main.go`; `pages/BillingPaymentsPage.tsx`, `pages/BillingInvoicesPage.tsx`, `pages/AccountsPage.tsx`; `fvt/payments_invoices_fvt_test.go`/`e2e/tests/paymentsInvoices.js` | Auto-recharge runner registration after `srv.Init()`; console pages; Section 8 |
+| `pkg/errors` + `pkg/config` | `codes.go`/`messages.go`; `api.go`/`configuration.go` | New error codes; `BillingAutoRechargeConfig{Enabled, Interval}` under `billing.autoRecharge` and `BillingPaymentConfig{MockEnabled}` under `billing.payment` |
+| `apps/taas-server` + `web/src` + `test` | `main.go`; `pages/BillingPaymentsPage.tsx`, `pages/BillingInvoicesPage.tsx`, `pages/AccountsPage.tsx`; `fvt/payments_invoices_fvt_test.go`/`e2e/tests/paymentsInvoices.js` | Auto-recharge runner registered after `srv.Init()` only when auto-recharge and mock payments are both enabled; console pages; Section 8 |
 
 ### 3.2 Configuration Additions
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `billing.autoRecharge.enabled` | `true` | Whether the auto-recharge runner runs |
+| `billing.autoRecharge.enabled` | `true` | Whether the auto-recharge runner is registered (still requires mock payments) |
 | `billing.autoRecharge.interval` | `1m` | The runner's tick interval |
+| `billing.payment.mockEnabled` | `false` | Enables the mock channel: seeds it at startup and allows mock create/pay. The compose stack sets it true (`BILLING_PAYMENT_MOCK_ENABLED`) for local demos |
 
 ### 3.3 Console Contract (pinned for the Developer agent)
 
 | Page / component | Purpose | Key testids |
 | --- | --- | --- |
-| **Payments page** (`/admin/billing/payments`) | Channel list, payment intents, create-intent dialog, mock "simulate payment" | `payments-table`, `payment-intent-row-{id}`, `create-payment-intent`, `payment-intent-amount`, `payment-intent-channel`, `payment-intent-pay-{id}`, `payment-intent-status-{id}` |
-| **Invoices page** (`/admin/billing/invoices`) | Invoice list, generate-from-bill dialog, download | `invoices-table`, `invoice-row-{id}`, `generate-invoice`, `invoice-bill-select`, `invoice-download-{id}` |
-| **Account detail** | Auto-recharge controls | `auto-recharge-toggle`, `auto-recharge-threshold`, `auto-recharge-topup`, `auto-recharge-cap`, `auto-recharge-save` |
+| **Payments page** (`/admin/billing/payments`) | Channel table with add-channel dialog and enable/disable; payment intents (status, amount, channel, created) with create-intent dialog (account, amount, channel, reference, generated read-only idempotency key, no-enabled-channel hint) and mock "simulate payment" | `payments-table`, `payment-channel-create-open`, `payment-channel-row-{id}`, `payment-channel-actions-{id}`, `payment-intent-create-open`, `payment-intent-row-{id}`, `payment-intent-account`, `payment-intent-amount`, `payment-intent-channel`, `payment-intent-reference`, `payment-intent-idempotency-key`, `payment-intent-create-submit`, `payment-intent-pay-{id}`, `payment-intent-status-{id}` |
+| **Invoices page** (`/admin/billing/invoices`) | Invoice list (period, total, status), generate-by-organization-and-month dialog, download, mark paid and void row actions | `invoices-table`, `invoice-row-{id}`, `invoice-generate-open`, `invoice-organization`, `invoice-month`, `invoice-generate-submit`, `invoice-download-{id}`, `invoice-mark-paid-{id}`, `invoice-void-{id}` |
+| **Account quota dialog / detail** | Auto-recharge fields (enabled, threshold, top-up, daily cap) in the quota dialog; read-only auto-recharge summary on the account detail | `quota-auto-recharge-enabled`, `quota-auto-recharge-threshold`, `quota-auto-recharge-topup`, `quota-auto-recharge-daily-cap`, `quota-submit`, `detail-auto-recharge-state`, `detail-auto-recharge-threshold`, `detail-auto-recharge-topup`, `detail-auto-recharge-daily-cap` |
 
 ## 4. Data Model
 
@@ -88,7 +90,7 @@ flowchart TD
 
 | Column | PostgreSQL type | Constraints | Description |
 | --- | --- | --- | --- |
-| `id` | `varchar(64)` | PRIMARY KEY | Channel id (`mock`) |
+| `id` | `varchar(64)` | PRIMARY KEY | Channel id (`mock`; seeded only when mock payments are enabled) |
 | `type` | `varchar(32)` | NOT NULL | `mock` (real PSP types follow) |
 | `display_name` | `varchar(128)` | NOT NULL | Human-readable name |
 | `config` | `text` | | JSON config (empty for mock) |
@@ -114,13 +116,13 @@ flowchart TD
 | Column | PostgreSQL type | Constraints | Description |
 | --- | --- | --- | --- |
 | `id` | `uuid` | PRIMARY KEY | Server-generated UUID v4 |
-| `bill_id` | `uuid` | NOT NULL, unique | The source bill (one invoice per bill) |
+| `bill_id` | `uuid` | NOT NULL, unique | The deterministic bill key `org:<monthStart>` (one invoice per `(org, month)`) |
 | `organization_id` | `varchar(64)` | NOT NULL, index | The billed org |
 | `period_start` | `bigint` | NOT NULL | Bill period start (unix) |
 | `period_end` | `bigint` | NOT NULL | Bill period end (unix) |
 | `total_cents` | `bigint` | NOT NULL | The bill total |
 | `currency` | `varchar(8)` | NOT NULL | Platform currency |
-| `status` | `varchar(16)` | NOT NULL | `issued` / `paid` |
+| `status` | `varchar(16)` | NOT NULL | `issued` / `paid` / `void` |
 | `issued_at` | `timestamptz` | NOT NULL | Issue time |
 | `paid_at` | `timestamptz` | | When paid |
 
@@ -141,10 +143,12 @@ All RPCs belong to **`taas.billing.v1.BillingService`**, served under `/api/v1/a
 | `CreatePaymentIntent` | `POST /api/v1/admin/billing/payment-intents` | **new** | Create an intent |
 | `PayPaymentIntent` | `POST .../payment-intents/{intent_id}:pay` | **new** | Mock-channel pay |
 | `ListPaymentIntents` | `GET /api/v1/admin/billing/payment-intents` | **new** | List intents |
-| `GenerateInvoice` | `POST /api/v1/admin/billing/invoices` | **new** | Generate from a bill |
+| `GenerateInvoice` | `POST /api/v1/admin/billing/invoices` | **new** | Generate for an organization and UTC billing month |
 | `ListInvoices` | `GET /api/v1/admin/billing/invoices` | **new** | List invoices |
 | `GetInvoice` | `GET .../invoices/{invoice_id}` | **new** | One invoice |
 | `DownloadInvoice` | `GET .../invoices/{invoice_id}:download` | **new** | Download the document |
+| `MarkInvoicePaid` | `POST .../invoices/{invoice_id}:mark-paid` | **new** | Transition `issued → paid`; emits `billing.invoice_paid` once |
+| `VoidInvoice` | `POST .../invoices/{invoice_id}:void` | **new** | Transition `issued → void` |
 
 ## 6. Sequence Flows
 
@@ -158,13 +162,13 @@ sequenceDiagram
     participant Bill as billing module
     participant DB as PostgreSQL
 
-    Admin->>Console: Open account, click Recharge
+    Admin->>Console: Open Payments, Create payment intent
     Console->>Bill: CreatePaymentIntent(account, amount, channel=mock)
     Bill->>DB: INSERT payment_intent (pending)
     Bill-->>Console: intent with pay_url
-    Console->>Bill: POST payment-intents/{id}:pay (mock channel)
+    Console->>Bill: POST payment-intents/{id}:pay (simulate, mock channel)
     Bill->>DB: mark intent paid, INSERT recharge transaction (idempotent)
-    Bill-->>Console: intent paid, balance credited
+    Bill-->>Console: intent paid, balance credited (no invoice event)
 ```
 
 ### 6.2 Auto-recharge
@@ -176,11 +180,11 @@ sequenceDiagram
     participant Bill as billing module
     participant DB as PostgreSQL
 
-    Runner->>Bill: RunOnce: find prepaid accounts with auto-recharge enabled and balance < threshold
+    Runner->>Bill: RunOnce (registered only when auto-recharge + mock payments are enabled)
     Bill->>DB: SELECT accounts WHERE mode=prepaid AND auto_recharge_enabled AND balance < threshold
-    Bill->>Bill: for each, check the daily cap, create a payment intent
+    Bill->>Bill: for each, compute UTC-day spend; stop if cap exhausted, else clamp top-up to remaining cap
     Bill->>DB: INSERT payment_intent (pending)
-    Bill->>Bill: auto-pay via the mock channel
+    Bill->>Bill: auto-pay via the enabled mock channel (key auto:<account>:<unix>, ref auto-recharge)
     Bill->>DB: mark paid, INSERT recharge transaction
 ```
 
@@ -192,6 +196,7 @@ sequenceDiagram
 | Invalid payment intent (non-positive amount, unknown account, idempotency reuse) | **10512** | `CodePaymentIntentInvalid` |
 | Unknown invoice | **10513** | `CodeInvoiceNotFound` |
 | Invalid auto-recharge rule (negative threshold/topup/cap) | **10514** | `CodeAutoRechargeInvalid` |
+| Illegal invoice transition (pay a void invoice, void a paid invoice) | **10515** | `CodeInvoiceInvalid` |
 
 ## 8. Acceptance-Criteria Traceability
 
@@ -200,16 +205,20 @@ sequenceDiagram
 | AC1 Create intent, not yet credited | `CreatePaymentIntent` inserts a `pending` intent; no recharge transaction | Unit + FVT |
 | AC2 Mock pay credits exactly once | `PayPaymentIntent` marks paid and writes one recharge transaction | Unit + FVT |
 | AC3 Retried callback is idempotent | the intent's status guard + the recharge idempotency key | Unit |
-| AC4 Generate invoice from bill, idempotent | `GenerateInvoice` one invoice per bill (unique bill_id) | Unit + FVT |
+| AC4 Generate invoice from bill, idempotent | `GenerateInvoice` computes the month's bill; unique bill key `org:<monthStart>` keeps one invoice per `(org, month)` | Unit + FVT |
 | AC5 Download returns a document | `DownloadInvoice` returns a JSON/HTML rendering | FVT |
 | AC6 Auto-recharge bounded by daily cap | `AutoRechargeRunner.RunOnce` issues intents bounded by the cap | Unit + FVT |
 | AC7 Payments page renders | console Payments page | E2E |
 | AC8 Invoices page renders | console Invoices page | E2E |
 | AC9 Auto-recharge controls render | account detail page | E2E |
+| AC10 Mock channel opt-in | startup seeds `mock` only when `billing.payment.mockEnabled`; create/pay reject a mock channel while disabled (10511); compose sets `BILLING_PAYMENT_MOCK_ENABLED=true` | Unit + FVT |
+| AC11 Invoice transitions | `MarkInvoicePaid` issued→paid emits `billing.invoice_paid` once (`inv-paid-<id>`); replay is a no-op; voiding a paid invoice or paying a void one returns 10515 | Unit + FVT |
+| AC12 Invoice generation events | two calls return the same invoice and each emits `billing.invoice_created` with `inv-<id>`; a missing bill returns 10504 | Unit + FVT |
+| AC13 Auto-recharge gating and cap | runner is registered only with both flags on; top-ups clamp to the remaining UTC-day cap and use key `auto:<account>:<unix>` | Unit + FVT |
 
 ## 9. Rollout and Upgrade Notes
 
 1. **Deploy order**: one binary (`taas-server`). Proto regeneration, the new tables (AutoMigrate), the runner and the console ship together.
 2. **Database**: three new tables (`payment_channels`, `payment_intents`, `invoices`) and four new `accounts` columns via GORM AutoMigrate (additive). No hand-written DDL is kept (the repo convention).
-3. **Seeding**: the mock channel is seeded at startup if absent (the image-registry first-boot pattern).
+3. **Seeding**: the mock channel is seeded at startup only when `billing.payment.mockEnabled` is true (production default false; compose enables it through `BILLING_PAYMENT_MOCK_ENABLED`). The auto-recharge runner is registered only when auto-recharge and mock payments are both enabled.
 4. **Backward compatibility**: existing accounts have auto-recharge disabled by default; no behavior changes until an operator enables it.

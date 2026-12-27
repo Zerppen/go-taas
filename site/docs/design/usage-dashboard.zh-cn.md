@@ -79,8 +79,8 @@
 ### FR1 — `GetUsageDashboard` API
 
 - **FR1.1** `GET /api/v1/admin/metering/usage-dashboard`（经 `X-Organization-Id` 限定组织范围）接受 `since`/`until`（unix 秒；默认 `until = now`，`since = until − 24h`）与 `group_by`（默认 `api_key` | `model` | `accelerator_type`）。`since > until` 或范围 > 92 天返回 10404 — 与所有计量查询相同的契约（D6）。
-- **FR1.2** 响应的 `cards` 携带 `total_cost_cents`、`currency`、四个 token 合计、`request_count`、`unpriced_request_count` 与 `data_through`（计费覆盖的最后一个完整小时）。单请求平均成本由客户端推导（成本 ÷ 请求数）— 线上只传整数分。
-- **FR1.3** 响应的 `daily_buckets` 在范围内每个 UTC 日携带一条（安静日为空分组，让图表诚实渲染空档）；每条含 `date` 与 `groups[]` — `group_key`、`cost_cents`、四个 token 合计、`request_count` 与 `priced`（任一贡献计费记录未计价即为 false，被低估的成本绝不静默）。
+- **FR1.2** 响应的 `cards` 携带 `total_cost_cents`、`currency`、四个 token 计数（`prompt`、`completion`、`cached`、`reasoning`）、`request_count`、`unpriced_request_count` 与 `data_through`（计费覆盖的最后一个完整小时）。展示的**总 token** 为 `prompt + completion + reasoning`；缓存是 prompt 的子集，不再重复相加。单请求平均成本由客户端推导（成本 ÷ 请求数）— 线上只传整数分。
+- **FR1.3** 响应的 `daily_buckets` 在范围内每个 UTC 日携带一条（安静日为空分组，让图表诚实渲染空档）；每条含 `date` 与 `groups[]` — `group_key`、`cost_cents`、四个 token 计数、`request_count` 与 `priced`（任一贡献计费记录未计价即为 false，被低估的成本绝不静默）。分桶总量遵循 FR1.2：总量 = `prompt + completion + reasoning`，缓存不计入总量。
 - **FR1.4** 聚合遵循 D4：数字来自 `charge_records`，`data_through` 是计费水位；已结算但尚未计费的小时以待结算徽标浮出而非被半计数（计费运行前它们没有模型/卡型拆分）。
 
 ### FR2 — 凭证上的单请求预估成本

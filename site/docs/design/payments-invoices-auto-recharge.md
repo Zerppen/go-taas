@@ -35,15 +35,15 @@ Pitfalls to avoid: float money (feature #8 already uses integer cents); double-c
 
 | # | Decision | Rationale |
 | --- | --- | --- |
-| D1 | **Payment channels are a pluggable registry** — a `payment_channels` table (channel id, type, display name, config, enabled) and a `PaymentIntent` flow: `CreatePaymentIntent` → channel redirect/QR → channel callback → idempotent credit. v1 ships a **mock channel** (a console "simulate payment" button) so the flow is fully exercisable without a real PSP; real PSP adapters (Stripe/Alipay/WeChat) are follow-up rows | The flow is the valuable part; a mock channel makes it testable end-to-end in the compose stack |
+| D1 | **Payment channels are a pluggable registry** — a `payment_channels` table (channel id, type, display name, config, enabled) and a `PaymentIntent` flow: `CreatePaymentIntent` → channel redirect/QR → channel callback → idempotent credit. v1 ships a **mock channel** that is **opt-in** through `billing.payment.mockEnabled` (default **false**; the compose stack sets it true for local demo). The mock is seeded only when enabled, and create/pay reject a mock channel while it is disabled. Real PSP adapters (Stripe/Alipay/WeChat) are follow-up rows | A mock channel credits a balance on a bare POST, so leaving it enabled by default would be a free-money path in production; opt-in keeps the flow testable in compose without shipping that risk |
 | D2 | **A payment intent credits the account exactly once** — `payment_intents` table (intent id, account id, amount cents, channel, status, idempotency key, reference, created/paid/expired timestamps); the channel callback marks it paid and writes one `recharge` transaction (reusing feature #8's idempotency-key mechanism) | Mirrors feature #8's recharge idempotency; a retried callback cannot double-credit |
-| D3 | **Invoices are derived from bills** — `invoices` table (invoice id, bill id, organization id, period, total cents, currency, status, issued/paid timestamps, PDF/download URL); `ListInvoices`/`GetInvoice`/`DownloadInvoice` RPCs. An invoice is generated from a settled bill on demand (or by a runner) and is a presentable rendering of it | The bill is the source of truth; the invoice is a presentation layer over it |
-| D4 | **Auto-recharge is a per-account threshold rule** — `auto_recharge` fields on the account (enabled, threshold_cents, topup_cents, daily_cap_cents); a runner checks prepaid accounts and issues a payment intent when the balance falls below the threshold, bounded by the daily cap | Bounded, predictable top-up; the daily cap prevents runaway spend |
-| D5 | **New error codes** — `CodePaymentChannelInvalid`, `CodePaymentIntentInvalid`, `CodeInvoiceNotFound`, `CodeAutoRechargeInvalid` | Validation vs not-found stay distinct, mirroring the feature #8 pattern |
+| D3 | **Invoices are derived from bills** — `invoices` table (invoice id, bill key, organization id, period, total cents, currency, status, issued/paid timestamps); `ListInvoices`/`GetInvoice`/`DownloadInvoice` RPCs, plus `GenerateInvoice` for `(organization, billing month)`, `MarkInvoicePaid`, and `VoidInvoice`. Generation computes the month's bill from charge records and creates at most one invoice per `(org, month)` under the deterministic bill key `org:<monthStart>`; status is `issued`, `paid`, or `void`. A replay of mark-paid or void is a no-op; a paid invoice cannot be voided and a void invoice cannot be paid (10515) | The bill is the source of truth; the invoice is a presentation layer over it. The bill key makes generation idempotent, and explicit transitions keep the document auditable |
+| D4 | **Auto-recharge is a per-account threshold rule** — `auto_recharge` fields on the account (enabled, threshold_cents, topup_cents, daily_cap_cents); a runner (registered only when `billing.autoRecharge.enabled` and `billing.payment.mockEnabled` are both true) checks prepaid accounts, and when the balance is below the threshold issues a payment intent for the top-up unless the UTC-day cap is exhausted. The top-up is clamped to the day's remaining cap; the intent uses idempotency key `auto:<account>:<unix>`, reference `auto-recharge`, and movement source `auto_recharge`; without an enabled mock channel the runner is a no-op | Bounded, predictable top-up; the daily cap prevents runaway spend, and a mock-gated runner cannot leave unpaid intents behind |
+| D5 | **New error codes** — `CodePaymentChannelInvalid`, `CodePaymentIntentInvalid`, `CodeInvoiceNotFound`, `CodeAutoRechargeInvalid`, `CodeInvoiceInvalid` (10515) | Validation vs not-found vs illegal state transition stay distinct, mirroring the feature #8 pattern |
 
 ## 2. Goals and Non-goals
 
-**Goals**: payment channel registry with a mock channel; the payment-intent flow (create → pay → idempotent credit); invoice generation and download from settled bills; per-account auto-recharge threshold rules with a daily cap; console pages for payments, invoices, and auto-recharge configuration; activation of the new error codes.
+**Goals**: payment channel registry with an opt-in mock channel; the payment-intent flow (create → pay → idempotent credit); invoice generation and download from settled bills with mark-paid/void transitions; per-account auto-recharge threshold rules with a daily cap; console pages for payments, invoices, and auto-recharge configuration; activation of the new error codes.
 
 **Non-goals** (deferred): real PSP adapters (Stripe/Alipay/WeChat); refunds through the payment channel (feature #8's `Refund` stays the mechanism); multi-currency and FX; dunning and collections; tenant self-service payment (admin surface only in v1); invoice email delivery.
 
@@ -61,32 +61,32 @@ Pitfalls to avoid: float money (feature #8 already uses integer cents); double-c
 
 | # | Journey | Steps |
 | --- | --- | --- |
-| J1 | **Fund a prepaid account** | Admin opens the account detail → clicks "Recharge" → chooses a payment channel → the mock channel shows a "simulate payment" button → the intent is marked paid and the balance credits |
-| J2 | **Auto-recharge keeps the account funded** | Admin enables auto-recharge (threshold $10, top-up $50, daily cap $100) → usage drains the balance below $10 → the runner issues a payment intent → the mock channel auto-pays → the balance tops up to $60 |
-| J3 | **Invoice a billing period** | Admin opens the Invoices page → generates an invoice from a settled bill → downloads the PDF → the invoice matches the bill total |
+| J1 | **Fund a prepaid account** | Admin opens the Payments page, adds or enables a channel, selects **Create payment intent**, picks a prepaid account, amount, channel, and reference (the key is generated and read-only), then uses "Simulate payment" → the intent is marked paid and the balance credits |
+| J2 | **Auto-recharge keeps the account funded** | With auto-recharge and the mock channel enabled, admin configures threshold $10, top-up $50, daily cap $100 on the account → usage drains the balance below $10 → the runner issues a payment intent for the top-up within the remaining cap → the mock channel auto-pays → the balance is credited |
+| J3 | **Invoice a billing period** | Admin opens the Invoices page → enters an organization and billing month → generates the invoice from the computed bill → downloads it, marks it paid or voids it → the invoice total matches the bill |
 | J4 | **Audit a payment** | Auditor opens the payment intent → sees the channel, amount, status, and the recharge transaction it produced |
 
 ## 5. Feature Requirements and Acceptance Criteria
 
 ### FR1 — Payment channels
 
-- **FR1.1** `CreatePaymentChannel`/`ListPaymentChannels`/`EnablePaymentChannel`/`DisablePaymentChannel` manage the channel registry. v1 seeds a **mock channel** (`mock`) that is always available.
-- **FR1.2** `CreatePaymentIntent` (`POST /api/v1/admin/billing/payment-intents`) creates an intent for a prepaid account: `amount_cents > 0`, `channel`, caller-supplied `idempotency_key`. Returns the intent with a `pay_url` (for the mock channel, a console URL that simulates payment).
-- **FR1.3** The channel callback (`POST /api/v1/admin/billing/payment-intents/{intent_id}:pay` for the mock channel) marks the intent paid and credits the account exactly once (D2).
+- **FR1.1** `CreatePaymentChannel`/`ListPaymentChannels`/`EnablePaymentChannel`/`DisablePaymentChannel` manage the channel registry (channel id, type, display name). The built-in **mock channel** (`mock`) is seeded at startup only when `billing.payment.mockEnabled` is true; production leaves it false, while the compose stack sets `BILLING_PAYMENT_MOCK_ENABLED=true`. Channel create requires non-empty id, type, and display name (10511); enabling/disabling is a row action.
+- **FR1.2** `CreatePaymentIntent` (`POST /api/v1/admin/billing/payment-intents`) creates an intent for a prepaid account: `amount_cents > 0`, non-empty `channel`, non-empty caller-supplied `idempotency_key`, optional `reference`. The channel must exist and be enabled, and a mock channel is accepted only when mock payments are enabled (otherwise 10511). A non-prepaid account is rejected (10512). Replaying the same key with the same account, amount, channel, and reference returns the original intent; reusing the key with different parameters returns 10512. Returns the intent with a `pay_url` for the mock channel, which is the `:pay` endpoint the console simulates.
+- **FR1.3** Completing an intent (`POST /api/v1/admin/billing/payment-intents/{intent_id}:pay`) requires an enabled mock channel with mock payments enabled and a prepaid account; it marks the intent paid and credits the account exactly once in one transaction. A replay of a paid intent is idempotent and returns the paid intent; an unknown or non-paid terminal intent is rejected. A prepaid top-up is not an invoice, so completion publishes **no** `billing.invoice_paid` event.
 
 ### FR2 — Invoices
 
-- **FR2.1** `ListInvoices`/`GetInvoice`/`DownloadInvoice` return invoices derived from settled bills (D3). `GenerateInvoice` (`POST /api/v1/admin/billing/invoices`) creates an invoice from a bill id (idempotent: one invoice per bill).
-- **FR2.2** An invoice carries the bill's period, total cents, currency, and status; the download returns a presentable document (v1: a JSON/HTML rendering; PDF is a follow-up).
+- **FR2.1** `ListInvoices`/`GetInvoice`/`DownloadInvoice` return invoices derived from settled bills (D3). `GenerateInvoice` (`POST /api/v1/admin/billing/invoices`) takes an `organization_id` and a `period_start` inside the target UTC billing month, computes that month's bill from charge records, and creates at most one invoice for `(organization, month)` (idempotent under bill key `org:<monthStart>`). An empty organization or non-positive period, or a month with no bill, returns 10504. Every call publishes `billing.invoice_created` with event id `inv-<invoice_id>` to webhook and notification consumers, including an idempotent replay (the consumer deduplicates by event id).
+- **FR2.2** An invoice carries the period (stored end as month start + 30 days), total cents, currency, and status `issued | paid | void`; the download returns a presentable document (v1: a JSON/HTML rendering; PDF is a follow-up). `MarkInvoicePaid` transitions `issued → paid`, publishes `billing.invoice_paid` with event id `inv-paid-<invoice_id>` only on the actual transition (a replay is a no-op with no re-emission), and rejects a void invoice with 10515. `VoidInvoice` transitions `issued → void` (replay no-op) and rejects a paid invoice with 10515. Unknown ids return 10513.
 
 ### FR3 — Auto-recharge
 
-- **FR3.1** `UpdateAccount` gains auto-recharge fields: `auto_recharge_enabled`, `auto_recharge_threshold_cents`, `auto_recharge_topup_cents`, `auto_recharge_daily_cap_cents`.
-- **FR3.2** A runner checks prepaid accounts with auto-recharge enabled: when `balance_cents < threshold`, it issues a payment intent for `topup_cents`, bounded by the daily cap (D4). The mock channel auto-pays it.
+- **FR3.1** `UpdateAccount` gains optional auto-recharge fields (`auto_recharge_enabled`, `auto_recharge_threshold_cents`, `auto_recharge_topup_cents`, `auto_recharge_daily_cap_cents`); an omitted optional field preserves the stored value. Negative threshold/top-up/daily-cap values return 10514, and enabling requires a prepaid account with a positive top-up (10514 otherwise).
+- **FR3.2** A runner, registered only when `billing.autoRecharge.enabled` and `billing.payment.mockEnabled` are both true, finds prepaid accounts with auto-recharge enabled and balance below the threshold. For each, it computes the UTC-day spend from prior `auto_recharge` transactions, stops when the daily cap is exhausted, clamps the top-up to the remaining cap, creates a mock-channel intent (`auto:<account>:<unix>`, reference `auto-recharge`), and auto-pays it. Without an enabled mock channel or with a non-positive top-up it does nothing; it never leaves a pending automatic intent it cannot pay.
 
 ### FR4 — Console
 
-- **FR4.1** The admin console gains a Payments page (channel list, payment intents), an Invoices page (list, generate, download), and auto-recharge controls on the account detail page.
+- **FR4.1** The admin console gains a Payments page (channel list with add/enable/disable, payment intents with create and simulate-payment), an Invoices page (list, generate-by-organization-and-month, download, mark paid/void), and auto-recharge controls in the account quota dialog plus a summary on the account detail.
 
 ### Acceptance criteria
 
@@ -101,6 +101,10 @@ Pitfalls to avoid: float money (feature #8 already uses integer cents); double-c
 | AC7 | **Given** the Payments page, **when** an admin creates and pays an intent, **then** the intent status and the resulting recharge transaction render | E2E |
 | AC8 | **Given** the Invoices page, **when** an admin generates and downloads an invoice, **then** it renders and matches the bill | E2E |
 | AC9 | **Given** the account detail page, **when** an admin enables auto-recharge, **then** the rule renders and the runner acts on it | E2E |
+| AC10 | **Given** mock payments are disabled (the default), **when** the operator has not pre-existing a mock channel and calls create-intent with `channel=mock` or pays a mock intent, **then** the mock channel is not seeded and the call returns 10511; the compose stack can opt in through `BILLING_PAYMENT_MOCK_ENABLED` | Unit + FVT |
+| AC11 | **Given** an issued invoice, **when** it is marked paid, **then** it becomes `paid` and emits `billing.invoice_paid` once; replaying mark-paid is a no-op without re-emission, voiding a paid invoice and paying a void invoice both return 10515, and voiding an issued invoice makes it `void` | Unit + FVT |
+| AC12 | **Given** an organization and a month with a bill, **when** `GenerateInvoice` is called twice, **then** both calls return the same invoice id and each publishes `billing.invoice_created` with event id `inv-<id>`; the bill total and currency match; a missing bill returns 10504 | Unit + FVT |
+| AC13 | **Given** auto-recharge enabled and mock payments disabled, **when** the runner runs with a balance below the threshold, **then** no intent is created; with mock payments enabled, top-ups are clamped to the remaining UTC-day cap and use idempotency key `auto:<account>:<unix>` | Unit + FVT |
 
 ### Payment Flow
 
@@ -112,11 +116,11 @@ sequenceDiagram
     participant Bill as billing module
     participant DB as PostgreSQL
 
-    Admin->>Console: Open account, click Recharge
+    Admin->>Console: Open Payments, Create payment intent
     Console->>Bill: CreatePaymentIntent(account, amount, channel=mock)
     Bill->>DB: INSERT payment_intent (pending)
     Bill-->>Console: intent with pay_url
-    Console->>Bill: POST payment-intents/{id}:pay (mock channel)
+    Console->>Bill: POST payment-intents/{id}:pay (simulate, mock channel)
     Bill->>DB: mark intent paid, INSERT recharge transaction (idempotent)
     Bill-->>Console: intent paid, balance credited
 ```
@@ -125,8 +129,8 @@ sequenceDiagram
 
 | Page / component | Purpose | Key testids |
 | --- | --- | --- |
-| **Payments page** (`/admin/billing/payments`) | Channel list, payment intents (status, amount, account), create-intent dialog, mock "simulate payment" | `payments-table`, `payment-intent-row-{id}`, `create-payment-intent`, `payment-intent-amount`, `payment-intent-channel`, `payment-intent-pay-{id}`, `payment-intent-status-{id}` |
-| **Invoices page** (`/admin/billing/invoices`) | Invoice list (period, total, status), generate-from-bill dialog, download | `invoices-table`, `invoice-row-{id}`, `generate-invoice`, `invoice-bill-select`, `invoice-download-{id}` |
-| **Account detail** | Auto-recharge controls (enabled, threshold, top-up, daily cap) | `auto-recharge-toggle`, `auto-recharge-threshold`, `auto-recharge-topup`, `auto-recharge-cap`, `auto-recharge-save` |
+| **Payments page** (`/admin/billing/payments`) | Channel table with add-channel dialog and enable/disable actions; payment intents (status, amount, channel, created) with create-intent dialog (account, amount, channel, reference, generated idempotency key, no-enabled-channel hint) and mock "simulate payment" | `payments-table`, `payment-channel-create-open`, `payment-channel-row-{id}`, `payment-channel-actions-{id}`, `payment-intent-create-open`, `payment-intent-row-{id}`, `payment-intent-account`, `payment-intent-amount`, `payment-intent-channel`, `payment-intent-reference`, `payment-intent-idempotency-key`, `payment-intent-create-submit`, `payment-intent-pay-{id}`, `payment-intent-status-{id}` |
+| **Invoices page** (`/admin/billing/invoices`) | Invoice list (period, total, status), generate-by-organization-and-month dialog, download, mark paid and void row actions | `invoices-table`, `invoice-row-{id}`, `invoice-generate-open`, `invoice-organization`, `invoice-month`, `invoice-generate-submit`, `invoice-download-{id}`, `invoice-mark-paid-{id}`, `invoice-void-{id}` |
+| **Account quota dialog / detail** | Auto-recharge fields (enabled, threshold, top-up, daily cap) in the quota dialog; a read-only auto-recharge summary on the account detail | `quota-auto-recharge-enabled`, `quota-auto-recharge-threshold`, `quota-auto-recharge-topup`, `quota-auto-recharge-daily-cap`, `quota-submit`, `detail-auto-recharge-state`, `detail-auto-recharge-threshold`, `detail-auto-recharge-topup`, `detail-auto-recharge-daily-cap` |
 
-Empty states: Payments shows "No payment intents yet"; Invoices shows "No invoices yet"; auto-recharge shows a disabled toggle when the account is postpaid. Color language: pending intent = amber, paid = green, failed = red; invoice status mirrors the bill status.
+Empty states: Payments shows "No payment intents yet"; Invoices shows "No invoices yet"; the create-intent channel select shows "No enabled payment channels are available" when none is enabled, and auto-recharge validation surfaces inline. Color language: pending intent = amber, paid = green, failed = red; invoice status is displayed as issued, paid, or void.

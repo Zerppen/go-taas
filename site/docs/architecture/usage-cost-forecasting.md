@@ -40,9 +40,9 @@ Section 2 records the architecture decisions (AD1–AD8, mirroring the design's 
 | --- | --- | --- |
 | AD1 | **Forecasting lives on both surfaces**: the admin surface (`/admin/forecast`, `/api/v1/admin/forecast/*`) is a **fleet-wide forecast** (all orgs, models, keys), and the end-user surface (`/forecast`, `/api/v1/forecast/*`) is a **tenant-scoped forecast** (the caller's own org). Both are read-only | Design D1. The operator forecasts platform capacity and spend; the tenant forecasts its own budget and quota. The two-console split (feature #17) is binding, and both audiences need the planning surface |
 | AD2 | **A new `GetForecast` RPC** returns the forecast for a time range and optional dimension filter: the historical series, the forecast series, and the confidence band, in a single call | Design D2. The forecast needs history + forecast + band at once; a dedicated RPC keeps the forecasting concern out of the cost-analytics surface and gives it one home |
-| AD3 | **The forecast method is a deterministic linear trend** over the selected historical range, extrapolated forward to a bounded horizon (default 30 days, max 90 days). The response states the method and horizon | Design D3. A simple, deterministic extrapolation is enough for a planning surface and is testable; a heavy time-series ML stack is out of scope (pitfall). Stating the method keeps the forecast honest (pitfall) |
+| AD3 | **The forecast method is a deterministic linear trend** — a least-squares linear fit over the complete historical buckets — extrapolated forward to a bounded horizon (default 30 days, max 90 days). The response states the method, horizon, nominal confidence level (`0.95`), and explicit assumptions | Design D3. A simple, deterministic extrapolation is enough for a planning surface and is testable; a heavy time-series ML stack is out of scope (pitfall). Stating the method, confidence level, and assumptions keeps the forecast honest (pitfall) |
 | AD4 | **The horizon is bounded relative to the history** — the forecast horizon cannot exceed the historical range length (e.g. a 30-day forecast needs at least 30 days of history; otherwise the horizon is clamped to the history length) | Design D4. An over-long horizon from short history is meaningless (pitfall); clamping keeps the extrapolation honest |
-| AD5 | **The confidence band is derived from the historical variance** — the band widens with the forecast distance and the historical volatility, giving an upper/lower bound around the forecast line | Design D5. AWS and Datadog both show confidence bands (pattern 1); a variance-derived band communicates uncertainty without a heavy stack |
+| AD5 | **The confidence band is derived from the historical variance** — the band widens with the forecast distance and the historical volatility, giving an upper/lower bound around the forecast line. It is the normal-approximation heuristic `1.96 × population standard deviation × sqrt(forecast step)` at nominal `0.95`, not a formal prediction interval; the response carries the nominal level and assumptions | Design D5. AWS and Datadog both show confidence bands (pattern 1); a variance-derived band communicates uncertainty without a heavy stack. Naming the approximation keeps the band's claim honest |
 | AD6 | **Freshness is explicit** — every response carries `data_through` (the last complete bucket covered by the history) and the console shows a "data through `<time>`" note, reusing the cost-analytics convention | Design D6. The forecast is only as good as its history; the watermark keeps the freshness story honest (pitfall) |
 | AD7 | **The forecast chart is inline SVG** — a historical line, a forecast line, and a shaded confidence band, with a metric switcher (Tokens / Cost) | Design D7. The console is deliberately dependency-light (usage-dashboard D7); a small, testable SVG chart matches the cost-analytics D6 decision |
 | AD8 | **Forecasting is read-only and audited only for access** — it writes no data and mutates nothing; the pages are reachable only by authenticated sessions with the appropriate role | Design D8. The feature is a pure aggregation over existing data; the audit trail (feature #15) already covers the underlying charge-record writes. No new audit events are needed |
@@ -200,6 +200,10 @@ message GetForecastResponse {
   repeated ForecastBucket history = 5;
   repeated ForecastPoint forecast = 6;
   ForecastSummary summary = 7;
+  // confidence_level is the nominal coverage of the heuristic band (0.95).
+  double confidence_level = 8;
+  // assumptions lists the model's explicit limits; callers must surface it.
+  repeated string assumptions = 9;
 }
 ```
 
@@ -228,7 +232,7 @@ The forecast is a deterministic linear trend (AD3):
 1. **Bucketing**: hourly buckets for ranges ≤ 7 days, daily buckets for ranges > 7 days (the cost-analytics AD6 convention). Each bucket carries `total_tokens` and `total_cost_cents`.
 2. **Linear fit**: fit a least-squares linear trend to the historical `total_tokens` and `total_cost_cents` series over the selected range.
 3. **Horizon**: extrapolate forward to `horizon_days` (default 30, max 90), clamped to the historical range length when it exceeds it (AD4).
-4. **Confidence band**: derive the band from the historical variance — the band widens with the forecast distance and the historical volatility (AD5). The Developer agent must implement a deterministic formula (e.g. a standard-error-based band scaled by the forecast distance) so the FVT can assert the band widens with distance and volatility.
+4. **Confidence band**: derive the band from the historical variance — the band widens with the forecast distance and the historical volatility (AD5). The shipped formula uses the population standard deviation of the historical bucket values and a forecast step index `k = 1..n`: `width(k) = round(1.96 × population_stddev × sqrt(k))`, with a floor of 1 unit; bounds are `forecast ± width`. This is a normal-approximation heuristic at nominal `0.95`, not a formal prediction interval. The response emits `confidence_level = 0.95` and a non-empty `assumptions` list (least-squares trend, no seasonality/promotions/business changes; heuristic band, not guaranteed; token and cost fit independently and can diverge; forecast points cannot exceed history length; the forecast does not enforce or evaluate budgets or quotas).
 5. **Freshness**: `data_through` is the last complete bucket covered by the history (AD6).
 
 ---
@@ -286,6 +290,8 @@ The admin page is admin-surface; the end-user page is end-user surface. The `Rea
 
 **Forecast chart**: inline SVG with a metric switcher (Tokens / Cost); a historical line, a forecast line, and a shaded confidence band.
 
+**Method and assumptions panel**: method (`linear_trend`), nominal confidence (`95%`), the response's assumption strings, and a budget note (the forecast does not enforce or check budgets or quotas) with a link to `/admin/budgets`.
+
 ### 6.6 Page: `/forecast` — Forecast (end-user)
 
 **Purpose**: give a tenant finance / capacity planner a forecast of their own token usage and cost — the historical trend, the forecast line, and the confidence band — to plan budget and quota.
@@ -295,6 +301,8 @@ The admin page is admin-surface; the end-user page is end-user surface. The `Rea
 1. **Filter bar** — a **Time range** control (presets 24 h / 7 d / 30 d / custom), a **Dimension** control (dropdown: Model / API key; default Model), a **Dimension value** filter (dropdown, shown when a dimension is selected), and a **Horizon** control (7 / 30 / 90 days; default 30).
 2. **Summary cards** — a row of cards: **Forecast tokens**, **Forecast cost**, **Confidence**, and a "data through `<time>`" freshness note.
 3. **Forecast chart** — the inline-SVG chart with the metric switcher, scoped to the tenant's own usage.
+
+**Method and assumptions panel** — the same method/confidence/assumptions as §6.5, with a link to `/quotas`; when tenant budget data is available, shows the current personal/project budget context and remaining amounts without changing forecast behavior.
 
 **Interactive states**: identical to §6.5, with the empty copy "No usage data to forecast from." and the permission-denied copy for the tenant's own errors (10005 org gone / 10017 org disabled from feature #17 §8.2). The page exposes no service ids or operator internals (AD1).
 
@@ -382,6 +390,7 @@ New configuration in the `billing` section of `pkg/config`:
 | AC7 | `/forecast` renders the tenant's own forecast with no service ids or operator internals visible | §6.6 | E2E |
 | AC8 | The forecast pages are reachable only on their own surfaces: admin route `/admin/forecast` calls only `/api/v1/admin/forecast/*`, end-user route `/forecast` calls only `/api/v1/forecast/*`, with no cross-prefix string | §6.1 | E2E (surface separation) |
 | AC9 | A session without the required role receives 10036 on the forecast pages and the page shows the standard permission-denied state | §6.4, §8 | E2E |
+| AC10 | `GetForecast` returns `confidence_level = 0.95` and non-empty `assumptions`; the forecast pages render the method/assumptions panel and budget note/link, state the band is a heuristic and not a budget check, and the end-user page shows budget/quota context when available | §5.2, §5.5, §6.5, §6.6 | FVT + E2E |
 
 ---
 
@@ -391,7 +400,7 @@ New configuration in the `billing` section of `pkg/config`:
 
 | File | Function | Responsibility |
 | --- | --- | --- |
-| `service.go` | `GetForecast(ctx, req)` | Validate `since`/`until` (10404), `dimension` (11301), `dimension_value` (11302), `horizon_days` (10404); resolve the scope (admin fleet-wide or user tenant-scoped); read the historical series; fit the linear trend; extrapolate to the horizon; derive the confidence band; build the response |
+| `service.go` | `GetForecast(ctx, req)` | Validate `since`/`until` (10404), `dimension` (11301), `dimension_value` (11302), `horizon_days` (10404); resolve the scope (admin fleet-wide or user tenant-scoped); read the historical series; fit the linear trend; extrapolate to the horizon; derive the confidence band; build the response, including `confidence_level` and `assumptions` |
 | `forecast.go` (new) | `readHistory(ctx, scope, since, until)` | Read `charge_records`/`usage_records` over the range, bucketed hourly (≤ 7 days) or daily (> 7 days), returning `total_tokens` and `total_cost_cents` per bucket |
 | | `fitLinearTrend(history)` | Fit a least-squares linear trend to the historical series (AD3) |
 | | `extrapolate(trend, horizonDays, historyLen)` | Extrapolate forward to the horizon, clamped to the history length (AD4) |

@@ -40,7 +40,7 @@ go-taas 对每个推理请求进行计量与计费（特性 #4、#5、#8、#14�
 | --- | --- | --- |
 | D1 | **计费报表存在于两个面，作用域清晰拆分。** 管理面（`/admin/billing/reports`、`/api/v1/admin/billing/reports/*`）是**集群级**报表构建器 — 任意组织、任意 API 密钥、任意模型，跨所有租户 — 用于对账与计费。终端用户面（`/billing/reports`、`/api/v1/billing/reports/*`）是**租户作用域**报表构建器 — 租户自己的组织、自己的 API 密钥、自己的用量 — 用于财务与容量规划 | 运营者需要跨租户报表来对账账单（特性 #8、#14）；租户需要自己的用量报表交给财务。按面拆分遵循特性 #17 的掩码投影规则：租户绝不能看到其他租户数据，运营者的集群报表也是运营者作用域。两个面共享相同的报表构建器、CSV 格式与定时机制 |
 | D2 | **报表异步生成为任务。** `CreateReport` 返回 `status = pending` 的报表；报表变为 `ready`（带可下载 CSV）或 `failed`。控制台轮询 `GetReport` 直到 `ready`，然后启用下载 | 大范围聚合耗时；同步导出会阻塞或超时。基于任务的生成是通用模式（OpenAI、中国平台），并保持客户端响应 |
-| D3 | **报表由维度、时间范围与粒度定义。** 维度为 `organization`（按组织行）、`api_key`（按密钥行）或 `model`（按模型行）之一；范围为 `since`/`until`（unix 秒，上限 **366 天**）；粒度为 `daily` 或 `hourly`。CSV 每（桶 × 维度值）一行，携带请求数、输入/输出/总 token 与成本 | 三个维度正是竞品暴露的维度（按组织 / 按密钥 / 按模型），范围 + 粒度对是通用报表形态。成本与 token 并存使报表对财务与工程都可用 |
+| D3 | **报表由维度、时间范围与粒度定义。** 维度为 `organization`（按组织行）、`api_key`（按密钥行）或 `model`（按模型行）之一；范围为 `since`/`until`（unix 秒，上限 **366 天**）；粒度为 `daily` 或 `hourly`。CSV 每（桶 × 维度值）一行，携带请求数、输入/输出/总 token 与成本。`input_tokens` 为 prompt token 合计，`output_tokens` 为 completion token 合计，`total_tokens` 为 `prompt + completion + reasoning`；cached token 是 prompt token 的子集，不再重复相加。CSV 没有单独的 cached 或 reasoning 列 | 三个维度正是竞品暴露的维度（按组织 / 按密钥 / 按模型），范围 + 粒度对是通用报表形态。成本与 token 并存使报表对财务与工程都可用。总 token 定义与用量仪表盘和成本分析一致，保证报表总额能与这些界面核对 |
 | D4 | **定时报表复用相同的报表定义加频率。** 定时持有报表定义（维度、粒度与**相对**范围，如「最近 7 天」或「上月」）与频率（`daily` / `weekly` / `monthly`）。每次定时运行在相同的历史列表中产生一份报表，带自己的状态与下载 | 定时只是按节奏运行的报表定义；复用定义使构建器与定时保持一致，运行历史就是用户已知的同一报表历史 |
 | D5 | **CSV 对 Excel 友好且时区显式。** CSV 为带 BOM 的 UTF-8、带引号字段、有表头行，并有 `timezone` 列或文件名中的时区说明；报表时区在构建时选择并应用于每个桶 | Excel 是计费导出最常见的消费者；BOM 与带引号字段防止乱码与逗号拆分。显式时区避免对账陷阱（阿里云） |
 | D6 | **终端用户面是租户作用域且掩码。** 用户前缀的 `CreateReport` 只接受调用者自己的组织与自己的 API 密钥；用户前缀的 `organization` 维度为调用者组织产生单行。用户报表中绝不出现其他租户数据 | 遵循特性 #17 的掩码投影规则：租户报表绝不能泄露另一租户的用量。管理面是唯一可构建跨租户报表之处 |
@@ -114,7 +114,7 @@ go-taas 对每个推理请求进行计量与计费（特性 #4、#5、#8、#14�
 
 **Reports 标签页**：
 
-1. **报表构建器** — 可折叠面板（历史为空时默认展开），字段：**Name**（文本，必填）、**Dimension**（单选：Organization / API key / Model）、**Organization**（下拉，仅管理，默认「All organizations」）、**Time range**（预设 24 h / 7 d / 30 d / 90 d / custom 带日期时间选择器）、**Granularity**（单选：Daily / Hourly）、**Timezone**（下拉，默认 UTC）。**Generate report** 主操作与 **Cancel** 次操作。
+1. **报表构建器** — 可折叠面板（历史为空时默认展开），字段：**Name**（文本，必填）、**Dimension**（单选：Organization / API key / Model）、**Organization**（下拉，仅管理，默认「All organizations」，选项来自租户组织目录而非只有用量的组织；标签显示显示名与组织 id，缺失时回退到 id，并始终保留当前活动组织，即使目录省略它）、**Time range**（预设 24 h / 7 d / 30 d / 90 d / custom 带日期时间选择器）、**Granularity**（单选：Daily / Hourly）、**Timezone**（下拉，默认 UTC）。**Generate report** 主操作与 **Cancel** 次操作。维度、粒度、频率、相对范围与状态的线上枚举值显示为本地化标签，未知值回退到原始值。
 2. **报表历史** — 表格，列：**Name**、**Dimension**、**Range**、**Granularity**、**Status**、**Rows**、**Created**、**Actions**。行操作：**Download**（`status = ready` 时启用）、**View**（打开详情抽屉）。表格上方 **Refresh** 操作。
 
 **Schedules 标签页**：

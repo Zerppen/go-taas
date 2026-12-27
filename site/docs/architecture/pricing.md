@@ -14,14 +14,15 @@
 
 ### 1.1 Goals
 
-- Implement the `taas.billing.v1.BillingService` surface: `SetPrice` and `ListPrices` (existing stubs → implemented), `ListBills` (stub → implemented), the new `ListCharges` RPC, and the additive proto extensions (`cached_price_per_million`, `effective_from`, `tiers` on `SetPrice`; `accelerator_type` filter + `include_history` on `ListPrices`; `PriceEntry` gains `price_id`, cache rate, `effective_from`, `tiers`; new `PriceTier` and `ChargeRecordSummary` messages). `GetBalance` stays a stub returning 10503 (feature #8's contract).
+- Implement the `taas.billing.v1.BillingService` surface: `SetPrice` and `ListPrices` (existing stubs → implemented), `ListBills` (stub → implemented), the new `DeletePrice` and `ListCharges` RPCs, and the additive proto extensions (`cached_price_per_million`, `effective_from`, `tiers` on `SetPrice`; `accelerator_type` filter + `include_history` on `ListPrices`; `PriceEntry` gains `price_id`, cache rate, `effective_from`, `tiers`; new `PriceTier` and `ChargeRecordSummary` messages). `GetBalance` stays a stub returning 10503 (feature #8's contract).
 - **Effective-dated price matrix** (D1): `price_entries` rows keyed `(model_id, accelerator_type, effective_from)` unique; the applicable price at time *t* is the greatest `effective_from ≤ t`; same-key `SetPrice` updates in place (FR1, AC1, AC3).
 - **Tiered pricing** (D3): ordered tiers on each entry; tier selected by the organization's month-to-date cumulative token volume for `(model, card)` before the charge being computed; flat entries ignore volume (FR4.4, AC8).
 - **Billable usage ingestion** (D5): the `billing` module runs its own consumer on `metering.events`, writing per-request `usage_lines` idempotent by `request_id`, with the accelerator type resolved by the D6 chain (event field → `service_id` lookup into `infer` services → `default`) (FR3, AC4, AC5).
 - **Charging engine** (D7): a `billing.settlements` consumer plus a reconciliation runner (same hour-eligibility rule as metering settlement), both converging on one `PriceOnce(key, hour)`; charge records per `(api_key, model, card, hour)` group, idempotent via a unique composite index; unpriced groups produce `amount = 0`, `priced = false` (D8) and never block anything (FR4, AC6–AC11).
 - **Charges and bills queries** (D9): `ListCharges` (filtered, paginated, org-scoped) and `ListBills` (monthly aggregation computed on read, deterministic `bill_id = {org}-{YYYYMM}`) (FR5, AC12, AC16).
 - **Console Pricing and Bills pages** (D11): `/admin/pricing` (matrix, set-price dialog, history toggle) and `/admin/billing` (monthly bills, charge drill-down) (FR6, AC14, AC15).
-- **New error codes** (D10): 10507 `CodePriceInvalid`, 10508 `CodeBillingRangeInvalid`.
+- **Guarded price deletion** (D12): `DeletePrice` hard-deletes an unreferenced version, refuses a version referenced by any `charge_records.price_id` with 10516 `CodePriceInUse` (keeping committed charges traceable), and returns 10501 for an unknown id.
+- **New error codes** (D10): 10507 `CodePriceInvalid`, 10508 `CodeBillingRangeInvalid`, 10516 `CodePriceInUse`.
 
 ### 1.2 Non-Goals
 
@@ -30,7 +31,7 @@
 | Balance (prepaid) / quota (postpaid) account modes, funds holds, insufficient-funds rejection | Feature #8 |
 | Payments, invoices, receipts, dunning | Future (after #8) |
 | Packages/bundles (prepaid token packs) | Future (entangles with #8 balances) |
-| Price deletion / matrix reset | Future operator tooling |
+| Matrix reset (operator tooling) | Future operator tooling |
 | Usage-line retention cleanup | Future operations hardening (lines grow ~1/request; retention mirrors vouchers when needed) |
 | Mid-record tier splitting and period-end true-up | Future refinement of D3 |
 | Retroactive repricing of charged records | Never in v1 (charges are immutable evidence) |
@@ -125,7 +126,7 @@ Design notes:
 - The unique composite index `idx_price_entries_cell_version (model_id, accelerator_type, effective_from)` is the upsert key: `SetPrice` does INSERT … ON CONFLICT DO UPDATE — a repeated save with the same `(model, card, effective_from)` updates rates/tiers and bumps `updated_at` (FR1.1, AC1).
 - Price lookup (`ApplicablePrice`): `WHERE model_id = ? AND accelerator_type = ? AND effective_from <= ? ORDER BY effective_from DESC LIMIT 1` — the effective-dated selection (D1, AC3). The `(model_id, accelerator_type, effective_from)` index serves it directly.
 - Tiers are stored as JSON (`gorm.io/datatypes.JSON`, the established pattern) rather than a child table: tiers are always read and written with their entry, never queried independently — a child table would add a join and a second write path for zero query gain.
-- No delete in v1 (D12): superseded versions remain as history; `ListPrices` with `include_history` is the audit view (FR2.2, US6).
+- Deletion is guarded (D12): `DeletePrice` hard-deletes a version only when no `charge_records.price_id` references it; a referenced version stays as audit evidence and returns 10516. Superseded unreferenced versions otherwise remain as history, and `ListPrices` with `include_history` is the audit view (FR2.2, US6).
 - No foreign key to `models`: a price may be set before a model is registered (operators pre-stage pricing) and must outlive model deletion (financial evidence, the voucher-table reasoning).
 
 ### 3.2 The `usage_lines` Table
@@ -206,12 +207,13 @@ func (r *InferRepository) AcceleratorTypesByServiceIDs(ctx context.Context, ids 
 
 ### 4.1 RPC Surface
 
-All APIs belong to **`taas.billing.v1.BillingService`** (proto: `proto/taas/billing/v1/billing.proto`), served as HTTP via the Control Gateway. Four RPCs existed as stubs and are now implemented (`GetBalance` by the later account-mode feature); one RPC is added. Proto changes are additive only.
+All APIs belong to **`taas.billing.v1.BillingService`** (proto: `proto/taas/billing/v1/billing.proto`), served as HTTP via the Control Gateway. Existing stubs are now implemented (`GetBalance` by the later account-mode feature); DeletePrice and ListCharges are added. Proto changes are additive only.
 
 | RPC | HTTP | Status | Purpose |
 | --- | --- | --- | --- |
 | `SetPrice` | `PUT /api/v1/admin/billing/prices` | stub → implemented | Upsert one matrix cell version; request gains `cached_price_per_million` (6), `effective_from` (7), `tiers` (8) |
 | `ListPrices` | `GET /api/v1/admin/billing/prices` | stub → implemented | Matrix view / history; request gains `accelerator_type` (3), `include_history` (4); `PriceEntry` gains `price_id`, `cached_price_per_million`, `effective_from`, `tiers` |
+| `DeletePrice` | `DELETE /api/v1/admin/billing/prices/{price_id}` | **new** | Remove an unused price version; referenced versions return 10516 and unknown ids 10501 |
 | `ListCharges` | `GET /api/v1/admin/billing/charges` | **new** | Charge-record drill-down: filters `api_key_id`, `model_id`, `since`/`until` |
 | `ListBills` | `GET /api/v1/admin/billing/bills` | stub → implemented | Monthly bill summaries; `BillSummary` gains `priced`/`unpriced` counts |
 | `GetBalance` | `GET /api/v1/admin/billing/balance` | implemented (feature #8) | Returns the org's account snapshot; an unfunded org renders `has_account=false` instead of an error |
@@ -275,6 +277,8 @@ field. The rules it applies:
 | 8 | tiers: `up_to_tokens` > 0 for all but the last; last has `up_to_tokens` = 0; strictly ascending; tier rates ≥ 0 | 10507 | price invalid |
 
 `ListCharges` / `ListBills` validate the time range (10508). The `metering.events` consumer applies the metering validation matrix (10401-equivalent, logged and permanently skipped — FR3.3).
+
+`DeletePrice` rejects an empty `price_id` with 10507. A well-formed id that selects no version returns 10501 `CodePriceNotFound`; a version referenced by any `charge_records.price_id` returns 10516 `CodePriceInUse` and is retained as audit evidence. Charged amounts and their stored `price_id` are never rewritten.
 
 ### 4.4 Charging State Model
 
@@ -456,12 +460,14 @@ sequenceDiagram
 
 ## 6. Error Handling
 
-All errors are `pkg/errors` business codes in the unified envelope. Two new codes are allocated (D10); the rest already exist.
+All errors are `pkg/errors` business codes in the unified envelope. Three new codes are allocated (D10); the rest already exist.
 
 | Condition | Code | Constant | Notes |
 | --- | --- | --- | --- |
 | Malformed price (validation matrix) | 10507 | `CodePriceInvalid` | **New**; canonical message "price invalid" |
 | Malformed time range (`since > until`, range > 366 days) | 10508 | `CodeBillingRangeInvalid` | **New**; canonical message "billing range invalid" |
+| Deleting a price version referenced by charge records | 10516 | `CodePriceInUse` | **New**; canonical message "price in use by charge records"; version retained |
+| Deleting an unknown price id | 10501 | `CodePriceNotFound` | Existing; canonical message "price not found" |
 | Missing `X-Organization-Id` on query APIs | 10001 | `CodeUnauthorized` | Existing; the `resolveOrganizationID` pattern |
 | Balance query with no organization scope | 10503 | `CodeAccountNotFound` | An empty scope stays an error; an unfunded org returns `has_account=false` |
 | Database / MQ infrastructure failure | 500 | `CodeInternal` | Via error normalization |
@@ -522,15 +528,15 @@ Rules:
 | Module | File | Contents |
 | --- | --- | --- |
 | `services/billing` | `billing_model.go` | GORM models `PriceEntry`, `UsageLine`, `ChargeRecord` + `TableName` |
-| | `billing_repository.go` | `Repository` (price upsert/lookup/list, usage-line ingest, charging transaction, charge/bill queries) |
+| | `billing_repository.go` | `Repository` (price upsert/lookup/list/delete, usage-line ingest, charging transaction, charge/bill queries) |
 | | `event_consumer.go` | `EventConsumer` — the `metering.events` subscriber (Runner) |
 | | `settlements_consumer.go` | `SettlementsConsumer` — the `billing.settlements` subscriber (Runner) |
 | | `reconciliation_runner.go` | `ReconciliationRunner` — the charging safety net (Runner) |
 | | `pricing.go` | `PriceOnce` core: grouping, price lookup, tier selection, amount formula |
-| | `service.go` | RPC implementations (four) + `Migrate` + `NewForFVT` + `MigrateSchemaForFVT` |
+| | `service.go` | RPC implementations + `Migrate` + `NewForFVT` + `MigrateSchemaForFVT` |
 | `services/infer` | `infer_repository.go` | `AcceleratorTypesByServiceIDs` (additive read helper) |
-| `pkg/errors` | `codes.go` | `CodePriceInvalid` (10507), `CodeBillingRangeInvalid` (10508) |
-| | `messages.go` | Canonical messages for the two new codes |
+| `pkg/errors` | `codes.go` | `CodePriceInvalid` (10507), `CodeBillingRangeInvalid` (10508), `CodePriceInUse` (10516) |
+| | `messages.go` | Canonical messages for the new codes |
 | `pkg/config` | `api.go` | `BillingConfig` with `Currency`, `EventConsumer`, `SettlementsConsumer`, `Reconciliation` subsections |
 | | `configuration.go` | `applyDefaults` + `Validate` rules for the new keys |
 | `apps/taas-server` | `main.go` | Register the three Runners after `srv.Init()` |
@@ -600,13 +606,14 @@ type ChargeRecord struct {
 `Repository` (embeds `database.BaseRepository[PriceEntry]`, holds a `*database.Manager` — the established pattern):
 
 - `UpsertPrice(ctx, entry *PriceEntry) (*PriceEntry, error)` — INSERT with `clause.OnConflict{Columns: [model, card, effective_from], DoUpdates: rates/tiers/updated_at}`; returns the stored row (with `price_id`). The upsert primitive (AC1).
+- `DeletePrice(ctx, priceID string) (bool, error)` — checks for any `charge_records.price_id` reference, returns `ErrPriceInUse` when present, otherwise hard-deletes the `price_entries` row; `false` means no row matched (mapped to 10501).
 - `ApplicablePrice(ctx, modelID, cardType string, at int64) (*PriceEntry, error)` — `WHERE model_id = ? AND accelerator_type = ? AND effective_from <= ? ORDER BY effective_from DESC LIMIT 1`; nil when absent (the caller applies the D6 fallback chain).
 - `ListPrices(ctx, filter PriceFilter) ([]*PriceEntry, int64, error)` — current view: for each `(model, card)`, the max `effective_from ≤ now` plus any `effective_from > now` (scheduled); history view (`include_history`): all versions. Filters: model, card. Ordered `model_id, accelerator_type, effective_from DESC`; total count for `page_meta`.
 - `IngestUsageLine(ctx, line *UsageLine) (*UsageLine, error)` — INSERT with `clause.OnConflict{DoNothing: true}` on `request_id`; re-select on conflict. The idempotency primitive (AC4).
 - `UnchargedGroups(ctx, apiKeyID string, periodStart, periodEnd int64) ([]UsageGroup, error)` — `SELECT model_id, accelerator_type, SUM(tokens), COUNT(*) FROM usage_lines WHERE api_key_id = ? AND completed_at >= ? AND completed_at < ? AND charged_charge_id IS NULL GROUP BY model_id, accelerator_type` (the charging scan; dialect-free — plain SQL aggregates both sqlite and Postgres handle).
 - `UnchargedHourBuckets(ctx, eligibleBefore time.Time) ([]HourBucket, error)` — `SELECT DISTINCT api_key_id, (bucket) FROM usage_lines WHERE charged_charge_id IS NULL AND completed_at < ?` (the reconciliation scan; bucketing in Go over the distinct key list, the metering runner's approach).
 - `ChargeGroup(ctx, group UsageGroup, record *ChargeRecord) error` — one `Manager.WithinTx` transaction: INSERT the charge record with `clause.OnConflict{DoNothing: true}` on the group-period unique index (a no-op when it exists — re-run safety, AC10), then `UPDATE usage_lines SET charged_charge_id = ? WHERE api_key_id = ? AND model_id = ? AND accelerator_type = ? AND completed_at >= ? AND completed_at < ? AND charged_charge_id IS NULL`.
-- `MonthToDateTokens(ctx, orgID, modelID, cardType string, monthStart int64, before int64) (int64, error)` — `SUM(prompt+completion+cached+reasoning)` over the org's charge records for `(model, card)` in the month, excluding the current hour (the D3 volume input).
+- `MonthToDateTokens(ctx, orgID, modelID, cardType string, monthStart int64, before int64) (int64, error)` — `SUM(prompt+completion+reasoning)` over the org's charge records for `(model, card)` in the month, excluding the current hour; cached is a subset of prompt and is not added (the D3 volume input).
 - `ListCharges(ctx, filter ChargeFilter) ([]*ChargeRecord, int64, error)` — filters: organization (always), api_key_id, model_id, since/until on `period_start`; `period_start DESC`; paginated.
 - `BillSummaries(ctx, orgID string, since, until int64, offset, limit int) ([]BillSummaryRow, int64, error)` — `SELECT (period_start/2678400)*2678400 AS month_start, SUM(amount), COUNT(*), SUM(CASE WHEN priced THEN 1 ELSE 0 END) FROM charge_records WHERE organization_id = ? AND period overlap GROUP BY month_start ORDER BY month_start DESC` — month bucketing computed in Go over the org's records (dialect-free, the metering runner's grouping approach); `bill_id = fmt.Sprintf("%s-%s", orgID, month.Format("200601"))`.
 
@@ -623,6 +630,7 @@ type ChargeRecord struct {
 - `handleMeteringEvent(ev *meteringEvent) error` — the shared ingestion core: validation (metering rules) → D6 card resolution (event field → `AcceleratorTypesByServiceIDs` → `default`) → `IngestUsageLine`. Called by the `metering.events` consumer only (the RPC path is metering's, not billing's — D5).
 - `SetPrice` — validation matrix (Section 4.3) → build `PriceEntry` (UUID v4, `effective_from` default now, `currency` from config) → `UpsertPrice` → return `price_id`.
 - `ListPrices` — normalize pagination, `ListPrices`, map to `PriceEntry` protos (tiers decoded from JSON).
+- `DeletePrice` — reject an empty id (10507) → `Repository.DeletePrice` → 10516 on `ErrPriceInUse`, 10501 when no row matched, success otherwise.
 - `ListCharges` — resolve org (10001), validate range (10508), normalize pagination, map rows to `ChargeRecordSummary`.
 - `ListBills` — resolve org, validate range, `BillSummaries`, map to `BillSummary` protos (`bill_id`, amounts, period, priced/unpriced counts).
 - `GetBalance` — implemented by the billing account service (feature #8): returns the account snapshot, or `has_account=false` for an unfunded org.
@@ -667,21 +675,21 @@ if runner := billing.NewReconciliationRunner(srv.Components()); runner != nil {
 
 ### 10.5 Console (out of repository scope, contract summary)
 
-The console is a separate deliverable; this design pins its contract: the Pricing page (`/admin/pricing`, nav item after Usage) — matrix table (model, card, in/out/cache rates per 1M with currency, tier summary, effective badge current/scheduled, updated), set-price dialog (model dropdown from the catalog, card input with suggestions, three rates, tiers editor with unbounded last row, effective-from datetime defaulting to now, currency read-only), history toggle per cell, inline 10507 errors, empty state; the Bills page (`/admin/billing`, nav item after Pricing) — monthly bill table (month, amount, currency), charge drill-down dialog (per key/model/card rows: tokens, requests, amount, priced badge, unpriced highlight), empty state; both pages 60-second poll while visible (FR6, AC14, AC15). `web/src/api.ts` gains `PriceEntry`, `PriceTier`, `ChargeRecordSummary`, `BillSummary` types (int64-as-string fields).
+The console is a separate deliverable; this design pins its contract: the Pricing page (`/admin/pricing`, nav item after Usage) — matrix table (model, card, in/out/cache rates per 1M with currency, tier summary, current/scheduled badge, updated), set-price dialog (model text input with catalog datalist suggestions and an unresolved-model hint, card input with suggestions, three rates, tiers editor with unbounded last row, effective-from datetime defaulting to now, currency read-only), guarded delete of an unused version with inline 10507/10516 errors, history toggle per cell, empty state; the Bills page (`/admin/billing`, nav item after Pricing) — monthly bill table (month, amount, currency), charge drill-down dialog (per key/model/card rows: tokens, requests, amount, priced badge, unpriced highlight), empty state; both pages 60-second poll while visible (FR6, AC14, AC15). `web/src/api.ts` gains `PriceEntry`, `PriceTier`, `ChargeRecordSummary`, `BillSummary` types (int64-as-string fields).
 
 ### 10.6 Testing Strategy
 
 **Unit tests** (`services/billing`, sqlite in-memory per test):
 
-- `billing_repository_test.go`: `UpsertPrice` happy path + in-place update (AC1); `ApplicablePrice` version selection boundary (AC3); `IngestUsageLine` idempotency (AC4); `UnchargedGroups` grouping sums; `ChargeGroup` marking + re-run no-op (AC10); `MonthToDateTokens` month scoping; `BillSummaries` month bucketing and `bill_id` determinism (AC12).
+- `billing_repository_test.go`: `UpsertPrice` happy path + in-place update (AC1); `DeletePrice` unreferenced delete, referenced refusal, and unknown-id result; `ApplicablePrice` version selection boundary (AC3); `IngestUsageLine` idempotency (AC4); `UnchargedGroups` grouping sums; `ChargeGroup` marking + re-run no-op (AC10); `MonthToDateTokens` month scoping; `BillSummaries` month bucketing and `bill_id` determinism (AC12).
 - `pricing_test.go`: the D2 amount formula to the cent (AC7); tier selection boundaries — first charge tier 1, crossing `up_to_tokens` selects the next (AC8); default-card fallback and unpriced flagging (AC9); `PriceOnce` end-to-end over seeded lines (AC6).
-- `service_test.go` (framework pattern): `SetPrice` validation matrix → 10507 (AC2); range validation → 10508 (AC12); org scoping via metadata context (AC16).
+- `service_test.go` (framework pattern): `SetPrice` validation matrix → 10507 (AC2); `DeletePrice` empty id → 10507, unknown id → 10501, referenced version → 10516; range validation → 10508 (AC12); org scoping via metadata context (AC16).
 - `event_consumer_test.go`: card resolution chain — event field, service lookup, default (AC5); malformed events permanently skipped (AC4).
 - `settlements_consumer_test.go` + `reconciliation_runner_test.go`: event triggers `PriceOnce`; redelivery no-op (AC10); runner prices uncharged hours without events (AC11); eligibility boundary (AC11).
 
 **FVT** (`test/fvt/pricing_fvt_test.go`, the metering FVT pattern): file-backed sqlite + `billing.MigrateSchemaForFVT` + recordingBus + `billing.NewForFVT(db, bus)` + gRPC server with the production interceptor + gateway mux with `FVTHeaderMatcher`; the real consumers run against the bus. Walks: `SetPrice` via gateway (AC1), 10507 (AC2), synthetic metering events published to the bus with card types → usage lines (AC4, AC5), metering settlement invoked → `billing.settlements` event → charge records with expected amounts (AC6, AC7, AC13), `ListCharges`/`ListBills` through the gateway (AC12), org isolation with a second org (AC16).
 
-**E2E** (`test/e2e/tests/pricingBills.js`, the usageMetering.js pattern): against the compose stack — Pricing page renders matrix + dialog creates an entry that appears on reload + inline 10507 (AC14); Bills page renders summaries + drill-down + empty state (AC15). Charges are seeded via the FVT-style direct path (the e2e focuses on the console; the API behavior is FVT-covered).
+**E2E** (`test/e2e/tests/pricingBills.js`, the usageMetering.js pattern): against the compose stack — Pricing page renders matrix + dialog creates an entry that appears on reload + inline 10507 + deleting a referenced version surfaces 10516 (AC14); Bills page renders summaries + drill-down + empty state (AC15). Charges are seeded via the FVT-style direct path (the e2e focuses on the console; the API behavior is FVT-covered).
 
 **Regression**: the existing four e2e suites must stay green (no behavior change outside billing; the metering proto change is additive).
 
@@ -702,7 +710,7 @@ The console is a separate deliverable; this design pins its contract: the Pricin
 | AC11 — reconciliation runner prices without events; eligibility | `ReconcileOnce` + eligibility rule | Unit |
 | AC12 — ListCharges/ListBills behavior; 10508 | Query RPCs + range validation | FVT |
 | AC13 — full pipeline FVT | FVT walk | FVT |
-| AC14 — Pricing page renders; dialog; inline errors | Console contract (10.5) | E2E |
+| AC14 — Pricing page renders; dialog; delete (10516 on reference); inline errors | Console contract (10.5), DeletePrice | E2E |
 | AC15 — Bills page renders; drill-down; empty state | Console contract (10.5) | E2E |
 | AC16 — org scoping on charge/bill queries | `resolveOrganizationID` pattern | FVT |
 
@@ -715,7 +723,7 @@ The console is a separate deliverable; this design pins its contract: the Pricin
 | Balance/quota modes, holds, insufficient funds | Feature #8 |
 | Payments, invoices, receipts | Future (after #8) |
 | Packages/bundles | Future |
-| Price deletion / matrix reset | Future operator tooling |
+| Matrix reset | Future operator tooling |
 | Usage-line retention | Future operations hardening |
 | Mid-record tier splitting, period-end true-up | Future refinement of D3 |
 | Retroactive repricing | Never in v1 |
