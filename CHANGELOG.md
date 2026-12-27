@@ -1,3 +1,12 @@
+## [1.151.3](https://github.com/go-taas/go-taas/compare/v1.151.2...v1.151.3) (2026-12-27)
+
+
+### Bug Fixes
+
+* **billing:** align cost totals and add fleet account views ([689cb74](https://github.com/go-taas/go-taas/commit/689cb74173ab152281a04691bce8ff2122e1c0eb))
+* **billing:** complete reasoning pricing and billing console flows ([3e4b650](https://github.com/go-taas/go-taas/commit/3e4b6504004798c59a3bea604f5701195b748603))
+* **billing:** harden payments, invoices and auto-recharge ([472886b](https://github.com/go-taas/go-taas/commit/472886b5633f782aa563baa7118f3e5b5a3bd88f))
+
 ## [1.151.2](https://github.com/go-taas/go-taas/compare/v1.151.1...v1.151.2) (2026-12-24)
 
 
