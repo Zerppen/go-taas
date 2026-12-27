@@ -81,7 +81,7 @@ export default function BillsPage() {
       return;
     }
     api
-      .get<BalanceResponse>('/api/v1/billing/balance', orgId)
+      .get<BalanceResponse>('/api/v1/admin/billing/balance', orgId)
       .then(setBalance)
       .catch(() => setBalance(null));
   }, [api, orgId]);
