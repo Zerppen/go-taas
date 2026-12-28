@@ -3,7 +3,7 @@
 | 属性 | 内容 |
 | --- | --- |
 | 功能点 | 支付、发票与自动充值 |
-| 文档范围 | 功能 #14 的架构与详细设计：带模拟渠道的支付渠道注册表、幂等的支付意图流程、从已结算账单生成并下载发票、以及带每日上限的按账户自动充值阈值规则，构建在余额/配额账户核心（功能 #8）之上 |
+| 文档范围 | 功能 #14 的架构与详细设计：带模拟渠道与 Stripe 真实渠道的支付渠道注册表、幂等的支付意图流程与签名回调、从已结算账单生成并下载发票、以及带每日上限的按账户自动充值阈值规则，构建在余额/配额账户核心（功能 #8）之上 |
 | 所属模块 | `billing`（支付渠道、支付意图、发票、自动充值 runner）、`web`（管理控制台支付/发票页面） |
 | 相关文档 | [需求分析与 UI/UX 设计](../design/payments-invoices-auto-recharge.md) · [余额（预付）与配额（后付）](./balance-quota.md) — 本功能构建的账户核心（其非目标将支付、发票与自动充值延后至此）· [模型 × 卡型价格矩阵与阶梯定价](./pricing.md) — 本功能开票所依据的计费引擎与账单 |
 | 状态 | 已实现 |
@@ -14,20 +14,21 @@
 
 功能 #8 交付了账户核心：按组织的预付/后付账户、带幂等键的充值与退款、结算时扣款、推理门控，以及只追加的交易台账。平台仍然无法做到的是自动收款。本功能增加支付面：**支付渠道**（为预付账户注资的方式）、**发票**（组织可下载的按周期计费单据）、以及**自动充值**（当余额低于阈值时自动为预付账户充值）。
 
-**目标**：带可显式开启模拟渠道的支付渠道注册表；支付意图流程（创建 → 支付 → 幂等入账）；从已结算账单生成并下载发票及标记已支付/作废迁移；按账户的自动充值阈值规则与每日上限；支付、发票与自动充值配置的控制台页面；激活新增错误码。
+**目标**：带可显式开启模拟渠道的支付渠道注册表，以及一个可用的真实 PSP 适配器（Stripe Checkout）；支付意图流程（创建 → 渠道跳转/二维码 → 回调验签 → 幂等入账）；从已结算账单生成并下载发票及标记已支付/作废迁移；按账户的自动充值阈值规则与每日上限；支付、发票与自动充值配置的控制台页面；激活新增错误码。
 
-**非目标**（延后）：真实 PSP 适配器（Stripe/支付宝/微信）；通过支付渠道退款（功能 #8 的 `Refund` 仍是机制）；多币种与 FX；催收；租户自助支付（v1 仅管理面）；发票邮件投递。
+**非目标**（延后）：支付宝/微信适配器；通过支付渠道退款（功能 #8 的 `Refund` 仍是机制）；多币种与 FX；催收；租户自助支付（v1 仅管理面）；发票邮件投递。
 
 ## 2. 架构决策
 
 | # | 决策 | 理由 |
 | --- | --- | --- |
-| AD1 | **支付渠道是可插拔注册表** —— `payment_channels` 表（渠道 id、类型、显示名、配置、启用状态）与 `PaymentIntent` 流程：`CreatePaymentIntent` → 渠道跳转/二维码 → 渠道回调 → 幂等入账。v1 内置的**模拟渠道**（`mock`）通过 `billing.payment.mockEnabled` **显式开启**（默认 false），仅开启时播种，禁用期间创建/支付会被拒绝 | 流程本身才是价值所在；但在一次 POST 上自动入账的模拟渠道不能默认启用；显式开启让 compose 演示自包含且不把生产变成免费加钱路径（设计 D1） |
+| AD1 | **支付渠道是可插拔注册表** —— `payment_channels` 表（渠道 id、类型、显示名、配置、启用状态）与 `PaymentIntent` 流程：`CreatePaymentIntent` → 渠道跳转/二维码 → 渠道回调 → 幂等入账。内置的**模拟渠道**（`mock`）通过 `billing.payment.mockEnabled` **显式开启**（默认 false），仅开启时播种，禁用期间创建/支付会被拒绝。真实渠道通过适配器实现，当前提供 **Stripe Checkout**（`type=stripe`）；Stripe 密钥只写并以 `billing.payment.secretEncryptionKey` 加密后存于 `payment_channels.config` | 流程本身才是价值所在；但在一次 POST 上自动入账的模拟渠道不能默认启用；显式开启让 compose 演示自包含且不把生产变成免费加钱路径（设计 D1）。Stripe 验证真实 PSP 的创建、跳转、回调与幂等入账路径 |
 | AD2 | **支付意图恰好入账一次** —— `payment_intents` 表（意图 id、账户 id、金额分、渠道、状态、幂等键、引用、创建/支付/过期时间戳）；渠道回调将其标记为已支付并写入一条 `recharge` 交易（复用功能 #8 的幂等键机制） | 镜像功能 #8 的充值幂等；重试的回调不会重复入账（设计 D2） |
 | AD3 | **发票由账单派生** —— `invoices` 表（发票 id、账单键、组织 id、周期、总金额分、币种、状态、开具/支付时间戳）；`ListInvoices`/`GetInvoice`/`DownloadInvoice` RPC，以及 `GenerateInvoice`、`MarkInvoicePaid`、`VoidInvoice`。`GenerateInvoice` 从计费记录计算 UTC 月账单，并按确定性账单键 `org:<monthStart>` 每个 `(organization, month)` 至多创建一张发票；状态为 `issued`/`paid`/`void`。标记已支付与作废是状态迁移，已支付与已作废互斥（10515） | 账单是事实来源，发票是其上的呈现层；账单键让生成幂等，显式状态迁移保持文档可审计（设计 D3） |
 | AD4 | **自动充值是一条按账户的阈值规则** —— 账户上的 `auto_recharge` 字段（启用、阈值分、充值分、每日上限分）；runner 仅在 `billing.autoRecharge.enabled` 与 `billing.payment.mockEnabled` 同时为真时注册，检查预付账户，当余额低于阈值且 UTC 当日上限未耗尽时发起充值支付意图，并将金额钳制到剩余上限。意图键 `auto:<account>:<unix>`、引用 `auto-recharge`、流水来源 `auto_recharge`；无启用的模拟渠道时不执行操作 | 有界、可预测的充值；每日上限防止失控支出，受模拟开关约束可避免遗留无法支付的待处理意图（设计 D4） |
-| AD5 | **新增错误码** —— `CodePaymentChannelInvalid`、`CodePaymentIntentInvalid`、`CodeInvoiceNotFound`、`CodeAutoRechargeInvalid`、`CodeInvoiceInvalid`（10515） | 校验、不存在与非法状态迁移保持区分，镜像功能 #8 的模式（设计 D5） |
-| AD6 | **模拟渠道可显式开启且是一等公民** —— 仅当 `billing.payment.mockEnabled` 为 true 时播种，实现与真实 PSP 相同的 `PaymentChannel` 契约；其 `:pay` 回调是同步、幂等的入账。真实 PSP 适配器实现同一接口 | 接口即契约，模拟渠道证明它；显式播种避免模拟渠道成为意外的入账路径，同时 compose 可显式开启 |
+| AD5 | **新增错误码** —— `CodePaymentChannelInvalid`、`CodePaymentIntentInvalid`、`CodeInvoiceNotFound`、`CodeAutoRechargeInvalid`、`CodeInvoiceInvalid`（10515）、`CodePaymentProviderError`（10517） | 校验、不存在、非法状态迁移与真实 PSP 调用失败保持区分，镜像功能 #8 的模式（设计 D5） |
+| AD6 | **模拟渠道可显式开启且是一等公民** —— 仅当 `billing.payment.mockEnabled` 为 true 时播种；其 `:pay` 回调是同步、幂等的入账。真实 PSP 适配器实现与模拟渠道相同的支付意图/入账契约，但通过 PSP 托管支付与签名回调结算 | 接口即契约，模拟渠道证明它；显式播种避免模拟渠道成为意外的入账路径，同时 compose 可显式开启 |
+| AD7 | **真实 PSP 凭据静态加密、回调只验签不依赖会话** —— `billing.payment.secretEncryptionKey` 是渠道凭据的 AES-256-GCM 主密钥（Chart 生成并保存）；`stripe` 渠道的 Secret Key/Webhook Secret 只写。公开 `POST /api/v1/billing/payment-callbacks/{channel}` 由 `paymentProvider` 适配器按 Stripe 官方算法对原始请求体验证 `Stripe-Signature`，随后校验意图、渠道、金额、币种，并在同一事务完成状态迁移与充值；未知事件返回 2xx | PSP 不可能携带管理员会话；签名是回调的真实性边界。与管理员 API 分离、原始请求体不转码，满足 Stripe 的签名与幂等语义（设计 D6） |
 
 ## 3. 组件设计
 
@@ -56,9 +57,12 @@ flowchart TD
 
 | 模块 | 文件 | 内容 |
 | --- | --- | --- |
-| `services/billing` | `payment_model.go` | GORM 模型 `PaymentChannel`、`PaymentIntent`、`Invoice` + `TableName` |
-| | `payment_repository.go` | `PaymentRepository`：`SeedMockChannel`（按模拟配置门控）、`CreateChannel`、`ListChannels`、`FindChannel`、`SetChannelEnabled`、`CreateIntent`、`FindIntentByIdempotencyKey`、`FindIntentByID`、`MarkIntentPaidAtomic`（单事务 pending→paid）、`ListIntents` |
-| | `payment_service.go` | RPC：`CreatePaymentChannel`、`ListPaymentChannels`、`EnablePaymentChannel`、`DisablePaymentChannel`、`CreatePaymentIntent`（校验 + 幂等重放/冲突）、`PayPaymentIntent` / `completePaymentIntent`（模拟渠道、原子入账、不发发票事件）、`ListPaymentIntents` |
+| `services/billing` | `payment_model.go` | GORM 模型 `PaymentChannel`、`PaymentIntent`、`Invoice` + `TableName`；意图含 `currency`、`pay_url`、`provider_ref` |
+| | `payment_repository.go` | `PaymentRepository`：`SeedMockChannel`（按模拟配置门控）、`CreateChannel`、`ListChannels`、`FindChannel`、`SetChannelEnabled`、`CreateIntent`、`FindIntentByIdempotencyKey`、`FindIntentByID`、`FindIntentByProviderRef`、`UpdateIntentCheckout`、`MarkIntentPaidAtomic`（单事务 pending→paid）、`MarkIntentPaidAtomicFromProvider`（允许 failed/expired→paid）、`MarkIntentTerminalFromProvider`、`ListIntents` |
+| | `payment_config.go` | 渠道路由/运行时配置、Stripe 密钥加密解密（AES-256-GCM）、渠道输入校验、`HTTPRoutes` 公共路由 |
+| | `payment_stripe.go` | Stripe 适配器：`POST /v1/checkout/sessions`、零小数币种最小单位换算、`Stripe-Signature` 原始体验签、事件映射 |
+| | `payment_callback.go` | 公共回调处理器：读取原始请求体、解析渠道配置、验签、解析意图、金额/币种/渠道校验、幂等状态迁移与入账 |
+| | `payment_service.go` | RPC：`CreatePaymentChannel`（mock/stripe 配置写入）、`ListPaymentChannels`、`EnablePaymentChannel`、`DisablePaymentChannel`、`CreatePaymentIntent`（mock/stripe 分支、幂等重放/冲突、Stripe Checkout 创建）、`PayPaymentIntent`/`completePaymentIntent`（仅 mock）、`ListPaymentIntents`；全部支付 RPC 要求平台管理员 |
 | | `invoice_repository.go` | `InvoiceRepository`：`GenerateFromBill`（按账单键 `org:<monthStart>` 幂等）、`FindInvoiceByID`、`ListInvoices`、`MarkPaid`、`Void`、`DownloadContent` |
 | | `invoice_service.go` | RPC：`GenerateInvoice`（计算月账单，每次调用发布 `billing.invoice_created`）、`ListInvoices`、`GetInvoice`、`DownloadInvoice`、`MarkInvoicePaid`（实际转为 paid 时发出一次 `billing.invoice_paid`）、`VoidInvoice` |
 | | `auto_recharge_runner.go` | `AutoRechargeRunner`（server.Runner，ticker）+ 为测试抽取的 `RunOnce(ctx)`；`autoRechargeOne` 检查 UTC 当日上限、钳制充值额、创建模拟渠道意图（`auto:<account>:<unix>`，引用 `auto-recharge`），并以来源 `auto_recharge` 自动支付 |
@@ -66,7 +70,8 @@ flowchart TD
 | | `account_repository.go` | `AutoRechargeCandidates`（预付、启用、低于阈值）与 `AutoRechargedSinceCents`（按 `auto_recharge` 充值交易汇总 UTC 当日已用额度） |
 | `proto/taas/billing/v1` | `billing.proto` | 新增：支付/发票 RPC 与消息（第 5 节） |
 | `pkg/errors` + `pkg/config` | `codes.go`/`messages.go`；`api.go`/`configuration.go` | 新增错误码；`billing.autoRecharge` 下的 `BillingAutoRechargeConfig{Enabled, Interval}` 与 `billing.payment` 下的 `BillingPaymentConfig{MockEnabled}` |
-| `apps/taas-server` + `web/src` + `test` | `main.go`；`pages/BillingPaymentsPage.tsx`、`pages/BillingInvoicesPage.tsx`、`pages/AccountsPage.tsx`；`fvt/payments_invoices_fvt_test.go`/`e2e/tests/paymentsInvoices.js` | `srv.Init()` 后仅在自动充值与模拟支付同时启用时注册自动充值 runner；控制台页面；第 8 节 |
+| `pkg/server` | `server.go`/`service_http.go` | `ServiceWithHTTPRoutes` 与 `RegisterServiceHTTPRoutes`：把无法经 gRPC-JSON 转码的原始 HTTP 路由（支付回调）挂到网关 mux |
+| `apps/taas-server` + `web/src` + `test` | `main.go`；`pages/BillingPaymentsPage.tsx`、`pages/BillingInvoicesPage.tsx`、`pages/AccountsPage.tsx`；`fvt/payments_fvt_test.go`/`e2e/tests/paymentsInvoices.js` | `srv.Init()` 在网关初始化时注册服务原始 HTTP 路由；仅在自动充值与模拟支付同时启用时注册自动充值 runner；控制台页面；第 8 节 |
 
 ### 3.2 配置新增
 
@@ -75,12 +80,13 @@ flowchart TD
 | `billing.autoRecharge.enabled` | `true` | 自动充值 runner 是否注册（仍需模拟支付启用） |
 | `billing.autoRecharge.interval` | `1m` | runner 的 tick 间隔 |
 | `billing.payment.mockEnabled` | `false` | 启用模拟渠道：启动时播种并允许创建/支付模拟意图。compose 栈为本地演示设为 true（`BILLING_PAYMENT_MOCK_ENABLED`） |
+| `billing.payment.secretEncryptionKey` | 空（Chart 生成） | 支付渠道凭据的 AES-256-GCM 主密钥；为空时回退到基于 MQ namespace 的开发密钥，生产必须提供稳定值（`CONFIG_BILLING_PAYMENT_SECRETENCRYPTIONKEY`） |
 
 ### 3.3 控制台约定（为开发者 agent 钉死）
 
 | 页面 / 组件 | 用途 | 关键 testid |
 | --- | --- | --- |
-| **支付页**（`/admin/billing/payments`） | 渠道表含添加渠道对话框与启用/禁用；支付意图（状态、金额、渠道、创建时间）含创建意图对话框（账户、金额、渠道、引用、自动生成只读幂等键、无启用渠道提示）与模拟"模拟支付" | `payments-table`、`payment-channel-create-open`、`payment-channel-row-{id}`、`payment-channel-actions-{id}`、`payment-intent-create-open`、`payment-intent-row-{id}`、`payment-intent-account`、`payment-intent-amount`、`payment-intent-channel`、`payment-intent-reference`、`payment-intent-idempotency-key`、`payment-intent-create-submit`、`payment-intent-pay-{id}`、`payment-intent-status-{id}` |
+| **支付页**（`/admin/billing/payments`） | 渠道表含添加渠道对话框、渠道 ID/Webhook 路径与启用/禁用；添加渠道对话框支持 mock/Stripe 及 Stripe 凭据、返回地址、Webhook 端点提示；支付意图含创建意图对话框与 mock "模拟支付"或 Stripe "前往支付"链接 | `payments-table`、`payment-channel-create-open`、`payment-channel-row-{id}`、`payment-channel-actions-{id}`、`payment-channel-webhook-{id}`、`payment-channel-id`、`payment-channel-type`、`payment-channel-display-name`、`payment-stripe-secret-key`、`payment-stripe-webhook-secret`、`payment-stripe-success-url`、`payment-stripe-cancel-url`、`payment-stripe-webhook-path`、`payment-intent-create-open`、`payment-intent-row-{id}`、`payment-intent-account`、`payment-intent-amount`、`payment-intent-channel`、`payment-intent-reference`、`payment-intent-idempotency-key`、`payment-intent-create-submit`、`payment-intent-pay-{id}`、`payment-intent-status-{id}` |
 | **发票页**（`/admin/billing/invoices`） | 发票列表（周期、总额、状态）、按组织与月份生成对话框、下载、标记已支付与作废行操作 | `invoices-table`、`invoice-row-{id}`、`invoice-generate-open`、`invoice-organization`、`invoice-month`、`invoice-generate-submit`、`invoice-download-{id}`、`invoice-mark-paid-{id}`、`invoice-void-{id}` |
 | **账户配额对话框 / 详情** | 配额对话框中的自动充值字段（启用、阈值、充值、每日上限）；账户详情上的只读自动充值摘要 | `quota-auto-recharge-enabled`、`quota-auto-recharge-threshold`、`quota-auto-recharge-topup`、`quota-auto-recharge-daily-cap`、`quota-submit`、`detail-auto-recharge-state`、`detail-auto-recharge-threshold`、`detail-auto-recharge-topup`、`detail-auto-recharge-daily-cap` |
 
@@ -90,10 +96,10 @@ flowchart TD
 
 | 列 | PostgreSQL 类型 | 约束 | 描述 |
 | --- | --- | --- | --- |
-| `id` | `varchar(64)` | PRIMARY KEY | 渠道 id（`mock`；仅模拟支付启用时播种） |
-| `type` | `varchar(32)` | NOT NULL | `mock`（真实 PSP 类型随后） |
+| `id` | `varchar(64)` | PRIMARY KEY | 渠道 id（`mock` 或平台管理员定义的 Stripe 渠道 id） |
+| `type` | `varchar(32)` | NOT NULL | `mock` 或 `stripe` |
 | `display_name` | `varchar(128)` | NOT NULL | 人类可读名称 |
-| `config` | `text` | | JSON 配置（mock 为空） |
+| `config` | `text` | | 渠道配置 JSON（mock 为空）；Stripe Secret Key/Webhook Secret 为 AES-256-GCM 密文，任何 RPC 不回显 |
 | `enabled` | `boolean` | NOT NULL 默认 true | 渠道是否接受新意图 |
 | `created_at` | `timestamptz` | NOT NULL | 创建时间 |
 
@@ -108,6 +114,9 @@ flowchart TD
 | `status` | `varchar(16)` | NOT NULL | `pending` / `paid` / `failed` / `expired` |
 | `idempotency_key` | `varchar(128)` | NOT NULL，唯一 | 重放防护 |
 | `reference` | `varchar(255)` | | 自由文本备注 |
+| `currency` | `varchar(8)` | | 意图创建时的 ISO 4217 币种 |
+| `pay_url` | `text` | | PSP 托管支付地址（mock 为控制台 `:pay` 路径） |
+| `provider_ref` | `varchar(255)` | 索引 | PSP Checkout Session 标识 |
 | `created_at` | `timestamptz` | NOT NULL | 创建时间 |
 | `paid_at` | `timestamptz` | | 支付时间 |
 
@@ -150,6 +159,8 @@ flowchart TD
 | `MarkInvoicePaid` | `POST .../invoices/{invoice_id}:mark-paid` | **新** | `issued → paid` 迁移；发出一次 `billing.invoice_paid` |
 | `VoidInvoice` | `POST .../invoices/{invoice_id}:void` | **新** | `issued → void` 迁移 |
 
+支付渠道与支付意图的管理 RPC 都要求平台管理员。真实渠道回调不是管理员 RPC：它由服务级原始 HTTP 路由提供为公开 `POST /api/v1/billing/payment-callbacks/{channel}`，仅接受 POST，按签名认证，不经过 gRPC-JSON 转码（避免改写原始请求体）。
+
 ## 6. 时序流程
 
 ### 6.1 支付意图（模拟渠道）
@@ -188,6 +199,33 @@ sequenceDiagram
     Bill->>DB: 标记已支付，INSERT recharge 交易
 ```
 
+### 6.3 真实渠道（Stripe Checkout）
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Admin as 平台管理员
+    participant Console as 管理控制台
+    participant Bill as billing 模块
+    participant Stripe as Stripe API
+    participant DB as PostgreSQL
+
+    Admin->>Console: 添加 Stripe 渠道（Secret Key、Webhook Secret、返回地址）
+    Console->>Bill: CreatePaymentChannel(type=stripe)
+    Bill->>DB: INSERT payment_channels（密钥密文）
+    Admin->>Console: 创建支付意图
+    Console->>Bill: CreatePaymentIntent(channel, amount, key)
+    Bill->>Stripe: POST /v1/checkout/sessions（Idempotency-Key）
+    Stripe-->>Bill: Checkout Session id + url
+    Bill->>DB: UPDATE payment_intents (pay_url, provider_ref, currency)
+    Bill-->>Console: pending 意图（pay_url）
+    Admin->>Stripe: 在托管页面完成支付
+    Stripe->>Bill: POST /api/v1/billing/payment-callbacks/{channel}（Stripe-Signature）
+    Bill->>Bill: 验证签名、意图/渠道/金额/币种
+    Bill->>DB: pending/failed/expired → paid + recharge（单事务）
+    Bill-->>Stripe: 2xx（重复投递幂等）
+```
+
 ## 7. 错误处理
 
 | 条件 | 码 | 常量 |
@@ -197,6 +235,7 @@ sequenceDiagram
 | 未知发票 | **10513** | `CodeInvoiceNotFound` |
 | 无效自动充值规则（负阈值/充值/上限） | **10514** | `CodeAutoRechargeInvalid` |
 | 非法发票状态迁移（支付已作废发票、作废已支付发票） | **10515** | `CodeInvoiceInvalid` |
+| 真实 PSP 请求/响应失败（网络、鉴权、HTTP 非 2xx、响应缺字段） | **10517** | `CodePaymentProviderError` |
 
 ## 8. 验收标准可追溯性
 
@@ -215,10 +254,23 @@ sequenceDiagram
 | AC11 发票状态迁移 | `MarkInvoicePaid` 将 issued→paid 并仅发出一次 `billing.invoice_paid`（`inv-paid-<id>`）；重放为空操作；作废已支付发票或支付已作废发票返回 10515 | 单元 + FVT |
 | AC12 发票生成事件 | 两次调用返回同一发票，且每次以 `inv-<id>` 发出 `billing.invoice_created`；无账单返回 10504 | 单元 + FVT |
 | AC13 自动充值门控与上限 | 仅两个开关均开启时注册 runner；充值额钳制到 UTC 当日剩余上限并使用键 `auto:<account>:<unix>` | 单元 + FVT |
+| AC14 Stripe 渠道配置 | 平台管理员创建 `stripe` 渠道时校验 Secret Key/Webhook Secret/成功返回地址，密钥加密存储且不回显，返回 Webhook 路径；非管理员返回 10036；配置缺失/非法返回 10511 | 单元 + FVT + E2E |
+| AC15 Stripe 意图创建 | `CreatePaymentIntent` 调用 Checkout Sessions API，保存 `pay_url`/`provider_ref` 后返回 pending；同键重放不重复创建；PSP 失败返回 10517 并保留可用同一幂等键重试的 pending；账户在回调前不入账 | 单元 + FVT |
+| AC16 真实回调 | 通过 `Stripe-Signature` 原始体验签、5 分钟时间窗、金额/币种/渠道一致性校验；`paid` 事件单事务入账一次；重复事件幂等；`unpaid` 等待 async 成功；failed/expired 状态迁移；停用渠道不影响既有意图 | 单元 + FVT |
+| AC17 Stripe 控制台 | 添加渠道表单展示 Stripe 字段、Webhook 端点与订阅事件；意图列表对真实渠道显示"前往支付"；渠道行展示 Webhook 路径 | E2E |
 
 ## 9. 发布与升级说明
 
 1. **部署顺序**：单一二进制（`taas-server`）。proto 重新生成、新表（AutoMigrate）、runner 与控制台一起发布。
 2. **数据库**：三张新表（`payment_channels`、`payment_intents`、`invoices`）与四个新 `accounts` 列，经 GORM AutoMigrate（增量）。不保留手写 DDL（仓库约定）。
 3. **播种**：仅当 `billing.payment.mockEnabled` 为 true 时于启动播种 mock 渠道（生产默认 false；compose 通过 `BILLING_PAYMENT_MOCK_ENABLED` 开启）。自动充值 runner 仅在自动充值与模拟支付均启用时注册。
-4. **向后兼容**：现有账户默认禁用自动充值；在运维启用前无行为变化。
+4. **真实渠道**：Chart 生成/复用 `payment-secret-encryption-key` 并在未通过 `secretConfig` 提供时注入 `CONFIG_BILLING_PAYMENT_SECRETENCRYPTIONKEY`；生产必须提供稳定主密钥。管理员在控制台添加 Stripe 渠道并把它显示的 Webhook 端点注册到 Stripe，订阅 `checkout.session.completed`、`checkout.session.async_payment_succeeded`、`checkout.session.async_payment_failed`、`checkout.session.expired`。回调端点必须公网可达，生产必须 HTTPS。
+5. **向后兼容**：现有账户默认禁用自动充值；mock 行为仅在显式开启时生效；新增意图字段通过 GORM AutoMigrate 增量添加，旧 mock 意图按 `channel=mock` 回退生成 `pay_url`。
+
+## 10. 官方文档依据
+
+- Checkout Sessions 创建（`POST /v1/checkout/sessions`、`mode=payment`、`success_url`/`cancel_url`、`client_reference_id`、`metadata`、幂等键）：[Stripe API](https://docs.stripe.com/api/checkout/sessions/create)
+- 托管 Checkout 的履行与事件类型（`checkout.session.completed`、`checkout.session.async_payment_succeeded`、`checkout.session.async_payment_failed`、`checkout.session.expired`）：[Fulfill orders](https://docs.stripe.com/checkout/fulfillment)
+- 原始请求体验签、`t`/`v1` 解析、5 分钟时间窗、多签名与调试字段处理：[Webhook signatures](https://docs.stripe.com/webhooks#verify-manually)
+- 幂等重试语义：[Idempotent requests](https://docs.stripe.com/api/idempotent_requests)
+- 金额最小单位与零小数币种：[Supported currencies](https://docs.stripe.com/currencies)
