@@ -368,20 +368,6 @@ func insertJSONInt(body, key string, value int64) (string, bool) {
 	return body[:i+1] + field + body[i+1:], true
 }
 
-// replaceJSONInt replaces the numeric value of a top-level "key" member,
-// preserving every other byte of the body.
-//
-// Re-serializing the whole body would need a full JSON writer and would
-// reorder or reformat the caller's request; a targeted byte splice leaves
-// everything the engine needs intact.
-func replaceJSONInt(body, key string, value int64) (string, bool) {
-	start, end, _, found, numeric := topLevelIntSpan(body, key)
-	if !found || !numeric {
-		return body, false
-	}
-	return body[:start] + formatInt(value) + body[end:], true
-}
-
 // formatInt renders a non-negative int64 without strconv.
 func formatInt(v int64) string {
 	if v == 0 {

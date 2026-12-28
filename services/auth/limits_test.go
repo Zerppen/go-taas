@@ -65,7 +65,7 @@ func TestLimiterConcurrencyLease(t *testing.T) {
 	assert.True(t, d.Allowed, "the released slot must be reusable")
 }
 
-// TestLimiterTokenBudget proves the rolling-minute reservation: a second
+// TestLimiterTokenBudget proves the rolling token reservation: a second
 // request that does not fit is denied, and reconciliation to the smaller
 // actual usage gives the difference back.
 func TestLimiterTokenBudget(t *testing.T) {
