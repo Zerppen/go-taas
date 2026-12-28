@@ -1,3 +1,11 @@
+# [1.152.0](https://github.com/go-taas/go-taas/compare/v1.151.4...v1.152.0) (2026-12-28)
+
+
+### Features
+
+* **billing:** add encrypted Stripe Checkout payment channels ([630d4ef](https://github.com/go-taas/go-taas/commit/630d4efd0450548c87b40fca59e12bc2fcb0a786))
+* **console:** configure Stripe payment channels and checkout ([80c5d58](https://github.com/go-taas/go-taas/commit/80c5d58e382d469192b344a83523cbdccac5d313))
+
 ## [1.151.4](https://github.com/go-taas/go-taas/compare/v1.151.3...v1.151.4) (2026-12-27)
 
 
