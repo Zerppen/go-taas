@@ -233,42 +233,56 @@ func (s *Service) UpdateUserQuota(ctx context.Context, req *tenancyv1.UpdateUser
 	}, nil
 }
 
-// EffectiveQuota implements tenancy.QuotaResolver: it combines the
-// organization, project, personal and project-member limits into the tuple the
-// data plane enforces. A missing project or user row reads as unlimited.
+// ScopedQuota implements tenancy.QuotaResolver: it returns the organization,
+// project, personal and project-member limits separately. A missing project
+// or user row reads as unlimited.
 //
 // The ladder is organization → project → user, and the user level has two
-// sources that are both applied: the organization-wide personal budget
-// (`user_quotas`, one per person per tenant) and the member budget inside this
-// project (`project_members`). Both are administrator-set for one person, and
-// the stricter one wins — a member cap can tighten the person's own budget for
-// that project but never loosen it, and a project membership never bypasses
-// the organization-wide cap.
-func (s *Service) EffectiveQuota(ctx context.Context, orgID, projectID, userID string) (EffectiveQuota, error) {
+// sources: the organization-wide personal budget (`user_quotas`, one per
+// person per tenant) and the member budget inside this project
+// (`project_members`). Both are administrator-set for one person; keeping
+// them separate lets the data plane enforce each against its own scope.
+func (s *Service) ScopedQuota(ctx context.Context, orgID, projectID, userID string) (ScopedQuota, error) {
 	repo, err := s.repository()
 	if err != nil {
-		return EffectiveQuota{}, err
+		return ScopedQuota{}, err
 	}
 	orgLimits, err := repo.OrgQuota(ctx, orgID)
 	if err != nil {
-		return EffectiveQuota{}, err
+		return ScopedQuota{}, err
 	}
 	projectLimits, err := repo.ProjectQuotaLimits(ctx, projectID)
 	if err != nil {
-		return EffectiveQuota{}, err
+		return ScopedQuota{}, err
 	}
 	userLimits := QuotaLimits{}
 	if userID != "" && orgID != "" {
 		userLimits, err = repo.UserQuotaLimits(ctx, orgID, userID)
 		if err != nil {
-			return EffectiveQuota{}, err
+			return ScopedQuota{}, err
 		}
 	}
 	memberLimits, err := repo.ProjectMemberQuotaLimits(ctx, projectID, userID)
 	if err != nil {
+		return ScopedQuota{}, err
+	}
+	return ScopedQuota{
+		Organization: orgLimits.Limits(),
+		Project:      projectLimits,
+		User:         userLimits,
+		Member:       memberLimits,
+	}, nil
+}
+
+// EffectiveQuota implements tenancy.QuotaResolver: it combines the
+// organization, project, personal and project-member limits into the tuple the
+// data plane reports. A missing project or user row reads as unlimited.
+func (s *Service) EffectiveQuota(ctx context.Context, orgID, projectID, userID string) (EffectiveQuota, error) {
+	scoped, err := s.ScopedQuota(ctx, orgID, projectID, userID)
+	if err != nil {
 		return EffectiveQuota{}, err
 	}
-	return CombineLimits(orgLimits.Limits(), projectLimits, userLimits, memberLimits), nil
+	return scoped.Effective(), nil
 }
 
 // resolveQuotaOrg resolves the organization a quota RPC operates on:

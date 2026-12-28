@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	authv1 "github.com/go-taas/go-taas/proto/taas/auth/v1"
+
 	apierrors "github.com/go-taas/go-taas/pkg/errors"
 	"github.com/go-taas/go-taas/services/tenancy"
 )
@@ -31,8 +33,10 @@ func testAdmission(id string) admissionRequest {
 		Project:      "proj-a",
 		User:         "user-a",
 		Key:          "key-a",
-		Limits: dataPlaneLimits{
-			MaxConcurrentRequests: 2,
+		Scopes: scopeLimits{
+			Organization: scopeLimit{MaxConcurrentRequests: 2},
+			Project:      scopeLimit{MaxConcurrentRequests: 2},
+			User:         scopeLimit{MaxConcurrentRequests: 2},
 		},
 		InputTokens: 30,
 		MaxOutput:   30,
@@ -68,7 +72,7 @@ func TestLimiterTokenBudget(t *testing.T) {
 	limiter, _ := newTestLimiter(t)
 	ctx := context.Background()
 	req := testAdmission("req-1")
-	req.Limits = dataPlaneLimits{MaxTokensPerMinute: 100}
+	req.Scopes = scopeLimits{Organization: scopeLimit{MaxTokensPerMinute: 100}}
 
 	first := req
 	first.RequestID = "req-1"
@@ -99,7 +103,7 @@ func TestLimiterKeyAndTierBothApply(t *testing.T) {
 	limiter, _ := newTestLimiter(t)
 	ctx := context.Background()
 	req := testAdmission("req-1")
-	req.Limits = dataPlaneLimits{MaxTokensPerMinute: 1000}
+	req.Scopes = scopeLimits{Organization: scopeLimit{MaxTokensPerMinute: 1000}}
 	req.KeyTPM = 70
 
 	d, err := limiter.Admit(ctx, req)
@@ -160,15 +164,18 @@ func (f *fakeLimiter) Settle(_ context.Context, requestID string, _ int64) error
 	return nil
 }
 
-// fakeLimitsResolver returns fixed effective limits.
-type fakeLimitsResolver struct{ limits dataPlaneLimits }
+// fakeLimitsResolver returns fixed per-tier limits.
+type fakeLimitsResolver struct {
+	scopes tenancy.ScopedQuota
+	err    error
+}
 
 func (f fakeLimitsResolver) EffectiveQuota(context.Context, string, string, string) (tenancy.EffectiveQuota, error) {
-	return tenancy.EffectiveQuota{
-		MaxConcurrentRequests: f.limits.MaxConcurrentRequests,
-		MaxTokensPerMinute:    f.limits.MaxTokensPerMinute,
-		MaxInputTokens:        f.limits.MaxInputTokens,
-	}, nil
+	return f.scopes.Effective(), f.err
+}
+
+func (f fakeLimitsResolver) ScopedQuota(context.Context, string, string, string) (tenancy.ScopedQuota, error) {
+	return f.scopes, f.err
 }
 
 // TestVerifyGatewayKeyAdmission covers the wiring: the resolved limits reach
@@ -177,8 +184,10 @@ func (f fakeLimitsResolver) EffectiveQuota(context.Context, string, string, stri
 // disables the plugin's local verdict cache.
 func TestVerifyGatewayKeyAdmission(t *testing.T) {
 	env := newTestService(t)
-	env.svc.SetQuotaResolver(fakeLimitsResolver{limits: dataPlaneLimits{
-		MaxConcurrentRequests: 2, MaxTokensPerMinute: 500, MaxInputTokens: 64,
+	env.svc.SetQuotaResolver(fakeLimitsResolver{scopes: tenancy.ScopedQuota{
+		Organization: tenancy.QuotaLimits{
+			MaxConcurrentRequests: 2, MaxTokensPerMinute: 500, MaxInputTokens: 64,
+		},
 	}})
 	limiter := &fakeLimiter{decision: admissionDecision{Allowed: true}}
 	env.svc.SetDataPlaneLimiter(limiter)
@@ -192,8 +201,8 @@ func TestVerifyGatewayKeyAdmission(t *testing.T) {
 	got := limiter.requests[0]
 	assert.Equal(t, "req-1", got.RequestID)
 	assert.EqualValues(t, 64, got.Limits.MaxInputTokens)
-	assert.EqualValues(t, 500, got.Limits.MaxTokensPerMinute)
-	assert.EqualValues(t, 2, got.Limits.MaxConcurrentRequests)
+	assert.EqualValues(t, 500, got.Scopes.Organization.MaxTokensPerMinute)
+	assert.EqualValues(t, 2, got.Scopes.Organization.MaxConcurrentRequests)
 	assert.EqualValues(t, 40, got.InputTokens, "the gateway estimate reaches the limiter")
 	assert.True(t, resp.Reserve, "a limited request must not be cached")
 
@@ -219,4 +228,92 @@ func TestVerifyGatewayKeyAdmission(t *testing.T) {
 // outlive the longest data-plane request (route timeout 600s).
 func TestDataPlaneLeaseTTL(t *testing.T) {
 	assert.Greater(t, defaultLeaseTTL, 600*time.Second)
+}
+
+// A lower personal concurrency limit must only constrain that person's own
+// counter. The old effective-value copy compared it with organization-wide
+// usage and denied a user whose peers happened to be busy.
+func TestLimiterPersonalConcurrencyDoesNotUseOrganizationUsage(t *testing.T) {
+	limiter, _ := newTestLimiter(t)
+	ctx := context.Background()
+
+	peer := testAdmission("peer-1")
+	peer.User = "user-b"
+	peer.Scopes = scopeLimits{
+		Organization: scopeLimit{MaxConcurrentRequests: 10},
+		Project:      scopeLimit{MaxConcurrentRequests: 10},
+		User:         scopeLimit{MaxConcurrentRequests: 10},
+	}
+	d, err := limiter.Admit(ctx, peer)
+	require.NoError(t, err)
+	require.True(t, d.Allowed)
+
+	personal := testAdmission("personal-1")
+	personal.User = "user-a"
+	personal.Scopes = scopeLimits{
+		Organization: scopeLimit{MaxConcurrentRequests: 10},
+		Project:      scopeLimit{MaxConcurrentRequests: 10},
+		User:         scopeLimit{MaxConcurrentRequests: 1},
+	}
+	d, err = limiter.Admit(ctx, personal)
+	require.NoError(t, err)
+	assert.True(t, d.Allowed,
+		"a personal cap must not count the peer's organization-wide concurrency")
+}
+
+// The project-member tier has its own counter; a member cap in one project
+// must not consume another member's budget.
+func TestLimiterProjectMemberConcurrencyIsSeparate(t *testing.T) {
+	limiter, _ := newTestLimiter(t)
+	ctx := context.Background()
+	base := testAdmission("base")
+	base.Scopes = scopeLimits{
+		Organization: scopeLimit{MaxConcurrentRequests: 10},
+		Project:      scopeLimit{MaxConcurrentRequests: 10},
+		User:         scopeLimit{MaxConcurrentRequests: 10},
+		Member:       scopeLimit{MaxConcurrentRequests: 1},
+	}
+	d, err := limiter.Admit(ctx, base)
+	require.NoError(t, err)
+	require.True(t, d.Allowed)
+
+	other := base
+	other.RequestID = "other"
+	other.User = "user-b"
+	d, err = limiter.Admit(ctx, other)
+	require.NoError(t, err)
+	assert.True(t, d.Allowed, "the member counter is keyed by project and user")
+
+	sameMember := base
+	sameMember.RequestID = "base-2"
+	d, err = limiter.Admit(ctx, sameMember)
+	require.NoError(t, err)
+	assert.False(t, d.Allowed, "the member's own budget is exhausted")
+	assert.Equal(t, apierrors.CodeQuotaConcurrencyExceeded, d.Code)
+}
+
+// A quota read failure uses the last successfully resolved limits rather than
+// silently reading unlimited.
+func TestQuotaReadFailureUsesLastKnownLimits(t *testing.T) {
+	env := newTestService(t)
+	ctx := orgCtx("org-a")
+	env.svc.SetQuotaResolver(fakeLimitsResolver{scopes: tenancy.ScopedQuota{
+		Organization: tenancy.QuotaLimits{MaxConcurrentRequests: 7},
+	}})
+	first, err := env.svc.CreateAPIKey(ctx, &authv1.CreateAPIKeyRequest{Name: "first"})
+	require.NoError(t, err)
+	_, err = env.svc.VerifyAPIKey(context.Background(), &authv1.VerifyAPIKeyRequest{
+		KeyDigest: KeyDigest(first.GetApiKey()),
+	})
+	require.NoError(t, err)
+
+	env.svc.SetQuotaResolver(fakeLimitsResolver{err: assert.AnError})
+	second, err := env.svc.CreateAPIKey(ctx, &authv1.CreateAPIKeyRequest{Name: "second"})
+	require.NoError(t, err)
+	resp, err := env.svc.VerifyAPIKey(context.Background(), &authv1.VerifyAPIKeyRequest{
+		KeyDigest: KeyDigest(second.GetApiKey()),
+	})
+	require.NoError(t, err)
+	assert.EqualValues(t, 7, resp.GetMaxConcurrentRequests(),
+		"the last known cap must remain enforced during a read failure")
 }

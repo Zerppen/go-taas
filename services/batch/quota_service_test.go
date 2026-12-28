@@ -70,6 +70,10 @@ func (f fakeBatchQuotaResolver) EffectiveQuota(context.Context, string, string, 
 	return f.quota, f.err
 }
 
+func (f fakeBatchQuotaResolver) ScopedQuota(context.Context, string, string, string) (tenancy.ScopedQuota, error) {
+	return tenancy.ScopedQuota{Organization: f.quota}, f.err
+}
+
 // TestBatchQuotaLimitUsesEffectiveValue covers the personal tier: the
 // daily-jobs check reads the combined limit.
 func TestBatchQuotaLimitUsesEffectiveValue(t *testing.T) {

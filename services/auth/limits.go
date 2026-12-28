@@ -48,12 +48,11 @@ const (
 	defaultLeaseTTL = 900 * time.Second
 )
 
-// dataPlaneLimits are the resolved caps the admission controller enforces.
-// Zero means unlimited for that dimension.
+// dataPlaneLimits are the per-request caps the admission controller enforces.
+// Cross-request caps live in Scopes because each scope's counter must be
+// checked against its own configured limit.
 type dataPlaneLimits struct {
-	MaxConcurrentRequests int64
-	MaxTokensPerMinute    int64
-	MaxInputTokens        int64
+	MaxInputTokens int64
 }
 
 // admissionRequest is one request asking for a slot.
@@ -65,6 +64,7 @@ type admissionRequest struct {
 	Key          string
 	KeyTPM       int64
 	Limits       dataPlaneLimits
+	Scopes       scopeLimits
 	InputTokens  int64 // gateway prompt-token estimate (conservative)
 	MaxOutput    int64 // requested/clamped output cap
 	LeaseTTL     time.Duration
@@ -88,7 +88,7 @@ type dataPlaneLimiter interface {
 // desired reports whether any dimension would enforce something. When false no
 // Redis round trip is made and the historical behaviour is preserved.
 func (r admissionRequest) desired() bool {
-	return r.Limits.MaxConcurrentRequests > 0 || r.Limits.MaxTokensPerMinute > 0 ||
+	return r.Scopes.any() ||
 		r.KeyTPM > 0 || r.Limits.MaxInputTokens > 0
 }
 
@@ -132,15 +132,18 @@ func (r admissionRequest) reservedTokens() int64 {
 func (r admissionRequest) concurrencyKeys() ([]string, []int64) {
 	var keys []string
 	var limits []int64
-	if r.Limits.MaxConcurrentRequests > 0 {
-		for _, s := range []struct{ name, id string }{
-			{"org", r.Organization}, {"project", r.Project}, {"user", r.User},
-		} {
-			if s.id != "" {
-				keys = append(keys, limitKeyPrefix+"conc:"+s.name+":"+s.id)
-				limits = append(limits, r.Limits.MaxConcurrentRequests)
-			}
+	add := func(scope, id string, limit int64) {
+		if id == "" || limit <= 0 {
+			return
 		}
+		keys = append(keys, limitKeyPrefix+"conc:"+scope+":"+id)
+		limits = append(limits, limit)
+	}
+	add("org", r.Organization, r.Scopes.Organization.MaxConcurrentRequests)
+	add("project", r.Project, r.Scopes.Project.MaxConcurrentRequests)
+	add("user", r.User, r.Scopes.User.MaxConcurrentRequests)
+	if r.Project != "" && r.User != "" {
+		add("pm", r.Project+":"+r.User, r.Scopes.Member.MaxConcurrentRequests)
 	}
 	return keys, limits
 }
@@ -159,9 +162,12 @@ func (r admissionRequest) tokenKeys(now time.Time) ([]string, []int64) {
 		keys = append(keys, fmt.Sprintf("%stpm:%s:%s:%d", limitKeyPrefix, scope, id, window))
 		limits = append(limits, limit)
 	}
-	add("org", r.Organization, r.Limits.MaxTokensPerMinute)
-	add("project", r.Project, r.Limits.MaxTokensPerMinute)
-	add("user", r.User, r.Limits.MaxTokensPerMinute)
+	add("org", r.Organization, r.Scopes.Organization.MaxTokensPerMinute)
+	add("project", r.Project, r.Scopes.Project.MaxTokensPerMinute)
+	add("user", r.User, r.Scopes.User.MaxTokensPerMinute)
+	if r.Project != "" && r.User != "" {
+		add("pm", r.Project+":"+r.User, r.Scopes.Member.MaxTokensPerMinute)
+	}
 	add("key", r.Key, r.KeyTPM)
 	return keys, limits
 }

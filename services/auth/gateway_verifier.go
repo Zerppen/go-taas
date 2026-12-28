@@ -53,7 +53,7 @@ func (s *Service) VerifyGatewayKey(ctx context.Context, req *server.GatewayVerif
 	// funds gate reserve this request's cost and lets metering release the
 	// reservation when the usage arrives.
 	ctx = WithFundsHint(ctx, req.RequestID, req.MaxTokens)
-	verdict, err := s.VerifyAPIKey(ctx, &authv1.VerifyAPIKeyRequest{
+	verdict, err := s.loadAPIKeyVerdict(ctx, &authv1.VerifyAPIKeyRequest{
 		KeyDigest: req.KeyDigest,
 		Model:     req.Model,
 		SourceIp:  req.SourceIP,
@@ -73,6 +73,18 @@ func (s *Service) VerifyGatewayKey(ctx context.Context, req *server.GatewayVerif
 			"code", code, "model", req.Model, "err", err)
 		return nil, err
 	}
+	// Funds gate. A denial is a caller-attributable verdict (402 at the
+	// gateway), while a billing failure is deliberately allowed through by
+	// checkInferenceFunds.
+	if err := s.checkInferenceFunds(ctx, verdict, req.Model); err != nil {
+		code := apierrors.CodeOf(err)
+		if isVerdictCode(code) {
+			return rejectWith(code), nil
+		}
+		logger.S().Warnw("auth: gateway funds check failed",
+			"code", code, "model", req.Model, "err", err)
+		return nil, err
+	}
 	// Admission: the cross-request budgets (concurrency, tokens per minute,
 	// prompt size) are enforced here in Redis, after the key and model checks
 	// and before the request is released to the engine. The funds gate may
@@ -80,17 +92,16 @@ func (s *Service) VerifyGatewayKey(ctx context.Context, req *server.GatewayVerif
 	// returned as an error and the gateway fails closed.
 	admission := admissionRequest{
 		RequestID:    req.RequestID,
-		Organization: verdict.GetOrganizationId(),
-		Project:      verdict.GetProjectId(),
-		User:         verdict.GetOwnerUserId(),
-		Key:          verdict.GetKeyId(),
-		KeyTPM:       verdict.GetRateLimitTpm(),
+		Organization: verdict.OrganizationID,
+		Project:      verdict.ProjectID,
+		User:         verdict.OwnerUserID,
+		Key:          verdict.KeyID,
+		KeyTPM:       verdict.RateLimitTPM,
 		InputTokens:  req.InputTokens,
 		MaxOutput:    req.MaxTokens,
+		Scopes:       verdict.ScopedLimits,
 		Limits: dataPlaneLimits{
-			MaxConcurrentRequests: verdict.GetMaxConcurrentRequests(),
-			MaxTokensPerMinute:    verdict.GetMaxTokensPerMinute(),
-			MaxInputTokens:        verdict.GetMaxInputTokens(),
+			MaxInputTokens: verdict.MaxInputTokens,
 		},
 	}
 	reserved := s.fundsGate != nil && s.fundsGate.ReservationActive()
@@ -113,15 +124,15 @@ func (s *Service) VerifyGatewayKey(ctx context.Context, req *server.GatewayVerif
 	}
 	return &server.GatewayVerifyResponse{
 		Allowed:                   true,
-		OrganizationID:            verdict.GetOrganizationId(),
-		KeyID:                     verdict.GetKeyId(),
-		Role:                      verdict.GetRole(),
-		RateLimitRPM:              verdict.GetRateLimitRpm(),
-		RateLimitTPM:              verdict.GetRateLimitTpm(),
-		MaxConcurrentRequests:     verdict.GetMaxConcurrentRequests(),
-		MaxOutputTokensPerRequest: verdict.GetMaxOutputTokensPerRequest(),
-		OwnerUserID:               verdict.GetOwnerUserId(),
-		ProjectID:                 verdict.GetProjectId(),
+		OrganizationID:            verdict.OrganizationID,
+		KeyID:                     verdict.KeyID,
+		Role:                      verdict.Role,
+		RateLimitRPM:              verdict.RateLimitRPM,
+		RateLimitTPM:              verdict.RateLimitTPM,
+		MaxConcurrentRequests:     verdict.MaxConcurrentRequests,
+		MaxOutputTokensPerRequest: verdict.MaxOutputTokensPerRequest,
+		OwnerUserID:               verdict.OwnerUserID,
+		ProjectID:                 verdict.ProjectID,
 		Reserve:                   reserved,
 	}, nil
 }

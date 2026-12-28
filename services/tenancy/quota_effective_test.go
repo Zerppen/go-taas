@@ -190,6 +190,40 @@ func TestServiceEffectiveQuotaCombinesTiers(t *testing.T) {
 	assert.Equal(t, QuotaLimits{}, got)
 }
 
+// ScopedQuota keeps the tiers apart so a personal cap is never compared
+// against organization-wide usage (and vice versa).
+func TestServiceScopedQuotaKeepsTiersSeparate(t *testing.T) {
+	db := newQuotaTestDB(t)
+	ctx := context.Background()
+	require.NoError(t, db.Create(&Organization{
+		ID: "org-a", DisplayName: "A", State: StateActive,
+		MaxConcurrentRequests: 10, MaxTokensPerMinute: 1000,
+	}).Error)
+	require.NoError(t, db.Create(&Project{
+		ID: "p1", OrganizationID: "org-a", DisplayName: "P", State: StateActive,
+		MaxConcurrentRequests: 20, MaxTokensPerMinute: 2000,
+	}).Error)
+	require.NoError(t, db.Create(&UserQuota{
+		OrganizationID: "org-a", UserID: "u1",
+		MaxConcurrentRequests: 5, MaxTokensPerMinute: 500,
+	}).Error)
+	require.NoError(t, db.Create(&ProjectMember{
+		ProjectID: "p1", UserID: "u1", Role: RoleMember, JoinedAt: time.Now().UTC(),
+		MaxConcurrentRequests: 3, MaxTokensPerMinute: 300,
+	}).Error)
+
+	got, err := NewForFVT(db).ScopedQuota(ctx, "org-a", "p1", "u1")
+	require.NoError(t, err)
+	assert.EqualValues(t, 10, got.Organization.MaxConcurrentRequests)
+	assert.EqualValues(t, 1000, got.Organization.MaxTokensPerMinute)
+	assert.EqualValues(t, 20, got.Project.MaxConcurrentRequests)
+	assert.EqualValues(t, 2000, got.Project.MaxTokensPerMinute)
+	assert.EqualValues(t, 5, got.User.MaxConcurrentRequests)
+	assert.EqualValues(t, 500, got.User.MaxTokensPerMinute)
+	assert.EqualValues(t, 3, got.Member.MaxConcurrentRequests)
+	assert.EqualValues(t, 300, got.Member.MaxTokensPerMinute)
+}
+
 // TestProjectMemberQuotaLimitsReadsTheMemberTier covers the storage read the
 // resolver depends on: a member's own limits, and unlimited for anything that
 // is not a membership.

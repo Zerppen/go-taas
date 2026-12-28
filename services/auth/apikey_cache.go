@@ -11,6 +11,33 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 )
 
+// scopeLimit is one quota scope's admission dimensions. The effective
+// limit can be smaller than every configured tier, but each counter must be
+// checked against the limit configured for its own scope.
+type scopeLimit struct {
+	MaxConcurrentRequests int64 `json:"max_concurrent_requests"`
+	MaxTokensPerMinute    int64 `json:"max_tokens_per_minute"`
+}
+
+// scopeLimits carries the four admission scopes. Organization, project and
+// personal tiers map to their own counters; the project-member tier has its
+// own counter inside the project.
+type scopeLimits struct {
+	Organization scopeLimit `json:"organization"`
+	Project      scopeLimit `json:"project"`
+	User         scopeLimit `json:"user"`
+	Member       scopeLimit `json:"member"`
+}
+
+func (s scopeLimits) any() bool {
+	for _, l := range []scopeLimit{s.Organization, s.Project, s.User, s.Member} {
+		if l.MaxConcurrentRequests > 0 || l.MaxTokensPerMinute > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // keyVerdict is the positive verification result cached in Redis, keyed
 // by the key digest. It never contains the plaintext key.
 type keyVerdict struct {
@@ -22,16 +49,16 @@ type keyVerdict struct {
 	// without a DB hit per request.
 	RateLimitRPM int64 `json:"rate_limit_rpm"`
 	RateLimitTPM int64 `json:"rate_limit_tpm"`
-	// MaxConcurrentRequests is the org's in-flight request cap; 0 =
-	// unlimited (feature #51, design D3). Carried so the gateway
-	// enforces it from the cache without a DB hit per request.
+	// MaxConcurrentRequests is the effective in-flight request cap; 0 =
+	// unlimited. Carried so the gateway gets the reported cap from the
+	// cache without a DB hit per request.
 	MaxConcurrentRequests int64 `json:"max_concurrent_requests"`
 	// MaxOutputTokensPerRequest is the org's per-request output token
 	// cap; 0 = unlimited (feature #51, design D3).
 	MaxOutputTokensPerRequest int64 `json:"max_output_tokens_per_request"`
 	// MaxTokensPerMinute is the effective (minimum of the organization,
-	// project, user and member tiers) rolling-minute token budget; 0 =
-	// unlimited. Enforced by the Redis admission controller.
+	// project, user and member tiers) token budget; 0 = unlimited.
+	// Enforced by the Redis admission controller.
 	MaxTokensPerMinute int64 `json:"max_tokens_per_minute"`
 	// MaxInputTokens is the effective per-request prompt token cap; 0 =
 	// unlimited.
@@ -51,6 +78,11 @@ type keyVerdict struct {
 	// funds gate: it exists to generate traffic, not to spend a tenant's
 	// balance (feature #20, AD11).
 	IsSystem bool `json:"is_system,omitempty"`
+	// ScopedLimits keeps each tier's own concurrency and token limits.
+	// Admission checks each scope's counter against its own limit: a
+	// stricter personal cap must not be compared with organization-wide
+	// usage, and a project cap must not be compared with other projects.
+	ScopedLimits scopeLimits `json:"scoped_limits"`
 }
 
 // cacheKeyPrefix namespaces the API-key verdict entries in Redis. The
@@ -58,7 +90,7 @@ type keyVerdict struct {
 // depends on: an entry written by an older build would otherwise decode
 // with a zero value (e.g. is_system=false) and change behaviour. A fresh
 // prefix makes the upgrade a cold cache instead of a misread.
-const cacheKeyPrefix = "taas:auth:apikey:v4:"
+const cacheKeyPrefix = "taas:auth:apikey:v5:"
 
 // cacheKey returns the Redis key of a digest's verdict entry.
 func cacheKey(digest string) string { return cacheKeyPrefix + digest }
