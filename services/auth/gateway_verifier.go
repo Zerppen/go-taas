@@ -54,11 +54,6 @@ func (s *Service) VerifyGatewayKey(ctx context.Context, req *server.GatewayVerif
 	// usage settlement. The caller-controlled id is only a correlation value:
 	// reusing it must not collapse two concurrency leases or two vouchers.
 	admissionID := uuid.NewString()
-	// The request identity only exists on this path: the public
-	// VerifyAPIKey contract has no field for it. Attaching it lets the
-	// funds gate reserve this request's cost and lets metering release the
-	// reservation when the usage arrives.
-	ctx = WithFundsHint(ctx, admissionID, req.MaxTokens)
 	verdict, err := s.loadAPIKeyVerdict(ctx, &authv1.VerifyAPIKeyRequest{
 		KeyDigest: req.KeyDigest,
 		Model:     req.Model,
@@ -79,6 +74,18 @@ func (s *Service) VerifyGatewayKey(ctx context.Context, req *server.GatewayVerif
 			"code", code, "model", req.Model, "err", err)
 		return nil, err
 	}
+	// Size both the TPM reservation and the funds hold from the output the
+	// request may actually produce, which is the platform cap when the
+	// caller asked for more (or omitted the field entirely).
+	maxOutput := req.MaxTokens
+	if cap := verdict.MaxOutputTokensPerRequest; cap > 0 && (maxOutput <= 0 || maxOutput > cap) {
+		maxOutput = cap
+	}
+	// The request identity only exists on this path: the public
+	// VerifyAPIKey contract has no field for it. Attaching it lets the
+	// funds gate reserve this request's cost and lets metering release the
+	// reservation when the usage arrives.
+	ctx = WithFundsHint(ctx, admissionID, maxOutput)
 	// Admission: the cross-request budgets (concurrency, tokens per minute,
 	// prompt size) are enforced here in Redis, after the key and model checks
 	// and before the request is released to the engine. The funds gate may
@@ -92,7 +99,7 @@ func (s *Service) VerifyGatewayKey(ctx context.Context, req *server.GatewayVerif
 		Key:          verdict.KeyID,
 		KeyTPM:       verdict.RateLimitTPM,
 		InputTokens:  req.InputTokens,
-		MaxOutput:    req.MaxTokens,
+		MaxOutput:    maxOutput,
 		Scopes:       verdict.ScopedLimits,
 		Limits: dataPlaneLimits{
 			MaxInputTokens: verdict.MaxInputTokens,

@@ -286,3 +286,35 @@ func TestFundsDenialReleasesTheAdmission(t *testing.T) {
 	assert.Equal(t, []string{limiter.requests[0].RequestID}, limiter.settled,
 		"the admitted request must be settled before returning the funds denial")
 }
+
+// The TPM reservation and the funds hold must use the same effective output
+// size: the caller's value when within the cap, otherwise the cap (including
+// when the caller omitted max_tokens).
+func TestAdmissionAndFundsSizeFromTheEffectiveOutputCap(t *testing.T) {
+	for _, requested := range []int64{100000, 0} {
+		env := newTestService(t)
+		env.svc.SetQuotaResolver(fakeLimitsResolver{scopes: tenancy.ScopedQuota{
+			Organization: tenancy.QuotaLimits{
+				MaxTokensPerMinute:        100000,
+				MaxOutputTokensPerRequest: 1024,
+			},
+		}})
+		limiter := &fakeLimiter{decision: admissionDecision{Allowed: true}}
+		env.svc.SetDataPlaneLimiter(limiter)
+		gate := &fakeFundsGate{allowed: true, reserving: true}
+		env.svc.SetFundsGate(gate)
+		created, err := env.svc.CreateAPIKey(orgCtx("org-a"), &authv1.CreateAPIKeyRequest{Name: "gw"})
+		require.NoError(t, err)
+
+		_, err = env.svc.VerifyGatewayKey(context.Background(), &server.GatewayVerifyRequest{
+			KeyDigest: KeyDigest(created.GetApiKey()),
+			MaxTokens: requested,
+		})
+		require.NoError(t, err)
+		require.Len(t, limiter.requests, 1)
+		assert.EqualValues(t, 1024, limiter.requests[0].MaxOutput,
+			"requested=%d", requested)
+		assert.Equal(t, int64(1024), gate.lastMaxTokens,
+			"requested=%d", requested)
+	}
+}
