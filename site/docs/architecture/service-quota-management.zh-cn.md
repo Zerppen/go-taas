@@ -14,7 +14,7 @@
 > **推理服务数已移除：** `max_inference_services` 已从所有配额投影与检查中删除。
 > 推理服务属于平台资产，只有平台管理员可以创建，因此不再由租户配额限制其数量。
 >
-> **准入执行更新：** 跨请求准入由 `auth` 在 Redis 按组织、项目、个人、项目成员执行：并发是租约，TPM 是每个作用域自己的滚动令牌桶（Redis 服务器时间、60 秒补满、按实际用量结算），输入上限在 `auth` 本地用 prompt 估算判断。网关只保留按 Key RPM 的 Wasm 本地近似令牌桶。`auth` 为需要预留的请求生成平台级 admission id（不使用调用方 `x-request-id`）。当前顺序是 `auth` 先执行跨请求准入、再做资金预占，按 Key RPM 在验证返回后由网关 Wasm 本地检查。Redis 准入失败 fail-closed；配额读取失败先使用 5 分钟内的上次有效值，没有则失败关闭——此条取代 AD12 原先的 fail-open 取舍。输出上限对 `max_tokens` 与 `max_completion_tokens` 都按钳制执行，缺失 `max_tokens` 时注入上限。旧文中的网关本地在途计数、MQ 中继、固定分钟窗口和 rate → quota → funds 顺序描述以本节与当前实现为准。
+> **准入执行更新：** 跨请求准入由 `auth` 在 Redis 按组织、项目、个人、项目成员执行：并发是租约，TPM 是每个作用域自己的滚动令牌桶（Redis 服务器时间、60 秒补满、按实际用量结算），输入上限在 `auth` 本地用 prompt 估算判断。网关只保留按 Key RPM 的 Wasm 本地近似令牌桶。`auth` 为需要预留的请求生成平台级 admission id（不使用调用方 `x-request-id`）。当前顺序是 `auth` 先执行跨请求准入、再做资金预占，按 Key RPM 在验证返回后由网关 Wasm 本地检查。Redis 准入失败 fail-closed；配额读取失败先使用 5 分钟内的上次有效值，没有则失败关闭——此条取代 AD12 原先的 fail-open 取舍。输出上限对 `max_tokens` 与 `max_completion_tokens` 都按钳制执行，缺失 `max_tokens` 时注入上限。旧文中的网关本地在途计数、MQ 中继、固定分钟窗口和 rate → quota → funds 顺序描述以本节与当前实现为准。 当前 `pkg/redisx` 仍是单端点客户端（standalone/主从），本轮未引入 Redis Cluster 客户端；准入与配额键已带组织 hash tag，同一 Lua 中的所有键位于同一 slot，便于后续接入 Cluster。
 
 ---
 

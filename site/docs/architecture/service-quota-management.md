@@ -31,7 +31,11 @@
 > `max_completion_tokens` and inject `max_tokens` when it is absent. Earlier
 > gateway-local in-flight counts, the MQ relay, fixed-minute windows and the
 > rate → quota → funds order are superseded by this note and the current
-> implementation.
+> implementation. The current `pkg/redisx` client remains a single-endpoint
+> (standalone/replica) client; this change does not introduce a Redis Cluster
+> client. Admission keys carry the organization hash tag, so every key in one
+> Lua script lands in the same slot, which keeps a future Cluster client
+> straightforward.
 
 ---
 
