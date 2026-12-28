@@ -59,7 +59,7 @@ func TestLimiterConcurrencyLease(t *testing.T) {
 	assert.False(t, d.Allowed)
 	assert.Equal(t, apierrors.CodeQuotaConcurrencyExceeded, d.Code)
 
-	require.NoError(t, limiter.Settle(ctx, "req-1", 0))
+	require.NoError(t, limiter.Settle(ctx, "org-a", "req-1", 0))
 	d, err = limiter.Admit(ctx, testAdmission("req-4"))
 	require.NoError(t, err)
 	assert.True(t, d.Allowed, "the released slot must be reusable")
@@ -89,12 +89,92 @@ func TestLimiterTokenBudget(t *testing.T) {
 
 	// The first request really used 40 tokens: give 20 back and the next
 	// request fits.
-	require.NoError(t, limiter.Settle(ctx, "req-1", 40))
+	require.NoError(t, limiter.Settle(ctx, "org-a", "req-1", 40))
 	third := req
 	third.RequestID = "req-3"
 	d, err = limiter.Admit(ctx, third)
 	require.NoError(t, err)
 	assert.True(t, d.Allowed)
+}
+
+// TPM refills continuously instead of waiting for a wall-clock minute
+// boundary. Redis TIME is used, so the test's fake clock can advance it.
+func TestLimiterTokenBucketRefillsOverTime(t *testing.T) {
+	limiter, mr := newTestLimiter(t)
+	ctx := context.Background()
+	req := testAdmission("req-1")
+	req.Scopes = scopeLimits{Organization: scopeLimit{MaxTokensPerMinute: 100}}
+	req.InputTokens = 0
+	req.MaxOutput = 60
+
+	d, err := limiter.Admit(ctx, req)
+	require.NoError(t, err)
+	require.True(t, d.Allowed)
+	req.RequestID = "req-2"
+	d, err = limiter.Admit(ctx, req)
+	require.NoError(t, err)
+	require.False(t, d.Allowed)
+	assert.Equal(t, apierrors.CodeRateLimitExceeded, d.Code)
+	assert.Greater(t, d.RetryAfter, int64(0), "a token denial must advise a retry delay")
+
+	// Half a minute returns 50 of the 100-token budget: the next 60-token
+	// request now fits. A fixed clock-minute counter would still deny it.
+	mr.SetTime(time.Now().Add(30 * time.Second))
+	req.RequestID = "req-3"
+	d, err = limiter.Admit(ctx, req)
+	require.NoError(t, err)
+	assert.True(t, d.Allowed, "the rolling bucket refills between clock minutes")
+}
+
+// A personal token cap must be checked against the personal bucket, not
+// against organization-wide usage that happened to consume the org bucket.
+func TestLimiterPersonalTokenCapDoesNotUseOrganizationUsage(t *testing.T) {
+	limiter, _ := newTestLimiter(t)
+	ctx := context.Background()
+
+	peer := testAdmission("peer-1")
+	peer.User = "user-b"
+	peer.InputTokens = 0
+	peer.MaxOutput = 20
+	peer.Scopes = scopeLimits{
+		Organization: scopeLimit{MaxTokensPerMinute: 1000},
+		User:         scopeLimit{MaxTokensPerMinute: 1000},
+	}
+	d, err := limiter.Admit(ctx, peer)
+	require.NoError(t, err)
+	require.True(t, d.Allowed)
+
+	personal := testAdmission("personal-1")
+	personal.User = "user-a"
+	personal.InputTokens = 0
+	personal.MaxOutput = 6
+	personal.Scopes = scopeLimits{
+		Organization: scopeLimit{MaxTokensPerMinute: 1000},
+		User:         scopeLimit{MaxTokensPerMinute: 10},
+	}
+	d, err = limiter.Admit(ctx, personal)
+	require.NoError(t, err)
+	assert.True(t, d.Allowed,
+		"the user's own bucket is empty at 6 tokens, while the org bucket has used 20/1000")
+}
+
+// Every key in one admission must share the organization hash tag so the Lua
+// script stays inside one Redis Cluster slot.
+func TestAdmissionKeysShareTheOrganizationSlot(t *testing.T) {
+	req := testAdmission("req-1")
+	req.Scopes = scopeLimits{
+		Organization: scopeLimit{MaxConcurrentRequests: 1, MaxTokensPerMinute: 100},
+		Project:      scopeLimit{MaxConcurrentRequests: 1, MaxTokensPerMinute: 100},
+		User:         scopeLimit{MaxConcurrentRequests: 1, MaxTokensPerMinute: 100},
+		Member:       scopeLimit{MaxConcurrentRequests: 1, MaxTokensPerMinute: 100},
+	}
+	concKeys, _ := req.concurrencyKeys()
+	tokenKeys, _ := req.tokenKeys()
+	keys := append(append(concKeys, tokenKeys...), req.limitKey("req:"+req.RequestID))
+	require.NotEmpty(t, keys)
+	for _, key := range keys {
+		assert.Contains(t, key, "{org-a}", "key %q must share the organization slot", key)
+	}
 }
 
 // TestLimiterKeyAndTierBothApply proves independent counters: the key's own
@@ -130,6 +210,22 @@ func TestLimiterInputTokenCap(t *testing.T) {
 	assert.Equal(t, apierrors.CodeQuotaInputTokensExceeded, d.Code)
 }
 
+// The per-request input cap is local: it must not require Redis just because
+// it is configured.
+func TestLimiterInputTokenCapDoesNotNeedRedis(t *testing.T) {
+	limiter, mr := newTestLimiter(t)
+	mr.Close()
+	req := testAdmission("req-1")
+	req.Scopes = scopeLimits{}
+	req.KeyTPM = 0
+	req.Limits = dataPlaneLimits{MaxInputTokens: 20}
+	req.InputTokens = 19
+
+	d, err := limiter.Admit(context.Background(), req)
+	require.NoError(t, err)
+	assert.True(t, d.Allowed)
+}
+
 // TestLimiterFailsClosed: an unreachable Redis with a configured limit must be
 // an error, never an implicit allow.
 func TestLimiterFailsClosed(t *testing.T) {
@@ -143,7 +239,7 @@ func TestLimiterFailsClosed(t *testing.T) {
 // TestSettleUnknownRequestIsNoop keeps a duplicated or lost usage event cheap.
 func TestSettleUnknownRequestIsNoop(t *testing.T) {
 	limiter, _ := newTestLimiter(t)
-	assert.NoError(t, limiter.Settle(context.Background(), "never-admitted", 42))
+	assert.NoError(t, limiter.Settle(context.Background(), "org-a", "never-admitted", 42))
 }
 
 // fakeLimiter records admissions and decides by a fixed answer.
@@ -159,7 +255,7 @@ func (f *fakeLimiter) Admit(_ context.Context, req admissionRequest) (admissionD
 	return f.decision, f.err
 }
 
-func (f *fakeLimiter) Settle(_ context.Context, requestID string, _ int64) error {
+func (f *fakeLimiter) Settle(_ context.Context, _, requestID string, _ int64) error {
 	f.settled = append(f.settled, requestID)
 	return nil
 }
@@ -210,11 +306,12 @@ func TestVerifyGatewayKeyAdmission(t *testing.T) {
 	assert.True(t, resp.Reserve, "a limited request must not be cached")
 
 	limiter.decision = admissionDecision{Allowed: false,
-		Code: apierrors.CodeQuotaConcurrencyExceeded, Message: "too many"}
+		Code: apierrors.CodeQuotaConcurrencyExceeded, Message: "too many", RetryAfter: 3}
 	resp, err = env.svc.VerifyGatewayKey(context.Background(), gatewayVerify(created.GetApiKey(), "qwen", "req-2"))
 	require.NoError(t, err)
 	assert.False(t, resp.Allowed)
 	assert.Equal(t, int(apierrors.CodeQuotaConcurrencyExceeded), resp.Code)
+	assert.EqualValues(t, 3, resp.RetryAfter)
 
 	// A limiter error is a platform failure: fail closed with an error, not a
 	// verdict the caller could "fix".
@@ -320,4 +417,34 @@ func TestQuotaReadFailureUsesLastKnownLimits(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 7, resp.GetMaxConcurrentRequests(),
 		"the last known cap must remain enforced during a read failure")
+}
+
+// An input-only quota is evaluated in auth without building a Redis limiter.
+// The verdict must still be non-cacheable for the plugin, because the check
+// depends on each request's prompt size.
+func TestInputOnlyQuotaDoesNotCallRedis(t *testing.T) {
+	env := newTestService(t)
+	env.svc.SetQuotaResolver(fakeLimitsResolver{scopes: tenancy.ScopedQuota{
+		Organization: tenancy.QuotaLimits{MaxInputTokens: 64},
+	}})
+	limiter := &fakeLimiter{decision: admissionDecision{Allowed: true}}
+	env.svc.SetDataPlaneLimiter(limiter)
+	created, err := env.svc.CreateAPIKey(orgCtx("org-a"), &authv1.CreateAPIKeyRequest{Name: "input-only"})
+	require.NoError(t, err)
+
+	resp, err := env.svc.VerifyGatewayKey(context.Background(),
+		gatewayVerify(created.GetApiKey(), "qwen", "req-1"))
+	require.NoError(t, err)
+	require.True(t, resp.Allowed)
+	assert.True(t, resp.Reserve, "the per-request prompt check must not be cached")
+	assert.NotEmpty(t, resp.AdmissionID)
+	assert.Empty(t, limiter.requests, "an input-only cap must not touch Redis")
+
+	req := gatewayVerify(created.GetApiKey(), "qwen", "req-2")
+	req.InputTokens = 65
+	resp, err = env.svc.VerifyGatewayKey(context.Background(), req)
+	require.NoError(t, err)
+	assert.False(t, resp.Allowed)
+	assert.Equal(t, int(apierrors.CodeQuotaInputTokensExceeded), resp.Code)
+	assert.Empty(t, limiter.requests)
 }

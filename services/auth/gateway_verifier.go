@@ -108,21 +108,31 @@ func (s *Service) VerifyGatewayKey(ctx context.Context, req *server.GatewayVerif
 	reserved := s.fundsGate != nil && s.fundsGate.ReservationActive()
 	admitted := false
 	if admission.desired() {
-		decision, err := s.adjudicate(ctx, admission)
-		if err != nil {
-			return nil, err
-		}
-		if !decision.Allowed {
+		if decision, denied := admission.inputDenied(); denied {
 			return &server.GatewayVerifyResponse{
 				Allowed: false,
 				Code:    int(decision.Code),
 				Message: decision.Message,
 			}, nil
 		}
+		if admission.needsRedis() {
+			decision, err := s.adjudicate(ctx, admission)
+			if err != nil {
+				return nil, err
+			}
+			if !decision.Allowed {
+				return &server.GatewayVerifyResponse{
+					Allowed:    false,
+					Code:       int(decision.Code),
+					Message:    decision.Message,
+					RetryAfter: decision.RetryAfter,
+				}, nil
+			}
+			admitted = true
+		}
 		// A reserved admission is per-request: tell the plugin so it does
 		// not answer the next request from its local cache (which would skip
 		// both the funds reservation and the quota lease).
-		admitted = true
 		reserved = true
 	}
 	// Funds gate. A denial is a caller-attributable verdict (402 at the
@@ -134,7 +144,7 @@ func (s *Service) VerifyGatewayKey(ctx context.Context, req *server.GatewayVerif
 		// reservation must be returned immediately instead of waiting for
 		// the lease TTL.
 		if admitted {
-			s.settleUsage(ctx, admissionID, 0)
+			s.settleUsage(ctx, verdict.OrganizationID, admissionID, 0)
 		}
 		code := apierrors.CodeOf(err)
 		if isVerdictCode(code) {
@@ -179,7 +189,7 @@ func (s *Service) SettleGatewayUsage(ctx context.Context, req *server.GatewayUsa
 		return nil
 	}
 	tokens := req.Usage.PromptTokens + req.Usage.CompletionTokens
-	s.settleUsage(ctx, req.RequestID, tokens)
+	s.settleUsage(ctx, req.OrganizationID, req.RequestID, tokens)
 	return nil
 }
 

@@ -337,7 +337,7 @@ func (h *httpContext) applyVerdict(v *verdict) {
 		if message == "" {
 			message = "request not authorized"
 		}
-		h.rejectLocal(status, message, errType, errCode)
+		h.rejectLocal(status, message, errType, errCode, v.retryAfter)
 		return
 	}
 	h.verdict = v
@@ -352,8 +352,8 @@ func (h *httpContext) applyVerdict(v *verdict) {
 
 	// Rate limit (pipeline step 02) after auth, because an unauthenticated
 	// request must be cheaper to reject than a rate-limited one.
-	if !h.allowRate() {
-		h.rejectLocal(429, "rate limit exceeded", "rate_limit_error", "rate_limit_exceeded")
+	if allowed, retryAfter := h.allowRate(); !allowed {
+		h.rejectLocal(429, "rate limit exceeded", "rate_limit_error", "rate_limit_exceeded", retryAfter)
 		return
 	}
 	// Rewrite the request where it is safe and useful, then release it.
@@ -484,10 +484,14 @@ var readRequestBody = func(limit int) ([]byte, error) {
 }
 
 // rejectLocal answers the request itself, in the OpenAI error shape.
-func (h *httpContext) rejectLocal(status int, message, errType, errCode string) {
+func (h *httpContext) rejectLocal(status int, message, errType, errCode string, retryAfterSeconds ...int64) {
 	h.rejected = true
+	headers := [][2]string{{headerContentType, "application/json"}}
+	if len(retryAfterSeconds) > 0 && retryAfterSeconds[0] > 0 {
+		headers = append(headers, [2]string{"retry-after", formatInt(retryAfterSeconds[0])})
+	}
 	if err := proxywasm.SendHttpResponse(uint32(status),
-		[][2]string{{headerContentType, "application/json"}},
+		headers,
 		errorBody(message, errType, errCode), -1); err != nil {
 		proxywasm.LogWarnf("go-taas gateway plugin: send local response: %v", err)
 	}
@@ -544,20 +548,20 @@ func (h *httpContext) onUsageResponse(numHeaders, bodySize, numTrailers int) {
 }
 
 // allowRate applies the key's per-minute budget.
-func (h *httpContext) allowRate() bool {
+func (h *httpContext) allowRate() (bool, int64) {
 	rpm := h.verdict.rateLimitRPM
 	if rpm <= 0 {
-		return true
+		return true, 0
 	}
 	key := sharedPrefixRateLimit + h.verdict.keyID
 	state := h.loadRateState(key)
-	allowed, next := allowRequest(state, rpm, h.plugin.nowSeconds())
+	allowed, next, retryAfter := allowRequest(state, rpm, h.plugin.nowSeconds())
 	if next != nil {
 		if err := setSharedData(key, encodeRateState(next)); err != nil {
 			proxywasm.LogWarnf("go-taas gateway plugin: persist rate limit: %v", err)
 		}
 	}
-	return allowed
+	return allowed, retryAfter
 }
 
 // cachedVerdict returns a still-fresh cached verdict for this digest+model.

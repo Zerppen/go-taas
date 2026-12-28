@@ -252,6 +252,45 @@ func TestMapsBusinessCodesToStatuses(t *testing.T) {
 	}
 }
 
+// A 429 from the platform carries the server's Retry-After advice.
+func TestRetryAfterHeaderFromServerDenial(t *testing.T) {
+	host, reset := newHost(t, pluginConfigJSON(""))
+	defer reset()
+	id := host.InitializeHttpContext()
+
+	host.CallOnRequestHeaders(id, requestHeaders("/v1/chat/completions", "Bearer "+testKey), false)
+	host.CallOnRequestBody(id, []byte(`{"model":"m"}`), true)
+	host.CallOnHttpCallResponse(0, [][2]string{{":status", "200"}}, nil,
+		[]byte(`{"allowed":false,"code":10037,"message":"token-per-minute limit exceeded","retry_after":7}`))
+
+	resp := host.GetSentLocalResponse(id)
+	require.NotNil(t, resp)
+	assert.Equal(t, uint32(429), resp.StatusCode)
+	assert.Equal(t, "7", headerValue(resp.Headers, "retry-after"))
+}
+
+// The locally enforced key RPM bucket also advises how long to wait.
+func TestRetryAfterHeaderFromLocalRPM(t *testing.T) {
+	host, reset := newHost(t, pluginConfigJSON(""))
+	defer reset()
+
+	first := host.InitializeHttpContext()
+	host.CallOnRequestHeaders(first, requestHeaders("/v1/chat/completions", "Bearer "+testKey), false)
+	host.CallOnRequestBody(first, []byte(`{"model":"m"}`), true)
+	host.CallOnHttpCallResponse(0, [][2]string{{":status", "200"}}, nil,
+		verifyOK(`"rate_limit_rpm":1`))
+
+	second := host.InitializeHttpContext()
+	host.CallOnRequestHeaders(second, requestHeaders("/v1/chat/completions", "Bearer "+testKey), false)
+	host.CallOnRequestBody(second, []byte(`{"model":"m"}`), true)
+	resp := host.GetSentLocalResponse(second)
+	require.NotNil(t, resp)
+	assert.Equal(t, uint32(429), resp.StatusCode)
+	wait := headerValue(resp.Headers, "retry-after")
+	assert.NotEmpty(t, wait)
+	assert.NotEqual(t, "0", wait)
+}
+
 // TestAllowsAValidRequest covers the happy path and that the request is
 // resumed so it can reach a backend.
 func TestAllowsAValidRequest(t *testing.T) {

@@ -7,7 +7,7 @@ package auth
 //
 //   - max concurrent requests is a lease per scope, released by the usage
 //     event (or by its TTL when the request dies without one);
-//   - max tokens per minute is a rolling-window reservation, sized from the
+//   - max tokens per minute is a rolling token bucket, sized from the
 //     requested output cap plus the gateway's prompt-token estimate and
 //     reconciled to the engine's actual usage at settlement;
 //   - max input tokens is a per-request check against the gateway's prompt
@@ -34,9 +34,10 @@ import (
 
 const (
 	// limitKeyPrefix namespaces the admission counters.
-	limitKeyPrefix = "taas:limit:v1:"
-	// tokenWindowSeconds is the rolling window of the TPM budget.
-	tokenWindowSeconds = 60
+	limitKeyPrefix = "taas:limit:v2:"
+	// tokenStateGraceSeconds lets a bucket state outlive the longest
+	// request so its reservation can still be reconciled at settlement.
+	tokenStateGraceSeconds = 60
 	// defaultOutputReserve is the output-token reservation when the body did
 	// not carry max_tokens. It matches the billing funds default so the two
 	// admissions size the same request the same way.
@@ -72,9 +73,10 @@ type admissionRequest struct {
 
 // admissionDecision is the outcome of one admission.
 type admissionDecision struct {
-	Allowed bool
-	Code    apierrors.Code
-	Message string
+	Allowed    bool
+	Code       apierrors.Code
+	Message    string
+	RetryAfter int64
 }
 
 // dataPlaneLimiter is the seam: the Redis implementation is the production
@@ -82,7 +84,7 @@ type admissionDecision struct {
 // configured anywhere).
 type dataPlaneLimiter interface {
 	Admit(ctx context.Context, req admissionRequest) (admissionDecision, error)
-	Settle(ctx context.Context, requestID string, actualTokens int64) error
+	Settle(ctx context.Context, organizationID, requestID string, actualTokens int64) error
 }
 
 // desired reports whether any dimension would enforce something. When false no
@@ -90,6 +92,24 @@ type dataPlaneLimiter interface {
 func (r admissionRequest) desired() bool {
 	return r.Scopes.any() ||
 		r.KeyTPM > 0 || r.Limits.MaxInputTokens > 0
+}
+
+// needsRedis reports whether the request consumes cross-request state. The
+// per-request input cap is local and must not require Redis.
+func (r admissionRequest) needsRedis() bool {
+	return r.Scopes.any() || r.KeyTPM > 0
+}
+
+// inputDenied evaluates the per-request prompt cap without any Redis state.
+func (r admissionRequest) inputDenied() (admissionDecision, bool) {
+	if r.Limits.MaxInputTokens > 0 && r.InputTokens > r.Limits.MaxInputTokens {
+		return admissionDecision{
+			Allowed: false,
+			Code:    apierrors.CodeQuotaInputTokensExceeded,
+			Message: fmt.Sprintf("prompt exceeds the %d-token input limit", r.Limits.MaxInputTokens),
+		}, true
+	}
+	return admissionDecision{}, false
 }
 
 // SetDataPlaneLimiter injects a limiter (tests, or a future non-Redis
@@ -127,6 +147,16 @@ func (r admissionRequest) reservedTokens() int64 {
 	return r.InputTokens + out
 }
 
+// limitKey namespaces one admission key. The organization hash tag keeps
+// every key of one request in the same Redis Cluster slot.
+func (r admissionRequest) limitKey(suffix string) string {
+	tag := r.Organization
+	if tag == "" {
+		tag = "global"
+	}
+	return limitKeyPrefix + "{" + tag + "}:" + suffix
+}
+
 // scopeKeys builds the per-scope admission keys for one request. Scopes with a
 // zero limit are skipped: an unlimited tier must not create counters.
 func (r admissionRequest) concurrencyKeys() ([]string, []int64) {
@@ -136,7 +166,7 @@ func (r admissionRequest) concurrencyKeys() ([]string, []int64) {
 		if id == "" || limit <= 0 {
 			return
 		}
-		keys = append(keys, limitKeyPrefix+"conc:"+scope+":"+id)
+		keys = append(keys, r.limitKey("conc:"+scope+":"+id))
 		limits = append(limits, limit)
 	}
 	add("org", r.Organization, r.Scopes.Organization.MaxConcurrentRequests)
@@ -148,18 +178,16 @@ func (r admissionRequest) concurrencyKeys() ([]string, []int64) {
 	return keys, limits
 }
 
-// tokenKeys builds the per-scope TPM keys: the tier budget and the key's own
-// budget are separate counters, both of which the request must fit, so the
-// effective limit is their minimum without weakening either one.
-func (r admissionRequest) tokenKeys(now time.Time) ([]string, []int64) {
+// tokenKeys builds the per-scope token-bucket keys: each tier budget and the
+// key's own budget are separate buckets, all of which the request must fit.
+func (r admissionRequest) tokenKeys() ([]string, []int64) {
 	var keys []string
 	var limits []int64
-	window := now.Unix() / tokenWindowSeconds
 	add := func(scope, id string, limit int64) {
 		if id == "" || limit <= 0 {
 			return
 		}
-		keys = append(keys, fmt.Sprintf("%stpm:%s:%s:%d", limitKeyPrefix, scope, id, window))
+		keys = append(keys, r.limitKey("tpm:"+scope+":"+id))
 		limits = append(limits, limit)
 	}
 	add("org", r.Organization, r.Scopes.Organization.MaxTokensPerMinute)
@@ -173,38 +201,74 @@ func (r admissionRequest) tokenKeys(now time.Time) ([]string, []int64) {
 }
 
 // admitScript is the atomic admission: it prunes expired leases, checks every
-// concurrency scope and every token scope, and only then writes the lease and
-// the reservations. A partial write would leak a slot on a denied request.
+// concurrency scope and every token bucket, and only then writes the lease
+// and the token reservations. A partial write would leak a slot on a denied
+// request.
 //
-// KEYS: concurrency keys, then TPM keys, then the reservation key.
-// ARGV: request id, now, lease ttl, concurrency count, tpm count,
+// KEYS: concurrency keys, then token-bucket keys, then the reservation key.
+// ARGV: request id, lease ttl seconds, token-state ttl seconds, concurrency
+// count, token-bucket count, concurrency limits..., token limits..., token
+// reservations..., concurrency keys csv, token key:reserve csv pairs.
 //
-//	concurrency limits..., tpm limits..., tpm reservations...,
-//	concurrency keys csv, tpm key:reserve csv pairs.
+// Token state is tokens_milli,last_ms,limit. The bucket refills at limit per
+// minute and caps at limit, so it is a rolling rate rather than a clock-minute
+// counter.
 var admitScript = goredis.NewScript(`
 local req = ARGV[1]
-local now = tonumber(ARGV[2])
-local ttl = tonumber(ARGV[3])
+local ttl = tonumber(ARGV[2])
+local tokenTTL = tonumber(ARGV[3])
 local concN = tonumber(ARGV[4])
 local tpmN = tonumber(ARGV[5])
+local t = redis.call('TIME')
+local now = tonumber(t[1]) + tonumber(t[2]) / 1000000
+local nowMs = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 for i = 1, concN do
   local key = KEYS[i]
   redis.call('ZREMRANGEBYSCORE', key, '-inf', now)
   local limit = tonumber(ARGV[5 + i])
   if redis.call('ZCARD', key) >= limit then
-    return {0, i, 1}
+    return {0, i, 1, 1}
   end
 end
 local tbase = 5 + concN
 local rbase = tbase + tpmN
+local tpmLimits = {}
+local tpmTokens = {}
 for i = 1, tpmN do
   local key = KEYS[concN + i]
   local limit = tonumber(ARGV[tbase + i])
   local reserve = tonumber(ARGV[rbase + i])
-  local cur = tonumber(redis.call('GET', key) or '0')
-  if cur + reserve > limit then
-    return {0, concN + i, 2}
+  tpmLimits[i] = limit
+  local cap = limit * 1000
+  local tokens = cap
+  local last = nowMs
+  local raw = redis.call('GET', key)
+  if raw then
+    local parts = {}
+    for tok in string.gmatch(raw, '[^,]+') do
+      parts[#parts + 1] = tok
+    end
+    if #parts >= 2 then
+      tokens = tonumber(parts[1]) or tokens
+      last = tonumber(parts[2]) or nowMs
+    end
   end
+  local elapsed = nowMs - last
+  if elapsed < 0 then elapsed = 0 end
+  tokens = tokens + elapsed * cap / 60000
+  if tokens > cap then tokens = cap end
+  tokens = math.floor(tokens)
+  local reserveMilli = reserve * 1000
+  if tokens < reserveMilli then
+    local waitMs = 0
+    if cap > 0 then
+      waitMs = math.ceil((reserveMilli - tokens) * 60000 / cap)
+    end
+    local retry = math.ceil(waitMs / 1000)
+    if retry < 1 then retry = 1 end
+    return {0, concN + i, 2, retry}
+  end
+  tpmTokens[i] = tokens - reserveMilli
 end
 local rk = KEYS[concN + tpmN + 1]
 local specBase = rbase + tpmN
@@ -213,22 +277,21 @@ local tpmCSV = ARGV[specBase + 2]
 for i = 1, concN do
   local key = KEYS[i]
   redis.call('ZADD', key, now + ttl, req)
-  redis.call('EXPIRE', key, ttl + 60)
+  redis.call('EXPIRE', key, tokenTTL)
 end
 for i = 1, tpmN do
   local key = KEYS[concN + i]
-  local reserve = tonumber(ARGV[rbase + i])
-  redis.call('INCRBY', key, reserve)
-  redis.call('EXPIRE', key, 120)
+  local value = tostring(tpmTokens[i]) .. ',' .. tostring(nowMs) .. ',' .. tostring(tpmLimits[i])
+  redis.call('SET', key, value, 'PX', tokenTTL * 1000)
 end
 redis.call('HSET', rk, 'conc', concCSV, 'tpm', tpmCSV)
-redis.call('EXPIRE', rk, ttl + 60)
-return {1, 0, 0}
+redis.call('EXPIRE', rk, tokenTTL)
+return {1, 0, 0, 0}
 `)
 
-// settleScript releases the lease and reconciles the TPM reservations with the
-// engine's actual usage. A negative delta gives back what the request did not
-// use; a request whose window already expired has nothing to reconcile.
+// settleScript releases the lease and reconciles the token reservations with
+// the engine's actual usage. A negative delta gives back what the request did
+// not use; a bucket whose state already expired has nothing to reconcile.
 //
 // KEYS: reservation key. ARGV: request id, actual tokens.
 var settleScript = goredis.NewScript(`
@@ -250,7 +313,35 @@ if tpm then
     local key = parts[i]
     local reserved = tonumber(parts[i + 1]) or 0
     if redis.call('EXISTS', key) == 1 then
-      redis.call('INCRBY', key, actual - reserved)
+      local raw = redis.call('GET', key)
+      local state = {}
+      for tok in string.gmatch(raw or '', '[^,]+') do
+        state[#state + 1] = tok
+      end
+      local tokens = tonumber(state[1]) or 0
+      local last = tonumber(state[2]) or 0
+      local limit = tonumber(state[3]) or 0
+      local t = redis.call('TIME')
+      local nowMs = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+      local elapsed = nowMs - last
+      if elapsed < 0 then elapsed = 0 end
+      if limit > 0 then
+        tokens = tokens + elapsed * limit * 1000 / 60000
+        local cap = limit * 1000
+        if tokens > cap then tokens = cap end
+      end
+      tokens = math.floor(tokens)
+      tokens = tokens + (reserved - actual) * 1000
+      if limit > 0 then
+        local cap = limit * 1000
+        if tokens > cap then tokens = cap end
+      end
+      local ttlMs = redis.call('PTTL', key)
+      local value = tostring(tokens) .. ',' .. tostring(nowMs) .. ',' .. tostring(limit)
+      redis.call('SET', key, value)
+      if ttlMs > 0 then
+        redis.call('PEXPIRE', key, ttlMs)
+      end
     end
   end
 end
@@ -281,17 +372,17 @@ func (l *redisLimiter) Admit(ctx context.Context, req admissionRequest) (admissi
 		ttl = l.leaseTTL
 	}
 	// The input-token check needs no Redis state: it is a per-request bound.
-	if req.Limits.MaxInputTokens > 0 && req.InputTokens > req.Limits.MaxInputTokens {
-		return admissionDecision{
-			Allowed: false,
-			Code:    apierrors.CodeQuotaInputTokensExceeded,
-			Message: fmt.Sprintf("prompt exceeds the %d-token input limit", req.Limits.MaxInputTokens),
-		}, nil
+	if decision, denied := req.inputDenied(); denied {
+		return decision, nil
+	}
+	if !req.needsRedis() {
+		return admissionDecision{Allowed: true}, nil
 	}
 	concKeys, concLimits := req.concurrencyKeys()
-	tpmKeys, tpmLimits := req.tokenKeys(time.Now())
+	tpmKeys, tpmLimits := req.tokenKeys()
+	tokenTTL := int64(ttl.Seconds()) + tokenStateGraceSeconds
 	args := make([]any, 0, 8+len(concLimits)+2*len(tpmLimits)+2)
-	args = append(args, req.RequestID, time.Now().Unix(), int64(ttl.Seconds()),
+	args = append(args, req.RequestID, int64(ttl.Seconds()), tokenTTL,
 		len(concKeys), len(tpmKeys))
 	for _, v := range concLimits {
 		args = append(args, v)
@@ -310,7 +401,8 @@ func (l *redisLimiter) Admit(ctx context.Context, req admissionRequest) (admissi
 		_ = i
 	}
 	args = append(args, concCSV, strings.Join(tpmCSV, "|"))
-	keys := append(append(append([]string{}, concKeys...), tpmKeys...), limitKeyPrefix+"req:"+req.RequestID)
+	keys := append(append(append([]string{}, concKeys...), tpmKeys...),
+		req.limitKey("req:"+req.RequestID))
 	res, err := admitScript.Run(ctx, l.client, keys, args...).Int64Slice()
 	if err != nil {
 		return admissionDecision{}, err
@@ -319,31 +411,42 @@ func (l *redisLimiter) Admit(ctx context.Context, req admissionRequest) (admissi
 		return admissionDecision{Allowed: true}, nil
 	}
 	kind := int64(0)
+	retryAfter := int64(0)
 	if len(res) >= 3 {
 		kind = res[2]
+	}
+	if len(res) >= 4 {
+		retryAfter = res[3]
 	}
 	switch kind {
 	case 2:
 		return admissionDecision{
-			Allowed: false,
-			Code:    apierrors.CodeRateLimitExceeded,
-			Message: "token-per-minute limit exceeded",
+			Allowed:    false,
+			Code:       apierrors.CodeRateLimitExceeded,
+			Message:    "token-per-minute limit exceeded",
+			RetryAfter: retryAfter,
 		}, nil
 	default:
 		return admissionDecision{
-			Allowed: false,
-			Code:    apierrors.CodeQuotaConcurrencyExceeded,
-			Message: "concurrent request limit exceeded",
+			Allowed:    false,
+			Code:       apierrors.CodeQuotaConcurrencyExceeded,
+			Message:    "concurrent request limit exceeded",
+			RetryAfter: 1,
 		}, nil
 	}
 }
 
 // Settle releases the request's lease and reconciles its token reservation.
-func (l *redisLimiter) Settle(ctx context.Context, requestID string, actualTokens int64) error {
+func (l *redisLimiter) Settle(ctx context.Context, organizationID, requestID string, actualTokens int64) error {
 	if requestID == "" {
 		return nil
 	}
-	_, err := settleScript.Run(ctx, l.client, []string{limitKeyPrefix + "req:" + requestID},
+	tag := organizationID
+	if tag == "" {
+		tag = "global"
+	}
+	_, err := settleScript.Run(ctx, l.client,
+		[]string{limitKeyPrefix + "{" + tag + "}:req:" + requestID},
 		requestID, actualTokens).Result()
 	return err
 }
@@ -382,12 +485,12 @@ func (s *Service) adjudicate(ctx context.Context, req admissionRequest) (admissi
 // settleUsage is the usage-event half of admission. Best effort: the lease TTL
 // is the safety net, so a settlement failure is logged and never fails the
 // usage report.
-func (s *Service) settleUsage(ctx context.Context, requestID string, tokens int64) {
+func (s *Service) settleUsage(ctx context.Context, organizationID, requestID string, tokens int64) {
 	limiter, err := s.dataPlaneLimiter()
 	if err != nil || limiter == nil {
 		return
 	}
-	if err := limiter.Settle(ctx, requestID, tokens); err != nil {
+	if err := limiter.Settle(ctx, organizationID, requestID, tokens); err != nil {
 		logger.S().Warnw("auth: data-plane lease settlement failed", "request_id", requestID, "err", err)
 	}
 }

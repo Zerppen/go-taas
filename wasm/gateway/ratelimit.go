@@ -42,16 +42,17 @@ type rateLimitState struct {
 // rpm <= 0 means unlimited. The bucket holds at most one minute's worth of
 // requests, so a burst is absorbed but an idle key cannot bank credit
 // indefinitely — that is the difference between rate limiting and a quota.
-func allowRequest(state *rateLimitState, rpm int64, nowSeconds int64) (allowed bool, next *rateLimitState) {
+// retryAfter is the whole-second delay a 429 should advertise.
+func allowRequest(state *rateLimitState, rpm int64, nowSeconds int64) (allowed bool, next *rateLimitState, retryAfter int64) {
 	if rpm <= 0 {
-		return true, state
+		return true, state, 0
 	}
 	capacity := float64(rpm)
 	if state == nil {
 		// First request in this window: start with a full bucket, which
 		// matches nginx/Envoy burst semantics and avoids penalizing a cold
 		// key's very first call.
-		return true, &rateLimitState{tokens: capacity - 1, lastRefill: nowSeconds}
+		return true, &rateLimitState{tokens: capacity - 1, lastRefill: nowSeconds}, 0
 	}
 	elapsed := nowSeconds - state.lastRefill
 	if elapsed < 0 {
@@ -62,9 +63,17 @@ func allowRequest(state *rateLimitState, rpm int64, nowSeconds int64) (allowed b
 		tokens = capacity
 	}
 	if tokens < 1 {
-		return false, &rateLimitState{tokens: tokens, lastRefill: nowSeconds}
+		wait := (1 - tokens) * 60 / capacity
+		seconds := int64(wait)
+		if float64(seconds) < wait {
+			seconds++
+		}
+		if seconds < 1 {
+			seconds = 1
+		}
+		return false, &rateLimitState{tokens: tokens, lastRefill: nowSeconds}, seconds
 	}
-	return true, &rateLimitState{tokens: tokens - 1, lastRefill: nowSeconds}
+	return true, &rateLimitState{tokens: tokens - 1, lastRefill: nowSeconds}, 0
 }
 
 // encodeRateState serializes a bucket for shared data.

@@ -142,6 +142,9 @@ type GatewayVerifyResponse struct {
 	// taken from the caller: a reused client request id must not merge
 	// two in-flight leases or two metering vouchers.
 	AdmissionID string `json:"admission_id,omitempty"`
+	// RetryAfter is the number of seconds the plugin should advertise on a
+	// 429 response. Zero means the gateway picks its own value.
+	RetryAfter int64 `json:"retry_after,omitempty"`
 	// Reserve tells the gateway this verdict reserved the request's cost,
 	// so it must not be reused for another request: a cached copy would
 	// skip the reservation that makes the admission atomic.
