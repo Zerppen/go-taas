@@ -8,6 +8,8 @@
 | 相关文档 | [需求分析与 UI/UX 设计](../design/rate-limits-spend-limits.zh-cn.md) · [架构设计](../design/architecture.zh-cn.md) 第 2.1 节（`auth`）、第 2.6 节（`billing`）、第 3.3 节（推理网关的 API Key 认证链） · [API Key 生命周期管理](./api-key-management.zh-cn.md) — 被扩展的 `api_keys` 表与 `VerifyAPIKey` · [余额（预付费）与配额（后付费）账户模式](./balance-quota.zh-cn.md) — 被扩展的计费账户、`CheckFunds` 与 10502 · [用量仪表盘与按请求成本归属](./usage-dashboard.zh-cn.md) — 将展示消费上限进度的余额/配额组件 |
 | 状态 | 已实现 |
 
+> **实现更新：** 按 Key 的 RPM 仍由网关 Wasm 本地令牌桶近似执行（每个 worker 一份，跨 worker 不是强约束）；按 Key 的 TPM 现由 `auth` 在 Redis 准入中执行，是使用 Redis 服务器时间、60 秒补满当前限额并按实际用量结算的滚动令牌桶，不再使用固定自然分钟窗口。跨请求准入先于资金预占；Redis 准入失败 fail-closed；429 响应携带 `Retry-After`。网关为需要预留的请求使用 `auth` 生成的平台 admission id，不使用调用方 `x-request-id`。当前的分层、TPM 令牌桶与资源配额见 [服务配额管理](./service-quota-management.zh-cn.md)。
+
 ---
 
 ## 1. 概述与目标
