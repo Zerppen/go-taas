@@ -236,7 +236,7 @@ func (s *Service) requireTargetAdmin(ctx context.Context, targetType, targetID s
 	case JoinTargetOrganization:
 		return s.requireAdminOrOwner(ctx, targetID)
 	case JoinTargetProject:
-		return s.requireProjectAdmin(ctx, targetID)
+		return s.ensureProjectAdmin(ctx, targetID)
 	default:
 		return apierrors.New(apierrors.CodeTenancyInvalid)
 	}

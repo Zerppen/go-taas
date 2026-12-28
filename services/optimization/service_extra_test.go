@@ -26,10 +26,13 @@ func TestServiceRefreshOptimization(t *testing.T) {
 	exec(t, db, `CREATE TABLE models (id TEXT PRIMARY KEY, name TEXT)`)
 	exec(t, db, `CREATE TABLE model_authorizations (id TEXT PRIMARY KEY, model_id TEXT, organization_id TEXT, granted_by TEXT, created_at DATETIME)`)
 	exec(t, db, `CREATE TABLE organizations (id TEXT PRIMARY KEY, display_name TEXT)`)
+	exec(t, db, `CREATE TABLE projects (id TEXT PRIMARY KEY, display_name TEXT)`)
+	exec(t, db, `CREATE TABLE users (id TEXT PRIMARY KEY, display_name TEXT, username TEXT)`)
 	exec(t, db, `CREATE TABLE price_entries (id TEXT PRIMARY KEY, model_id TEXT, accelerator_type TEXT,
 		input_price_per_million REAL, output_price_per_million REAL, cached_price_per_million REAL,
 		currency TEXT, effective_from INTEGER, tiers_json TEXT, created_at DATETIME, updated_at DATETIME)`)
-	exec(t, db, `CREATE TABLE charge_records (id TEXT PRIMARY KEY, organization_id TEXT, api_key_id TEXT, model_id TEXT,
+	exec(t, db, `CREATE TABLE charge_records (id TEXT PRIMARY KEY, organization_id TEXT, api_key_id TEXT,
+		project_id TEXT, owner_user_id TEXT, model_id TEXT,
 		accelerator_type TEXT, period_start INTEGER, period_end INTEGER, prompt_tokens INTEGER, completion_tokens INTEGER,
 		cached_tokens INTEGER, reasoning_tokens INTEGER, request_count INTEGER, amount REAL, currency TEXT, price_id TEXT,
 		tier_index INTEGER, priced BOOLEAN, month_to_date_tokens INTEGER)`)

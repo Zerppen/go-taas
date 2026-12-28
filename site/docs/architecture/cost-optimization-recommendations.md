@@ -1,5 +1,8 @@
 # Cost Optimization Recommendations — Architecture and Detailed Design
 
+> **2026-12 update:** the admin worklist is scoped to the caller's organization (or one project when `project_id` is supplied), not the platform fleet; the platform console no longer links it. The user surface is scoped to the caller's own API keys. Recommendation rows carry `scope`, `project_id` and `owner_user_id`; the engine emits organization/project/user rollups and attributes key rows. See [Console Usage/Billing Consolidation](../design/console-billing-usage-consolidation.md).
+
+
 | Attribute | Content |
 | --- | --- |
 | Feature point | Cost optimization recommendations — a deterministic, rule-based engine inside a new `optimization` module that reads the platform's own settled usage, price and deployment data (configured observation window, default 30 days) and produces ranked, quantified, dismissible savings recommendations: R1 cheaper-model substitution (grant-aware, context-length-checked, saving floor), R2 batch migration (offline-shaped key traffic, 50% discount), R3 idle-service scale-to-zero (admin-only, idle GPU cost), R4 cache-hit improvement (low cache-hit rate on a caching-capable engine) — each with verifiable inputs/arithmetic, an estimated monthly saving, a savings basis and beneficiary, explicit assumptions, per-card arithmetic where applicable, a one-click acting-page link, and a dismiss/restore lifecycle with fingerprint persistence. Advice-only invariant: the engine never acts. Admin surface `/admin/optimization` + `/api/v1/admin/optimization/*`; end-user surface `/optimization` + `/api/v1/optimization/*` (R1/R2/R4 only, masked projection) (backlog row 50) |

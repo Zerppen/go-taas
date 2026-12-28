@@ -166,6 +166,8 @@ func TestEngineRunDeterminism(t *testing.T) {
 	exec(t, db, `INSERT INTO models (id, name) VALUES ('m-big', 'qwen-72b'), ('m-small', 'qwen-7b')`)
 	exec(t, db, `CREATE TABLE model_authorizations (id TEXT PRIMARY KEY, model_id TEXT, organization_id TEXT, granted_by TEXT, created_at DATETIME)`)
 	exec(t, db, `CREATE TABLE organizations (id TEXT PRIMARY KEY, display_name TEXT)`)
+	exec(t, db, `CREATE TABLE projects (id TEXT PRIMARY KEY, display_name TEXT)`)
+	exec(t, db, `CREATE TABLE users (id TEXT PRIMARY KEY, display_name TEXT, username TEXT)`)
 	exec(t, db, `INSERT INTO organizations (id, display_name) VALUES ('org-1', 'Acme')`)
 	exec(t, db, `CREATE TABLE price_entries (id TEXT PRIMARY KEY, model_id TEXT, accelerator_type TEXT,
 		input_price_per_million REAL, output_price_per_million REAL, cached_price_per_million REAL,
@@ -175,7 +177,8 @@ func TestEngineRunDeterminism(t *testing.T) {
 		VALUES ('p1', 'm-big', 'default', 20, 60, 2, 'CNY', ?, '[]')`, now-86400)
 	exec(t, db, `INSERT INTO price_entries (id, model_id, accelerator_type, input_price_per_million, output_price_per_million, cached_price_per_million, currency, effective_from, tiers_json)
 		VALUES ('p2', 'm-small', 'default', 2, 6, 0.2, 'CNY', ?, '[]')`, now-86400)
-	exec(t, db, `CREATE TABLE charge_records (id TEXT PRIMARY KEY, organization_id TEXT, api_key_id TEXT, model_id TEXT,
+	exec(t, db, `CREATE TABLE charge_records (id TEXT PRIMARY KEY, organization_id TEXT, api_key_id TEXT,
+		project_id TEXT, owner_user_id TEXT, model_id TEXT,
 		accelerator_type TEXT, period_start INTEGER, period_end INTEGER, prompt_tokens INTEGER, completion_tokens INTEGER,
 		cached_tokens INTEGER, reasoning_tokens INTEGER, request_count INTEGER, amount REAL, currency TEXT, price_id TEXT,
 		tier_index INTEGER, priced BOOLEAN, month_to_date_tokens INTEGER)`)

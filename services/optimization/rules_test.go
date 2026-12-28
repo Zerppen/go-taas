@@ -28,10 +28,13 @@ func newRulesDB(t *testing.T) *gorm.DB {
 	exec(t, db, `CREATE TABLE models (id TEXT PRIMARY KEY, name TEXT)`)
 	exec(t, db, `CREATE TABLE model_authorizations (id TEXT PRIMARY KEY, model_id TEXT, organization_id TEXT, granted_by TEXT, created_at DATETIME)`)
 	exec(t, db, `CREATE TABLE organizations (id TEXT PRIMARY KEY, display_name TEXT)`)
+	exec(t, db, `CREATE TABLE projects (id TEXT PRIMARY KEY, display_name TEXT)`)
+	exec(t, db, `CREATE TABLE users (id TEXT PRIMARY KEY, display_name TEXT, username TEXT)`)
 	exec(t, db, `CREATE TABLE price_entries (id TEXT PRIMARY KEY, model_id TEXT, accelerator_type TEXT,
 		input_price_per_million REAL, output_price_per_million REAL, cached_price_per_million REAL,
 		currency TEXT, effective_from INTEGER, tiers_json TEXT, created_at DATETIME, updated_at DATETIME)`)
-	exec(t, db, `CREATE TABLE charge_records (id TEXT PRIMARY KEY, organization_id TEXT, api_key_id TEXT, model_id TEXT,
+	exec(t, db, `CREATE TABLE charge_records (id TEXT PRIMARY KEY, organization_id TEXT, api_key_id TEXT,
+		project_id TEXT, owner_user_id TEXT, model_id TEXT,
 		accelerator_type TEXT, period_start INTEGER, period_end INTEGER, prompt_tokens INTEGER, completion_tokens INTEGER,
 		cached_tokens INTEGER, reasoning_tokens INTEGER, request_count INTEGER, amount REAL, currency TEXT, price_id TEXT,
 		tier_index INTEGER, priced BOOLEAN, month_to_date_tokens INTEGER)`)
@@ -199,6 +202,54 @@ func TestRuleCacheEmitsForLowHitRate(t *testing.T) {
 	// saving = 0.5 x 2M uncached / 1e6 x (20 - 2) = 18.
 	assert.InDelta(t, 18.0, row.EstimatedMonthlySaving, 0.01)
 	assert.Contains(t, row.Arithmetic, "0.50 x 2M uncached prompt x ¥18.00 discount = CNY 18.00/month")
+}
+
+// TestRuleCacheEmitsScopedLevels covers the level rollup: a charge row
+// attributed to a project and a user yields the organization, project
+// and user recommendations, each with its own target identity.
+func TestRuleCacheEmitsScopedLevels(t *testing.T) {
+	db := newRulesDB(t)
+	seedRulesCommon(t, db)
+	exec(t, db, `INSERT INTO projects (id, display_name) VALUES ('proj-1', 'Project One')`)
+	exec(t, db, `INSERT INTO users (id, display_name, username) VALUES ('user-1', 'Alice', 'alice')`)
+	now := time.Now().UTC()
+	exec(t, db, `INSERT INTO images (id, name, tag, accelerator, engine) VALUES ('img-1', 'vllm', 'latest', 'npu', 'vllm')`)
+	exec(t, db, `INSERT INTO inference_services (id, organization_id, name, model_id, image_id, replicas, accelerator_type, state, autoscaling)
+		VALUES ('svc-1', 'org-1', 'prod', 'm-big', 'img-1', 1, 'a800', 'running', '{}')`)
+	exec(t, db, `INSERT INTO charge_records (id, organization_id, api_key_id, project_id, owner_user_id, model_id, accelerator_type, period_start, period_end,
+		prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, request_count, amount, currency, price_id, tier_index, priced, month_to_date_tokens)
+		VALUES ('c1', 'org-1', 'key-1', 'proj-1', 'user-1', 'm-big', 'default', ?, ?, 2000000, 0, 0, 0, 1000, 40, 'CNY', 'p1', -1, 1, 0)`,
+		now.AddDate(0, 0, -1).Unix(), now.Unix())
+
+	cfg := config.OptimizationConfig{
+		WindowDays: 30, TopNPerOrg: 50, Currency: "CNY",
+		R4:                 config.OptimizationR4Config{MinPromptTokens: 1000000, MaxCacheHitRate: 0.05, DefaultHitAssumption: 0.5},
+		PrefixCacheEngines: []string{"vllm"},
+	}
+	engine := NewEngine(db, cfg, nil)
+	_, err := engine.Run(context.Background(), TriggerAdmin)
+	require.NoError(t, err)
+
+	repo := NewRepository(db)
+	rows, _, err := repo.List(context.Background(), Filter{Rule: RuleCache}, SurfaceAdmin, "")
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	byScope := map[string]Recommendation{}
+	for i := range rows {
+		byScope[rows[i].Recommendation.Scope] = rows[i].Recommendation
+	}
+	require.Contains(t, byScope, ScopeOrganization)
+	require.Contains(t, byScope, ScopeProject)
+	require.Contains(t, byScope, ScopeUser)
+	assert.Equal(t, "org-1/m-big", byScope[ScopeOrganization].TargetID)
+	assert.Equal(t, "org-1/proj-1/m-big", byScope[ScopeProject].TargetID)
+	assert.Equal(t, "org-1/user-1/m-big", byScope[ScopeUser].TargetID)
+	assert.Equal(t, "proj-1", byScope[ScopeProject].ProjectID)
+	assert.Equal(t, "user-1", byScope[ScopeUser].OwnerUserID)
+	assert.Equal(t, "Project One / qwen-72b", byScope[ScopeProject].TargetDisplay)
+	assert.Equal(t, "Alice / qwen-72b", byScope[ScopeUser].TargetDisplay)
+	assert.InDelta(t, 18.0, byScope[ScopeProject].EstimatedMonthlySaving, 0.01)
+	assert.InDelta(t, 18.0, byScope[ScopeUser].EstimatedMonthlySaving, 0.01)
 }
 
 // TestRuleSubstitutionSkipsUngranted covers R1's grant gate: a

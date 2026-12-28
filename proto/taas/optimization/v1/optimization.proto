@@ -10,25 +10,29 @@ option go_package = "github.com/go-taas/go-taas/proto/taas/optimization/v1;optim
 // OptimizationService serves the cost-optimization worklist (feature
 // #50): the rule engine's snapshot (overview + ranked recommendations),
 // the dismiss/restore lifecycle and the refresh trigger. Admin-surface
-// RPCs are served under /api/v1/admin/optimization; user-surface RPCs
-// under /api/v1/optimization (org-scoped, masked: R1/R2/R4 only).
+// RPCs are served under /api/v1/admin/optimization and are scoped to the
+// caller's organization (or one project when project_id is supplied);
+// user-surface RPCs under /api/v1/optimization are scoped to the caller's
+// own API keys (masked: R1/R2/R4 only).
 service OptimizationService {
-  // GetOptimizationOverview returns the fleet summary cards: total
-  // estimated monthly saving (active), count by rule, dismissed count,
-  // last refresh time and the top org by estimated saving.
+  // GetOptimizationOverview returns the summary cards for the caller's
+  // organization, or for one project when project_id is supplied:
+  // total estimated monthly saving (active), count by rule, dismissed
+  // count and last refresh time.
   rpc GetOptimizationOverview(GetOptimizationOverviewRequest) returns (GetOptimizationOverviewResponse) {
     option (google.api.http) = {get: "/api/v1/admin/optimization"};
   }
 
-  // ListOptimizationRecommendations returns the ranked recommendations
-  // with pagination and rule/status/org/model/min-saving filters.
+  // ListOptimizationRecommendations returns the caller's ranked
+  // recommendations with pagination and rule/status/model/min-saving
+  // filters; project_id narrows the view to one project.
   rpc ListOptimizationRecommendations(ListOptimizationRecommendationsRequest) returns (ListOptimizationRecommendationsResponse) {
     option (google.api.http) = {get: "/api/v1/admin/optimization/recommendations"};
   }
 
-  // GetOptimizationRecommendation returns one recommendation with its
-  // full inputs, arithmetic, alternatives and dismiss state. Unknown
-  // id -> 13201.
+  // GetOptimizationRecommendation returns one in-scope recommendation
+  // with its full inputs, arithmetic, alternatives and dismiss state.
+  // An unknown or out-of-scope id -> 13201.
   rpc GetOptimizationRecommendation(GetOptimizationRecommendationRequest) returns (GetOptimizationRecommendationResponse) {
     option (google.api.http) = {get: "/api/v1/admin/optimization/recommendations/{recommendation_id}"};
   }
@@ -61,20 +65,21 @@ service OptimizationService {
     };
   }
 
-  // GetMyOptimization returns the caller org's own summary and ranked
-  // active recommendations (R1/R2/R4 only, masked projection).
+  // GetMyOptimization returns the caller's own summary and ranked active
+  // recommendations attributed to their API keys (R1/R2/R4 only, masked
+  // projection).
   rpc GetMyOptimization(GetMyOptimizationRequest) returns (GetMyOptimizationResponse) {
     option (google.api.http) = {get: "/api/v1/optimization"};
   }
 
-  // ListMyOptimizationRecommendations returns the caller org's own
-  // ranked recommendations with rule/status/min-saving filters.
+  // ListMyOptimizationRecommendations returns the caller's own ranked
+  // recommendations with rule/status/min-saving filters.
   rpc ListMyOptimizationRecommendations(ListMyOptimizationRecommendationsRequest) returns (ListMyOptimizationRecommendationsResponse) {
     option (google.api.http) = {get: "/api/v1/optimization/recommendations"};
   }
 
-  // GetMyOptimizationRecommendation returns one of the caller org's
-  // recommendations (another org's id -> 13201).
+  // GetMyOptimizationRecommendation returns one of the caller's own
+  // recommendations (another user's or org's id -> 13201).
   rpc GetMyOptimizationRecommendation(GetMyOptimizationRecommendationRequest) returns (GetMyOptimizationRecommendationResponse) {
     option (google.api.http) = {get: "/api/v1/optimization/recommendations/{recommendation_id}"};
   }
@@ -176,7 +181,11 @@ message OptimizationOverview {
   string platform_estimated_monthly_saving = 11;
 }
 
-message GetOptimizationOverviewRequest {}
+message GetOptimizationOverviewRequest {
+  // project_id narrows the view to one project of the caller's
+  // organization. Empty = organization scope.
+  string project_id = 1;
+}
 
 message GetOptimizationOverviewResponse {
   taas.common.v1.Response response = 1;
@@ -190,6 +199,9 @@ message ListOptimizationRecommendationsRequest {
   string organization_id = 4; // empty = all orgs (admin filter)
   string model_id = 5; // empty = all models (admin filter)
   string min_saving = 6; // decimal string, empty = no floor
+  // project_id narrows the view to one project of the caller's
+  // organization. Empty = organization scope.
+  string project_id = 7;
 }
 
 message ListOptimizationRecommendationsResponse {
@@ -200,6 +212,9 @@ message ListOptimizationRecommendationsResponse {
 
 message GetOptimizationRecommendationRequest {
   string recommendation_id = 1;
+  // project_id selects the project-surface projection and scope check.
+  // Empty = organization surface.
+  string project_id = 2;
 }
 
 message GetOptimizationRecommendationResponse {
@@ -211,6 +226,9 @@ message DismissRecommendationRequest {
   string recommendation_id = 1;
   string reason = 2; // not_applicable | planned | other
   string note = 3; // required for other, max 256 chars
+  // project_id selects the project-surface dismissal. Empty =
+  // organization surface.
+  string project_id = 4;
 }
 
 message DismissRecommendationResponse {
@@ -220,6 +238,9 @@ message DismissRecommendationResponse {
 
 message RestoreRecommendationRequest {
   string recommendation_id = 1;
+  // project_id selects the project-surface restoration. Empty =
+  // organization surface.
+  string project_id = 2;
 }
 
 message RestoreRecommendationResponse {
@@ -234,7 +255,7 @@ message RefreshOptimizationResponse {
   OptimizationOverview overview = 2; // the new summary
 }
 
-// ---- user surface (org-scoped, masked: R1/R2/R4 only) ----
+// ---- user surface (caller's own API keys, masked: R1/R2/R4 only) ----
 
 message GetMyOptimizationRequest {}
 

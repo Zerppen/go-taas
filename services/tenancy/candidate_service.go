@@ -132,7 +132,7 @@ func (s *Service) ListProjectMemberCandidates(ctx context.Context, req *tenancyv
 // owning organization) and returns the project, so a candidate list never
 // leaks the organization's roster to someone who cannot administer it.
 func (s *Service) projectForRoster(ctx context.Context, projectID string) (*Project, error) {
-	if err := s.requireProjectAdmin(ctx, projectID); err != nil {
+	if err := s.ensureProjectAdmin(ctx, projectID); err != nil {
 		return nil, err
 	}
 	repo, err := s.repository()

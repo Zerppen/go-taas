@@ -40,6 +40,22 @@ func (r fakeAuditRecorder) Record(_ context.Context, ev *auditapi.AuditEvent) {
 	*r.events = append(*r.events, ev)
 }
 
+// fakeProjectChecker authorizes a fixed set of projects.
+type fakeProjectChecker struct {
+	allowed map[string]bool
+	err     error
+}
+
+func (c fakeProjectChecker) RequireProjectAdmin(_ context.Context, projectID string) error {
+	if c.err != nil {
+		return c.err
+	}
+	if c.allowed[projectID] {
+		return nil
+	}
+	return apierrors.New(apierrors.CodeForbidden)
+}
+
 // newTestDB opens a fresh in-memory SQLite database with the three
 // optimization tables.
 func newTestDB(t *testing.T) *gorm.DB {
@@ -93,6 +109,37 @@ func seedRecommendation(t *testing.T, db *gorm.DB, rule, orgID, suggestion strin
 	return row
 }
 
+// seedScopedRec inserts one row at an explicit level for the scoping
+// tests. The id keeps the recommendation identity unique per fixture.
+func seedScopedRec(t *testing.T, db *gorm.DB, id, rule, orgID, scope, projectID, ownerID string, saving float64) *Recommendation {
+	t.Helper()
+	row := &Recommendation{
+		ID:                     id,
+		Fingerprint:            Fingerprint(rule, TargetOrgModel, id, id),
+		Rule:                   rule,
+		TargetType:             TargetOrgModel,
+		TargetID:               id,
+		TargetDisplay:          id,
+		OrganizationID:         orgID,
+		ProjectID:              projectID,
+		OwnerUserID:            ownerID,
+		Scope:                  scope,
+		ModelID:                "model-1",
+		Suggestion:             id,
+		EstimatedMonthlySaving: saving,
+		Currency:               "CNY",
+		Inputs:                 []byte(`{}`),
+		Arithmetic:             "a - b = c",
+		Alternatives:           []byte(`[]`),
+		ActingPageAdmin:        []byte(`{"route":"/admin/pricing","label":"View pricing"}`),
+		ActingPageUser:         []byte(`{"route":"/pricing","label":"View pricing"}`),
+		FirstSeenAt:            time.Now().UTC().Add(-time.Hour),
+		LastComputedAt:         time.Now().UTC(),
+	}
+	require.NoError(t, db.Create(row).Error)
+	return row
+}
+
 // TestFingerprintStability covers the identity derivation (D4): stable
 // for the same inputs, different for any changed component, and the
 // saving does not participate.
@@ -118,13 +165,14 @@ func TestAdminListAndDetail(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Ranked by saving DESC.
+	// Ranked by saving DESC. The admin surface is scoped to org-1, so
+	// the org-2 fixture is not in this view.
 	resp, err := svc.ListOptimizationRecommendations(ctx, &optimizationv1.ListOptimizationRecommendationsRequest{})
 	require.NoError(t, err)
-	require.Len(t, resp.GetRecommendations(), 3)
-	assert.Equal(t, "900.00", resp.GetRecommendations()[0].GetEstimatedMonthlySaving())
-	assert.Equal(t, "500.00", resp.GetRecommendations()[1].GetEstimatedMonthlySaving())
-	assert.Equal(t, int64(3), resp.GetPageMeta().GetTotal())
+	require.Len(t, resp.GetRecommendations(), 2)
+	assert.Equal(t, "500.00", resp.GetRecommendations()[0].GetEstimatedMonthlySaving())
+	assert.Equal(t, "200.00", resp.GetRecommendations()[1].GetEstimatedMonthlySaving())
+	assert.Equal(t, int64(2), resp.GetPageMeta().GetTotal())
 
 	// Rule filter.
 	resp, err = svc.ListOptimizationRecommendations(ctx, &optimizationv1.ListOptimizationRecommendationsRequest{Rule: RuleCache})
@@ -132,13 +180,12 @@ func TestAdminListAndDetail(t *testing.T) {
 	require.Len(t, resp.GetRecommendations(), 1)
 	assert.Equal(t, RuleCache, resp.GetRecommendations()[0].GetRule())
 
-	// Org filter.
-	resp, err = svc.ListOptimizationRecommendations(ctx, &optimizationv1.ListOptimizationRecommendationsRequest{OrganizationId: "org-2"})
-	require.NoError(t, err)
-	require.Len(t, resp.GetRecommendations(), 1)
+	// Another organization is outside the caller's admin scope.
+	_, err = svc.ListOptimizationRecommendations(ctx, &optimizationv1.ListOptimizationRecommendationsRequest{OrganizationId: "org-2"})
+	assert.Equal(t, apierrors.CodeForbidden, apierrors.CodeOf(err))
 
 	// Min-saving filter.
-	resp, err = svc.ListOptimizationRecommendations(ctx, &optimizationv1.ListOptimizationRecommendationsRequest{MinSaving: "600"})
+	resp, err = svc.ListOptimizationRecommendations(ctx, &optimizationv1.ListOptimizationRecommendationsRequest{MinSaving: "300"})
 	require.NoError(t, err)
 	require.Len(t, resp.GetRecommendations(), 1)
 
@@ -230,7 +277,13 @@ func TestUserSurfaceMasking(t *testing.T) {
 	svc := newSvc(t)
 	db := svc.repo.db(context.Background())
 	own := seedRecommendation(t, db, RuleSubstitution, "org-1", "switch to b", 500)
-	seedRecommendation(t, db, RuleCache, "org-1", "cache prompts", 200)
+	own.OwnerUserID, own.Scope = "admin-1", ScopeKey
+	require.NoError(t, db.Save(own).Error)
+	cacheRow := seedRecommendation(t, db, RuleCache, "org-1", "cache prompts", 200)
+	cacheRow.OwnerUserID, cacheRow.Scope = "admin-1", ScopeUser
+	require.NoError(t, db.Save(cacheRow).Error)
+	// Same organization, different owner: still outside the caller's scope.
+	seedScopedRec(t, db, "rec-other-user", RuleCache, "org-1", ScopeUser, "", "user-2", 250)
 	foreign := seedRecommendation(t, db, RuleSubstitution, "org-2", "switch to c", 900)
 	// An R3 row on the caller's own org: excluded from the user surface.
 	r3 := &Recommendation{
@@ -298,6 +351,59 @@ func TestUserSurfaceMasking(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// TestProjectAdminScoping covers the project console: only project-level
+// and project-attributed key rows are visible, other levels stay hidden,
+// and the project surface keeps its own dismissal state.
+func TestProjectAdminScoping(t *testing.T) {
+	svc := newSvc(t)
+	db := svc.repo.db(context.Background())
+	require.NoError(t, db.Exec("CREATE TABLE projects (id TEXT PRIMARY KEY, organization_id TEXT, display_name TEXT)").Error)
+	require.NoError(t, db.Exec("INSERT INTO projects (id, organization_id, display_name) VALUES ('proj-1', 'org-1', 'Project One')").Error)
+	svc.SetProjectAdminChecker(fakeProjectChecker{allowed: map[string]bool{"proj-1": true}})
+
+	seedScopedRec(t, db, "org-rec", RuleCache, "org-1", ScopeOrganization, "", "", 100)
+	seedScopedRec(t, db, "project-rec", RuleSubstitution, "org-1", ScopeProject, "proj-1", "", 300)
+	seedScopedRec(t, db, "user-rec", RuleCache, "org-1", ScopeUser, "", "user-1", 400)
+	seedScopedRec(t, db, "key-rec", RuleBatch, "org-1", ScopeKey, "proj-1", "user-1", 200)
+	seedScopedRec(t, db, "service-rec", RuleIdleService, "org-1", ScopeService, "", "", 500)
+
+	ctx := context.Background()
+	ov, err := svc.GetOptimizationOverview(ctx, &optimizationv1.GetOptimizationOverviewRequest{ProjectId: "proj-1"})
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), ov.GetOverview().GetActiveCount())
+	assert.Equal(t, "500.00", ov.GetOverview().GetTotalEstimatedMonthlySaving())
+
+	list, err := svc.ListOptimizationRecommendations(ctx, &optimizationv1.ListOptimizationRecommendationsRequest{ProjectId: "proj-1"})
+	require.NoError(t, err)
+	require.Len(t, list.GetRecommendations(), 2)
+	assert.Equal(t, "project-rec", list.GetRecommendations()[0].GetTargetId())
+
+	// Another level's row is not visible through the project surface.
+	_, err = svc.GetOptimizationRecommendation(ctx, &optimizationv1.GetOptimizationRecommendationRequest{RecommendationId: "org-rec", ProjectId: "proj-1"})
+	assert.Equal(t, apierrors.CodeRecommendationNotFound, apierrors.CodeOf(err))
+	// The project-level row is not an organization-surface row.
+	_, err = svc.GetOptimizationRecommendation(ctx, &optimizationv1.GetOptimizationRecommendationRequest{RecommendationId: "project-rec"})
+	assert.Equal(t, apierrors.CodeRecommendationNotFound, apierrors.CodeOf(err))
+
+	// A dismissal on the project surface does not dismiss the same key
+	// row on the organization surface.
+	_, err = svc.DismissRecommendation(ctx, &optimizationv1.DismissRecommendationRequest{
+		RecommendationId: "key-rec", Reason: ReasonPlanned, ProjectId: "proj-1",
+	})
+	require.NoError(t, err)
+	projectView, err := svc.GetOptimizationRecommendation(ctx, &optimizationv1.GetOptimizationRecommendationRequest{RecommendationId: "key-rec", ProjectId: "proj-1"})
+	require.NoError(t, err)
+	assert.Equal(t, StatusDismissed, projectView.GetRecommendation().GetStatus())
+	orgView, err := svc.GetOptimizationRecommendation(ctx, &optimizationv1.GetOptimizationRecommendationRequest{RecommendationId: "key-rec"})
+	require.NoError(t, err)
+	assert.Equal(t, StatusActive, orgView.GetRecommendation().GetStatus())
+
+	// A project the caller does not administer is forbidden.
+	svc.SetProjectAdminChecker(fakeProjectChecker{allowed: map[string]bool{}})
+	_, err = svc.GetOptimizationOverview(ctx, &optimizationv1.GetOptimizationOverviewRequest{ProjectId: "proj-1"})
+	assert.Equal(t, apierrors.CodeForbidden, apierrors.CodeOf(err))
+}
+
 // TestOverview covers the summary aggregates (FR2.2).
 func TestOverview(t *testing.T) {
 	svc := newSvc(t)
@@ -310,18 +416,17 @@ func TestOverview(t *testing.T) {
 	resp, err := svc.GetOptimizationOverview(ctx, &optimizationv1.GetOptimizationOverviewRequest{})
 	require.NoError(t, err)
 	ov := resp.GetOverview()
-	assert.Equal(t, "1600.00", ov.GetTotalEstimatedMonthlySaving())
-	assert.Equal(t, int64(3), ov.GetActiveCount())
+	assert.Equal(t, "700.00", ov.GetTotalEstimatedMonthlySaving())
+	assert.Equal(t, int64(2), ov.GetActiveCount())
 	assert.Equal(t, int64(0), ov.GetDismissedCount())
-	// Top org by summed saving.
-	assert.Equal(t, "org-2", ov.GetTopOrganizationId())
-	assert.Equal(t, "900.00", ov.GetTopOrganizationSaving())
+	// The organization view has no fleet-level top organization.
+	assert.Empty(t, ov.GetTopOrganizationId())
 	// count_by_rule carries the grouped counts.
 	byRule := map[string]int64{}
 	for _, rc := range ov.GetCountByRule() {
 		byRule[rc.GetRule()] = rc.GetCount()
 	}
-	assert.Equal(t, int64(2), byRule[RuleSubstitution])
+	assert.Equal(t, int64(1), byRule[RuleSubstitution])
 	assert.Equal(t, int64(1), byRule[RuleCache])
 
 	// A successful run row sets last_refresh_at.
