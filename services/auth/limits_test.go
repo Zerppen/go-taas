@@ -244,10 +244,11 @@ func TestSettleUnknownRequestIsNoop(t *testing.T) {
 
 // fakeLimiter records admissions and decides by a fixed answer.
 type fakeLimiter struct {
-	decision admissionDecision
-	err      error
-	requests []admissionRequest
-	settled  []string
+	decision  admissionDecision
+	err       error
+	settleErr error
+	requests  []admissionRequest
+	settled   []string
 }
 
 func (f *fakeLimiter) Admit(_ context.Context, req admissionRequest) (admissionDecision, error) {
@@ -257,7 +258,7 @@ func (f *fakeLimiter) Admit(_ context.Context, req admissionRequest) (admissionD
 
 func (f *fakeLimiter) Settle(_ context.Context, _, requestID string, _ int64) error {
 	f.settled = append(f.settled, requestID)
-	return nil
+	return f.settleErr
 }
 
 // fakeLimitsResolver returns fixed per-tier limits.
@@ -329,6 +330,47 @@ func TestVerifyGatewayKeyAdmission(t *testing.T) {
 // outlive the longest data-plane request (route timeout 600s).
 func TestDataPlaneLeaseTTL(t *testing.T) {
 	assert.Greater(t, defaultLeaseTTL, 600*time.Second)
+}
+
+// The lazy limiter seam must fail closed when the shared Redis component is
+// missing or exposes an unexpected handle type.
+func TestDataPlaneLimiterRequiresAWaitableRedisHandle(t *testing.T) {
+	_, err := (&Service{}).dataPlaneLimiter()
+	require.Error(t, err)
+
+	svc := &Service{components: &fakeComponents{
+		redis: fakeRedisComponent{client: "not-a-redis-client"},
+	}}
+	_, err = svc.dataPlaneLimiter()
+	require.Error(t, err)
+}
+
+func TestNewRequestIDIsOpaqueHex(t *testing.T) {
+	id := newRequestID()
+	assert.Len(t, id, 32)
+	assert.NotEmpty(t, id)
+}
+
+// Settlement failures are logged and never fail the usage report.
+func TestSettleUsageFailureIsBestEffort(_ *testing.T) {
+	svc := &Service{}
+	svc.SetDataPlaneLimiter(&fakeLimiter{settleErr: errors.New("redis down")})
+	svc.settleUsage(context.Background(), "org-a", "req-1", 10)
+}
+
+func TestQuotaFallbackExpires(t *testing.T) {
+	var cache quotaFallbackCache
+	cache.set("org|proj|user", hotPathLimits{MaxConcurrentRequests: 5})
+	_, ok := cache.get("org|proj|user")
+	require.True(t, ok)
+
+	cache.mu.Lock()
+	entry := cache.entries["org|proj|user"]
+	entry.expiresAt = time.Now().Add(-time.Second)
+	cache.entries["org|proj|user"] = entry
+	cache.mu.Unlock()
+	_, ok = cache.get("org|proj|user")
+	assert.False(t, ok, "an expired last-known quota must not be used")
 }
 
 // A lower personal concurrency limit must only constrain that person's own

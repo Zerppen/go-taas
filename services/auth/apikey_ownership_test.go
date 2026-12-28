@@ -245,6 +245,28 @@ func TestUpdateAPIKeyOwnershipTransfersWithinOrganization(t *testing.T) {
 	assert.Empty(t, resp.GetKey().GetOwnerUserId())
 }
 
+func TestValidateActiveAPIKeyAndModelScope(t *testing.T) {
+	env := newTestService(t)
+	ctx := orgCtx("org-a")
+	created, err := env.svc.CreateAPIKey(ctx, &authv1.CreateAPIKeyRequest{Name: "k"})
+	require.NoError(t, err)
+
+	require.NoError(t, env.svc.ValidateActiveAPIKey(ctx, "org-a", created.GetKeyId()))
+	require.Error(t, env.svc.ValidateActiveAPIKey(ctx, "org-b", created.GetKeyId()),
+		"another organization must not validate the key")
+	require.Error(t, env.svc.ValidateActiveAPIKey(ctx, "org-a", "missing"))
+
+	models, err := env.svc.APIKeyModels(ctx, created.GetKeyId())
+	require.NoError(t, err)
+	assert.Empty(t, models)
+	models, err = env.svc.APIKeyModels(ctx, "")
+	require.NoError(t, err)
+	assert.Nil(t, models)
+	models, err = env.svc.APIKeyModels(ctx, "missing")
+	require.NoError(t, err)
+	assert.Nil(t, models)
+}
+
 func TestListAPIKeysScopeFilters(t *testing.T) {
 	env := newTestService(t)
 	ctx := orgCtx("org-a")
