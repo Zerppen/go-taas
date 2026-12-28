@@ -1,3 +1,12 @@
+# [1.153.0](https://github.com/go-taas/go-taas/compare/v1.152.0...v1.153.0) (2026-12-28)
+
+
+### Features
+
+* **billing:** provision default accounts for new organizations ([71eee7b](https://github.com/go-taas/go-taas/commit/71eee7bac180dddb41527107bcb94b02cc2e5a16))
+* **console:** consolidate usage and billing surfaces ([994d533](https://github.com/go-taas/go-taas/commit/994d533e6c9c1860f182db57807aaed98c7e4935))
+* **optimization:** scope recommendations by console level ([10b2a5b](https://github.com/go-taas/go-taas/commit/10b2a5b50324ebce712a4bd8cdd545321a7722fa))
+
 # [1.152.0](https://github.com/go-taas/go-taas/compare/v1.151.4...v1.152.0) (2026-12-28)
 
 
