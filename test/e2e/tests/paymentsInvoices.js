@@ -14,8 +14,8 @@
 
 // Feature-14 (payments, invoices & auto-recharge) e2e suite, run against
 // the compose stack gateway. Covers the console acceptance criteria of
-// docs/design/payments-invoices-auto-recharge.md (AC7-AC8). The
-// payment-intent API flow (AC1-AC3) is covered by the unit and FVT
+// docs/design/payments-invoices-auto-recharge.md (AC7-AC8, AC14-AC15).
+// The payment-intent API flow (AC1-AC3) is covered by the unit and FVT
 // suites.
 
 const api = require('../page-objects/api.js');
@@ -41,7 +41,8 @@ module.exports = {
     api.request(browser, {
       method: 'GET',
       path: '/api/v1/admin/billing/payment-channels?page.limit=5',
-      org: browser.globals.orgA
+      org: browser.globals.orgA,
+      sessionRealm: 'admin'
     }, (res) => {
       const body = api.assertOk(browser, res, 'AC1: payment channels reachable');
       browser.assert.ok(Array.isArray(body.channels), 'AC1: channels list returned');
@@ -58,5 +59,67 @@ module.exports = {
     browser.execute(`localStorage.setItem('go-taas.org-id', '${browser.globals.orgA}')`);
     browser.url(browser.globals.baseUrl + '/admin/billing/invoices');
     browser.waitForElementPresent('[data-testid="invoices-table"], [data-testid="invoices-empty"]', 15000, 'AC8: invoices page renders');
+  },
+
+  'AC14: a real Stripe payment channel can be registered': function (browser) {
+    const channelId = `stripe-e2e-${browser.globals.runId}-${browser.globals.testSeq}`;
+    api.request(browser, {
+      method: 'POST',
+      path: '/api/v1/admin/billing/payment-channels',
+      org: browser.globals.orgA,
+      sessionRealm: 'admin',
+      body: {
+        channelId,
+        type: 'stripe',
+        displayName: 'Stripe e2e',
+        stripe: {
+          secretKey: 'sk_test_e2e_placeholder',
+          webhookSecret: 'whsec_e2e_placeholder',
+          successUrl: 'http://localhost:9091/admin/billing/payments?checkout=success&session_id={CHECKOUT_SESSION_ID}',
+          cancelUrl: 'http://localhost:9091/admin/billing/payments?checkout=cancel'
+        }
+      }
+    }, (res) => {
+      const body = api.assertOk(browser, res, 'AC14: Stripe channel registered');
+      const channel = body.channel || {};
+      browser.assert.equal(channel.type, 'stripe', 'AC14: channel type is stripe');
+      browser.assert.equal(
+        channel.webhookPath,
+        `/api/v1/billing/payment-callbacks/${channelId}`,
+        'AC14: callback path returned'
+      );
+      api.request(browser, {
+        method: 'POST',
+        path: `/api/v1/admin/billing/payment-channels/${channelId}:disable`,
+        org: browser.globals.orgA,
+        sessionRealm: 'admin',
+        body: {}
+      }, (disableRes) => {
+        api.assertOk(browser, disableRes, 'AC14: Stripe channel disabled after test');
+      });
+    });
+  },
+
+  'AC15: Stripe channel dialog exposes the provider fields': function (browser) {
+    browser.execute(`localStorage.setItem('go-taas.org-id', '${browser.globals.orgA}')`);
+    browser.url(browser.globals.baseUrl + '/admin/billing/payments');
+    browser.waitForElementPresent('[data-testid="payment-channel-create-open"]', 15000, 'AC15: add channel button');
+    browser.click('[data-testid="payment-channel-create-open"]');
+    browser.waitForElementPresent('[data-testid="payment-channel-type"]', 15000, 'AC15: channel type select');
+    browser.execute(function () {
+      const el = document.querySelector('[data-testid="payment-channel-type"]');
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
+      setter.call(el, 'stripe');
+      el.dispatchEvent(new Event('change', {bubbles: true}));
+    });
+    browser.waitForElementPresent('[data-testid="payment-stripe-secret-key"]', 10000, 'AC15: Stripe secret key field');
+    browser.waitForElementPresent('[data-testid="payment-stripe-webhook-secret"]', 10000, 'AC15: Stripe webhook secret field');
+    browser.waitForElementPresent('[data-testid="payment-stripe-success-url"]', 10000, 'AC15: Stripe success URL field');
+    browser.waitForElementPresent('[data-testid="payment-stripe-webhook-path"]', 10000, 'AC15: Stripe webhook endpoint hint');
+    browser.assert.containsText(
+      '[data-testid="payment-stripe-webhook-path"]',
+      '/api/v1/billing/payment-callbacks/',
+      'AC15: webhook endpoint shown'
+    );
   }
 };

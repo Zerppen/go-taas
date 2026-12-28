@@ -16,6 +16,7 @@ interface PaymentChannel {
   displayName: string;
   enabled: boolean;
   createdAt: string;
+  webhookPath: string;
 }
 
 interface PaymentIntent {
@@ -94,6 +95,32 @@ export default function BillingPaymentsPage() {
     }
   };
 
+  const retryCheckout = async (intent: PaymentIntent) => {
+    setError('');
+    try {
+      await api.post('/api/v1/admin/billing/payment-intents', orgId, {
+        accountId: intent.accountId,
+        amountCents: intent.amountCents,
+        channel: intent.channel,
+        idempotencyKey: intent.idempotencyKey,
+        reference: intent.reference,
+      });
+      setNotice(t('payments.retrySuccess', { id: intent.intentId }));
+      void api
+        .get<{ intents?: PaymentIntent[]; pageMeta?: PageMeta }>(
+          `/api/v1/admin/billing/payment-intents?page.offset=${intentOffset}&page.limit=${PAGE_SIZE}`,
+          orgId,
+        )
+        .then((data) => {
+          setIntents(data.intents || []);
+          setIntentTotal(parseInt(data.pageMeta?.total || '0', 10) || 0);
+        })
+        .catch(() => {});
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t('payments.createIntentFailed'));
+    }
+  };
+
   const toggleChannel = async (channel: PaymentChannel, enable: boolean) => {
     setError('');
     try {
@@ -147,7 +174,18 @@ export default function BillingPaymentsPage() {
         <tbody>
           {channels.map((c) => (
             <tr key={c.channelId} data-testid={`payment-channel-row-${c.channelId}`}>
-              <td>{c.displayName}</td>
+              <td>
+                {c.displayName}
+                <div className="muted small mono">{c.channelId}</div>
+                {c.webhookPath && (
+                  <div
+                    className="muted small mono"
+                    data-testid={`payment-channel-webhook-${c.channelId}`}
+                  >
+                    {c.webhookPath}
+                  </div>
+                )}
+              </td>
               <td>{tEnum('state', c.type)}</td>
               <td>{c.enabled ? t('common.enabled') : t('common.disabled')}</td>
               <td>
@@ -202,14 +240,37 @@ export default function BillingPaymentsPage() {
                 <td data-testid={`payment-intent-status-${i.intentId}`}>{tEnum('state', i.status)}</td>
                 <td>{formatTime(i.createdAt)}</td>
                 <td>
-                  {i.status === 'pending' && (
-                    <button
-                      data-testid={`payment-intent-pay-${i.intentId}`}
-                      onClick={() => void payIntent(i.intentId)}
-                    >
-                      {t('payments.simulate')}
-                    </button>
-                  )}
+                  {i.status === 'pending' &&
+                    (channels.find((c) => c.channelId === i.channel)?.type === 'mock' ||
+                      (i.payUrl || '').startsWith('/api/v1/admin/billing/payment-intents/')) && (
+                      <button
+                        data-testid={`payment-intent-pay-${i.intentId}`}
+                        onClick={() => void payIntent(i.intentId)}
+                      >
+                        {t('payments.simulate')}
+                      </button>
+                    )}
+                  {i.status === 'pending' &&
+                    i.payUrl &&
+                    !i.payUrl.startsWith('/api/v1/admin/billing/payment-intents/') && (
+                      <button
+                        type="button"
+                        data-testid={`payment-intent-pay-${i.intentId}`}
+                        onClick={() => window.open(i.payUrl, '_blank', 'noopener,noreferrer')}
+                      >
+                        {t('payments.openCheckout')}
+                      </button>
+                    )}
+                  {i.status === 'pending' &&
+                    !i.payUrl &&
+                    channels.find((c) => c.channelId === i.channel)?.type === 'stripe' && (
+                      <button
+                        data-testid={`payment-intent-pay-${i.intentId}`}
+                        onClick={() => void retryCheckout(i)}
+                      >
+                        {t('payments.retryCheckout')}
+                      </button>
+                    )}
                 </td>
               </tr>
             ))}
@@ -276,6 +337,15 @@ function CreateChannelDialog({
   const [channelId, setChannelId] = useState('');
   const [type, setType] = useState('mock');
   const [displayName, setDisplayName] = useState('');
+  const [secretKey, setSecretKey] = useState('');
+  const [webhookSecret, setWebhookSecret] = useState('');
+  const origin = typeof window === 'undefined' ? '' : window.location.origin;
+  const [successUrl, setSuccessUrl] = useState(
+    `${origin}/admin/billing/payments?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
+  );
+  const [cancelUrl, setCancelUrl] = useState(
+    `${origin}/admin/billing/payments?checkout=cancel`,
+  );
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -292,17 +362,40 @@ function CreateChannelDialog({
       setError(t('payments.displayNameRequired'));
       return;
     }
+    if (type === 'stripe') {
+      if (!secretKey.trim()) {
+        setError(t('payments.stripeSecretRequired'));
+        return;
+      }
+      if (!webhookSecret.trim()) {
+        setError(t('payments.stripeWebhookSecretRequired'));
+        return;
+      }
+      if (!successUrl.trim()) {
+        setError(t('payments.stripeSuccessUrlRequired'));
+        return;
+      }
+    }
     setBusy(true);
     setError('');
     try {
+      const payload: Record<string, unknown> = {
+        channelId: channelId.trim(),
+        type: type.trim(),
+        displayName: displayName.trim(),
+      };
+      if (type === 'stripe') {
+        payload.stripe = {
+          secretKey: secretKey.trim(),
+          webhookSecret: webhookSecret.trim(),
+          successUrl: successUrl.trim(),
+          cancelUrl: cancelUrl.trim(),
+        };
+      }
       const res = await api.post<{ channel?: PaymentChannel }>(
         '/api/v1/admin/billing/payment-channels',
         orgId,
-        {
-          channelId: channelId.trim(),
-          type: type.trim(),
-          displayName: displayName.trim(),
-        },
+        payload,
       );
       onCreated(res.channel?.displayName || displayName.trim());
     } catch (e) {
@@ -326,15 +419,14 @@ function CreateChannelDialog({
       </label>
       <label>
         {t('payments.fieldChannelType')}
-        <input
+        <select
           data-testid="payment-channel-type"
           value={type}
-          list="payment-channel-types"
           onChange={(e) => setType(e.target.value)}
-        />
-        <datalist id="payment-channel-types">
-          <option value="mock" />
-        </datalist>
+        >
+          <option value="mock">{t('payments.typeMock')}</option>
+          <option value="stripe">{t('payments.typeStripe')}</option>
+        </select>
       </label>
       <label>
         {t('payments.fieldDisplayName')}
@@ -344,6 +436,61 @@ function CreateChannelDialog({
           onChange={(e) => setDisplayName(e.target.value)}
         />
       </label>
+      {type === 'stripe' && (
+        <>
+          <label>
+            {t('payments.fieldStripeSecretKey')}
+            <input
+              type="password"
+              autoComplete="off"
+              data-testid="payment-stripe-secret-key"
+              value={secretKey}
+              onChange={(e) => setSecretKey(e.target.value)}
+              placeholder="sk_live_... / sk_test_..."
+            />
+            <span className="field-hint">{t('payments.hintStripeSecretKey')}</span>
+          </label>
+          <label>
+            {t('payments.fieldStripeWebhookSecret')}
+            <input
+              type="password"
+              autoComplete="off"
+              data-testid="payment-stripe-webhook-secret"
+              value={webhookSecret}
+              onChange={(e) => setWebhookSecret(e.target.value)}
+              placeholder="whsec_..."
+            />
+            <span className="field-hint">{t('payments.hintStripeWebhookSecret')}</span>
+          </label>
+          <label>
+            {t('payments.fieldStripeSuccessUrl')}
+            <input
+              type="url"
+              data-testid="payment-stripe-success-url"
+              value={successUrl}
+              onChange={(e) => setSuccessUrl(e.target.value)}
+            />
+            <span className="field-hint">{t('payments.hintStripeSuccessUrl')}</span>
+          </label>
+          <label>
+            {t('payments.fieldStripeCancelUrl')}
+            <input
+              type="url"
+              data-testid="payment-stripe-cancel-url"
+              value={cancelUrl}
+              onChange={(e) => setCancelUrl(e.target.value)}
+            />
+          </label>
+          <div className="field-hint" data-testid="payment-stripe-webhook-path">
+            {t('payments.hintStripeWebhookEndpoint', {
+              url: `${origin}/api/v1/billing/payment-callbacks/${
+                channelId.trim() || '<channel-id>'
+              }`,
+            })}
+          </div>
+          <div className="field-hint">{t('payments.hintStripeWebhookEvents')}</div>
+        </>
+      )}
       <div className="dialog-actions">
         <button className="secondary" onClick={onClose}>
           {t('common.cancel')}
