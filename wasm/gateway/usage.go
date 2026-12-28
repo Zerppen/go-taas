@@ -102,18 +102,24 @@ func extractUsage(body string) (tokenUsage, bool) {
 	return u, true
 }
 
-// requestIdentity pulls the model name and the requested max_tokens out of a
-// request body.
+// requestIdentity pulls the model name and the requested output cap out of a
+// request body. OpenAI's current field is max_completion_tokens; older
+// clients still send max_tokens. Both are recognized so neither spelling can
+// bypass the platform's per-request output cap.
 //
-// The model names what the platform authorizes; max_tokens is what it may
-// have to clamp. Both are read from the same parse so the request is walked
-// once.
+// The model names what the platform authorizes; the output field is what it
+// may have to clamp. Both are read from the same parse so the request is
+// walked once.
 func requestIdentity(body string) (model string, maxTokens int64, ok bool) {
 	root, ok := parseJSON(body)
 	if !ok || root.kind != jsonObject {
 		return "", 0, false
 	}
-	return root.stringOr("model"), root.intOr("max_tokens"), true
+	maxTokens = root.intOr("max_tokens")
+	if alt := root.intOr("max_completion_tokens"); alt > maxTokens {
+		maxTokens = alt
+	}
+	return root.stringOr("model"), maxTokens, true
 }
 
 // estimatePromptTokens sizes the token-per-minute reservation and the input
@@ -177,7 +183,10 @@ func contentBytes(v *jsonValue) int {
 	return 0
 }
 
-// clampMaxTokens rewrites max_tokens down to cap, returning the new body.
+// clampMaxTokens rewrites the requested output cap down to cap, returning the
+// new body. It handles both max_tokens and max_completion_tokens; when the
+// request carries neither it inserts max_tokens, so omitting the field cannot
+// escape the cap.
 //
 // The cap is the organization's per-request output limit. Clamping rather
 // than rejecting keeps a caller whose only mistake was asking for too much
@@ -185,16 +194,109 @@ func contentBytes(v *jsonValue) int {
 // ("the gateway validates or clamps"). When the body cannot be rewritten
 // safely, the caller is told instead of being silently ignored.
 func clampMaxTokens(body string, capTokens int64) (string, bool, bool) {
-	model, maxTokens, ok := requestIdentity(body)
-	_ = model
-	if !ok || maxTokens <= 0 || capTokens <= 0 || maxTokens <= capTokens {
-		return body, false, ok
-	}
-	rewritten, ok := replaceJSONInt(body, "max_tokens", capTokens)
-	if !ok {
+	root, ok := parseJSON(body)
+	if !ok || root.kind != jsonObject {
 		return body, false, false
 	}
-	return rewritten, true, true
+	if capTokens <= 0 {
+		return body, false, true
+	}
+	changed := false
+	for _, field := range []string{"max_tokens", "max_completion_tokens"} {
+		start, end, value, found, numeric := topLevelIntSpan(body, field)
+		if !found || !numeric {
+			continue
+		}
+		if value <= 0 || value > capTokens {
+			body = body[:start] + formatInt(capTokens) + body[end:]
+			changed = true
+		}
+	}
+	if root.get("max_tokens") == nil && root.get("max_completion_tokens") == nil {
+		if rewritten, ok := insertJSONInt(body, "max_tokens", capTokens); ok {
+			body = rewritten
+			changed = true
+		}
+	}
+	return body, changed, true
+}
+
+// topLevelIntSpan locates a top-level numeric member. It walks the object
+// instead of searching the raw text, so a string or nested object that
+// happens to contain the field name cannot be rewritten by mistake.
+func topLevelIntSpan(body, key string) (start, end int, value int64, found, numeric bool) {
+	p := &jsonParser{src: body}
+	p.skipSpace()
+	if p.pos >= len(body) || body[p.pos] != '{' {
+		return 0, 0, 0, false, false
+	}
+	p.pos++
+	p.skipSpace()
+	if p.pos < len(body) && body[p.pos] == '}' {
+		return 0, 0, 0, false, false
+	}
+	for {
+		p.skipSpace()
+		k, ok := p.parseString()
+		if !ok {
+			return 0, 0, 0, false, false
+		}
+		p.skipSpace()
+		if p.pos >= len(body) || body[p.pos] != ':' {
+			return 0, 0, 0, false, false
+		}
+		p.pos++
+		p.skipSpace()
+		valStart := p.pos
+		v, ok := p.parseValue()
+		if !ok {
+			return 0, 0, 0, false, false
+		}
+		valEnd := p.pos
+		if k == key {
+			if v.kind != jsonNumber {
+				return valStart, valEnd, 0, true, false
+			}
+			return valStart, valEnd, int64(v.num), true, true
+		}
+		p.skipSpace()
+		if p.pos >= len(body) {
+			return 0, 0, 0, false, false
+		}
+		switch body[p.pos] {
+		case ',':
+			p.pos++
+		case '}':
+			return 0, 0, 0, false, false
+		default:
+			return 0, 0, 0, false, false
+		}
+	}
+}
+
+// insertJSONInt adds a member at the start of a top-level object. The body is
+// already known to be valid JSON, and every other byte is preserved.
+func insertJSONInt(body, key string, value int64) (string, bool) {
+	i := 0
+	for i < len(body) && (body[i] == ' ' || body[i] == '\t' || body[i] == '\n' || body[i] == '\r') {
+		i++
+	}
+	if i >= len(body) || body[i] != '{' {
+		return body, false
+	}
+	j := i + 1
+	for j < len(body) && (body[j] == ' ' || body[j] == '\t' || body[j] == '\n' || body[j] == '\r') {
+		j++
+	}
+	suffix := ","
+	if j < len(body) && body[j] == '}' {
+		suffix = ""
+	}
+	field := `"` + key + `":` + formatInt(value)
+	if suffix != "" {
+		field += suffix
+	}
+	return body[:i+1] + field + body[i+1:], true
 }
 
 // replaceJSONInt replaces the numeric value of a top-level "key" member,
@@ -204,32 +306,11 @@ func clampMaxTokens(body string, capTokens int64) (string, bool, bool) {
 // reorder or reformat the caller's request; a targeted byte splice leaves
 // everything the engine needs intact.
 func replaceJSONInt(body, key string, value int64) (string, bool) {
-	needle := `"` + key + `"`
-	idx := strings.Index(body, needle)
-	if idx < 0 {
+	start, end, _, found, numeric := topLevelIntSpan(body, key)
+	if !found || !numeric {
 		return body, false
 	}
-	i := idx + len(needle)
-	for i < len(body) && (body[i] == ' ' || body[i] == '\t' || body[i] == '\n' || body[i] == '\r') {
-		i++
-	}
-	if i >= len(body) || body[i] != ':' {
-		return body, false
-	}
-	i++
-	for i < len(body) && (body[i] == ' ' || body[i] == '\t' || body[i] == '\n' || body[i] == '\r') {
-		i++
-	}
-	start := i
-	for i < len(body) && (body[i] == '-' || (body[i] >= '0' && body[i] <= '9')) {
-		i++
-	}
-	if start == i {
-		return body, false
-	}
-	tail := body[i:]
-	head := body[:start]
-	return head + formatInt(value) + tail, true
+	return body[:start] + formatInt(value) + body[end:], true
 }
 
 // formatInt renders a non-negative int64 without strconv.

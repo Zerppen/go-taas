@@ -475,6 +475,22 @@ func TestLeavesMaxTokensAloneWhenUnderTheCap(t *testing.T) {
 	assert.Equal(t, original, string(host.GetCurrentRequestBody(id)))
 }
 
+// Omitting max_tokens must not escape the platform's output cap: the
+// gateway inserts it before dispatch.
+func TestInjectsMaxTokensWhenTheRequestOmitsIt(t *testing.T) {
+	host, reset := newHost(t, pluginConfigJSON(""))
+	defer reset()
+	id := host.InitializeHttpContext()
+
+	host.CallOnRequestHeaders(id, requestHeaders("/v1/chat/completions", "Bearer "+testKey), false)
+	host.CallOnRequestBody(id, []byte(`{"model":"m"}`), true)
+	host.CallOnHttpCallResponse(0, [][2]string{{":status", "200"}}, nil,
+		verifyOK(`"max_output_tokens_per_request":512`))
+
+	body := string(host.GetCurrentRequestBody(id))
+	assert.Contains(t, body, `"max_tokens":512`)
+}
+
 // TestRefusesToStartWithoutAToken covers the dangerous misconfiguration: with
 // no shared token the filter must not start, so Envoy blocks rather than
 // admitting unverified traffic.
