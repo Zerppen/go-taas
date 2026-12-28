@@ -46,6 +46,28 @@ func TestVerifyPayloadCarriesInputEstimate(t *testing.T) {
 	assert.Contains(t, payload, `"input_tokens":6`, "17 content bytes => 6 estimated tokens")
 }
 
+// Agent traffic carries tool schemas, tool calls, images and a system prompt;
+// ignoring them made the input cap and token reservation too optimistic.
+func TestEstimatePromptTokensCountsAgentFields(t *testing.T) {
+	base := estimatePromptTokens(`{"messages":[{"role":"user","content":"hello"}]}`)
+	withToolCall := estimatePromptTokens(`{"messages":[{"role":"user","content":"hello"},` +
+		`{"role":"assistant","tool_calls":[{"id":"c1","type":"function",` +
+		`"function":{"name":"lookup","arguments":"{\"q\":\"weather\"}"}}]}]}`)
+	assert.Greater(t, withToolCall, base)
+
+	withTools := estimatePromptTokens(`{"messages":[{"role":"user","content":"hello"}],` +
+		`"tools":[{"type":"function","function":{"name":"lookup","description":"find a record",` +
+		`"parameters":{"type":"object","properties":{"q":{"type":"string"}}}}}]}`)
+	assert.Greater(t, withTools, base)
+
+	imageOnly := estimatePromptTokens(`{"messages":[{"role":"user","content":` +
+		`[{"type":"image_url","image_url":{"url":"https://example.com/image.png"}}]}]}`)
+	assert.GreaterOrEqual(t, imageOnly, int64(imageTokenReserve))
+
+	withSystem := estimatePromptTokens(`{"system":"be brief","messages":[{"role":"user","content":"hello"}]}`)
+	assert.Greater(t, withSystem, base)
+}
+
 // TestRejectionMapsQuotaCodes keeps the caller-facing statuses right: quota
 // denials must not look like platform outages (503).
 func TestRejectionMapsQuotaCodes(t *testing.T) {

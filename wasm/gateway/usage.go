@@ -122,11 +122,18 @@ func requestIdentity(body string) (model string, maxTokens int64, ok bool) {
 	return root.stringOr("model"), maxTokens, true
 }
 
-// estimatePromptTokens sizes the token-per-minute reservation and the input
-// cap from the request body. The gateway has no tokenizer (and adding one
-// would drift from the engine's chat template), so it uses a conservative
-// byte-based bound: for UTF-8 BPE tokenizers a token spans at least three
-// bytes on average, so bytes/3 is at least the real count for normal prompts.
+// imageTokenReserve is the prompt budget charged for one image part. Image
+// tokenization is model-specific, so a fixed conservative reserve is safer
+// than ignoring the part.
+const imageTokenReserve = 1024
+
+// estimatePromptTokens sizes the token-rate reservation and the input cap
+// from the request body. The gateway has no tokenizer (and adding one would
+// drift from the engine's chat template), so it uses a conservative byte
+// bound: for UTF-8 BPE tokenizers a token spans at least three bytes on
+// average, so bytes/3 is at least the real count for normal prompts. Tool
+// definitions, tool calls and images are counted too; ignoring them was an
+// undercount for agent traffic.
 //
 // The estimate only ever over-charges the caller's budget, never under-charges
 // it, which is the safe direction for an admission control: the engine's own
@@ -140,6 +147,10 @@ func estimatePromptTokens(body string) int64 {
 	if prompt := root.stringOr("prompt"); prompt != "" {
 		bytes += len(prompt)
 	}
+	if system := root.stringOr("system"); system != "" {
+		bytes += len(system)
+	}
+	images := int64(0)
 	if messages := root.get("messages"); messages != nil {
 		if messages.kind == jsonArray {
 			for _, message := range messages.array {
@@ -147,13 +158,18 @@ func estimatePromptTokens(body string) int64 {
 					continue
 				}
 				bytes += contentBytes(message.get("content"))
+				bytes += structuredBytes(message.get("tool_calls"))
+				bytes += structuredBytes(message.get("function_call"))
+				images += imageParts(message.get("content"))
 			}
 		}
 	}
+	bytes += structuredBytes(root.get("tools"))
+	bytes += structuredBytes(root.get("functions"))
 	if bytes == 0 {
-		return 0
+		return images * imageTokenReserve
 	}
-	return int64((bytes + 2) / 3)
+	return int64((bytes+2)/3) + images*imageTokenReserve
 }
 
 // contentBytes sums the UTF-8 bytes of message content: a plain string, or a
@@ -179,6 +195,59 @@ func contentBytes(v *jsonValue) int {
 			total += contentBytes(item)
 		}
 		return total
+	}
+	return 0
+}
+
+// structuredBytes counts the text fields of a structured value (tools,
+// tool_calls, function_call). Keys and scalar tokens are part of the prompt
+// the engine sees, so they are charged as well.
+func structuredBytes(v *jsonValue) int {
+	if v == nil {
+		return 0
+	}
+	switch v.kind {
+	case jsonString:
+		return len(v.str)
+	case jsonNumber, jsonBool:
+		return 4
+	case jsonArray:
+		total := 0
+		for _, item := range v.array {
+			total += structuredBytes(item)
+		}
+		return total
+	case jsonObject:
+		total := 0
+		for key, item := range v.object {
+			total += len(key) + 1 + structuredBytes(item)
+		}
+		return total
+	}
+	return 0
+}
+
+// imageParts counts image inputs in a message content value so a fixed
+// token reserve can be added for each one.
+func imageParts(v *jsonValue) int64 {
+	if v == nil {
+		return 0
+	}
+	switch v.kind {
+	case jsonArray:
+		total := int64(0)
+		for _, item := range v.array {
+			total += imageParts(item)
+		}
+		return total
+	case jsonObject:
+		if v.get("image_url") != nil {
+			return 1
+		}
+		t := v.stringOr("type")
+		if t == "image" || t == "input_image" {
+			return 1
+		}
 	}
 	return 0
 }
