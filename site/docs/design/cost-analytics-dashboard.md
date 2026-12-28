@@ -7,6 +7,8 @@
 | Owning modules | `billing` (read-only aggregation over `charge_records` for cost attribution), `metering` (read-only: token totals from `usage_records` for cost-per-token), `web` admin console (`CostAnalyticsPage`) and end-user console (`UserCostAnalyticsPage`), `pkg/server` gateway (admin-prefix and user-prefix bindings) |
 | Related documents | [Architecture Design](./architecture.md) — §2.6 `billing` · [Usage Dashboards & Per-Request Cost Attribution](./usage-dashboard.md) — the sibling read-only dashboard and its inline-SVG chart, freshness, range, and group-by conventions · [API Key Usage Analytics](./api-key-usage-analytics.md) — the sibling per-key analytics and its top-keys ranking · [Model × Card-Type Price Matrix & Tiered Pricing](./pricing.md) — the charge formula and effective-dated prices behind every cost figure · [Console Surface Separation](./console-surface-separation.md) — the two surfaces this feature spans, the `UserShell`/`AdminShell` conventions, the masked-projection rule |
 | Status | Implemented |
+ 
+> **2026-12 update:** the platform-admin cost pages (`/admin/cost` and its drill-down) and their navigation entry were removed; the platform admin now uses the **Usage statistics** page (`/admin/usage`) for fleet cost/usage analysis, including tables paged 20 rows at a time. The admin cost RPCs remain for API compatibility, and the tenant `/cost` page is unchanged. See [Console Usage/Billing Consolidation](./console-billing-usage-consolidation.md).
 
 ---
 

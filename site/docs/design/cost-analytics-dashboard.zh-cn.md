@@ -7,6 +7,8 @@
 | 归属模块 | `billing`（对 `charge_records` 的只读聚合，用于成本归因），`metering`（只读：来自 `usage_records` 的 token 总数，用于每 token 成本），`web` 管理控制台（`CostAnalyticsPage`）与终端用户控制台（`UserCostAnalyticsPage`），`pkg/server` 网关（管理前缀与用户前缀绑定） |
 | 相关文档 | [架构设计](./architecture.md) — 第 2.6 节 `billing` · [用量仪表盘与按请求成本归因](./usage-dashboard.zh-cn.md) — 姊妹只读仪表盘及其内联 SVG 图表、新鲜度、范围与 group-by 约定 · [API Key 用量分析](./api-key-usage-analytics.zh-cn.md) — 姊妹按 Key 分析及其 Top Keys 排名 · [模型 × 卡型价格矩阵与阶梯定价](./pricing.zh-cn.md) — 每个成本数字背后的计费公式与生效日期价格 · [控制台面分离](./console-surface-separation.zh-cn.md) — 本特性横跨的两个面、`UserShell`/`AdminShell` 约定、掩码投影规则 |
 | 状态 | 已实现 |
+ 
+> **2026-12 更新：** 平台管理员的成本页面（`/admin/cost` 及其下钻）和导航入口已删除；平台管理员改用**用量统计**页（`/admin/usage`）做全平台成本/用量分析，明细表按每页 20 条分页。管理面成本接口为兼容保留，租户 `/cost` 页面不变。详见 [控制台用量/计费整理](./console-billing-usage-consolidation.zh-cn.md)。
 
 ---
 

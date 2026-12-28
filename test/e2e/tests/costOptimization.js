@@ -13,14 +13,14 @@
 // limitations under the License.
 
 // Feature-50 (cost optimization recommendations) e2e suite, run against
-// the compose stack gateway. Covers the acceptance criteria of
-// docs/design/cost-optimization-recommendations.md reachable from the
-// outside: the admin summary cards and ranked recommendation cards
-// (AC1), the filter bar (AC2), the drawer with inputs/arithmetic/acting
-// link (AC3), the dismiss/restore lifecycle (AC4), the refresh trigger
-// (AC10), the R3 admin-only masking on the user surface (AC8), the
-// negative realm separation (AC11), the role gate (AC12), and the empty
-// state (AC13).
+// the compose stack gateway. The optimization worklist now lives in the
+// organization and project admin consoles and on the end-user console;
+// the platform console no longer exposes it. Covers the summary cards
+// and ranked cards (AC1), the filter bar (AC2), the drawer
+// inputs/arithmetic/acting link (AC3), dismiss/restore (AC4), refresh
+// (AC10), the masked user surface (AC8), realm separation (AC11), role
+// gating (AC12), level scoping (project vs organization vs user) and the
+// removed platform page.
 
 const { execSync } = require('child_process');
 const path = require('path');
@@ -45,6 +45,16 @@ function seedOptimization(browser, org) {
   } catch (e) {
     browser.assert.fail(`seedOptimization failed: ${e.message}`);
   }
+}
+
+// selectAdminScope persists the admin console scope the pages read.
+function selectAdminScope(browser, scopeType, org, projectId) {
+  browser.execute(function (scopeType, org, projectId) {
+    localStorage.setItem(
+      'go-taas.admin.scope',
+      JSON.stringify({ scopeType, organizationId: org, projectId: projectId || '' }),
+    );
+  }, [scopeType, org, projectId || '']);
 }
 
 module.exports = {
@@ -128,15 +138,25 @@ module.exports = {
     });
   },
 
-  'AC11: the admin page is served at /admin/optimization and the user page at /optimization': function (browser) {
+  'AC11: the organization console serves /admin/optimization and the user page serves /optimization': function (browser) {
     const org = browser.globals.orgA;
+    selectAdminScope(browser, 'organization', org);
     browser.execute(`localStorage.setItem('go-taas.admin.org-id', '${org}')`);
     browser.url(browser.globals.baseUrl + '/admin/optimization');
-    browser.waitForElementPresent('[data-testid="optimization-summary-cards"]', 15000, 'AC11: admin page served');
-    browser.waitForElementPresent('[data-testid="nav-optimization"]', 15000, 'AC11: admin nav entry');
+    browser.waitForElementPresent('[data-testid="optimization-summary-cards"]', 15000, 'AC11: org page served');
+    browser.waitForElementPresent('[data-testid="nav-optimization"]', 15000, 'AC11: org nav entry');
     browser.execute(`localStorage.setItem('go-taas.user.org-id', '${org}')`);
     browser.url(browser.globals.baseUrl + '/optimization');
     browser.waitForElementPresent('[data-testid="optimization-summary-cards"]', 15000, 'AC11: user page served');
+  },
+
+  'AC11: the platform console no longer exposes cost optimization': function (browser) {
+    const org = browser.globals.orgA;
+    selectAdminScope(browser, 'platform', org);
+    browser.execute(`localStorage.setItem('go-taas.admin.org-id', '${org}')`);
+    browser.url(browser.globals.baseUrl + '/admin/usage');
+    browser.waitForElementPresent('[data-testid="usage-overview-page"]', 15000, 'AC11: platform usage page renders');
+    browser.assert.not.elementPresent('[data-testid="nav-optimization"]', 'AC11: platform nav has no optimization entry');
   },
 
   // ---- API contract (AC1/AC2/AC3/AC4/AC10) ----
@@ -444,7 +464,9 @@ module.exports = {
         const list = api.assertOk(browser, res2, 'AC8: user list');
         const recs = list.recommendations || [];
         browser.assert.ok(recs.length >= 1, 'AC8: at least one user recommendation');
-        const id = recs[0].recommendationId;
+        const keyRec = recs.find((r) => r.rule === 'r2_batch');
+        browser.assert.ok(keyRec, 'AC8: the seeded offline workload yields an R2 key recommendation');
+        const id = keyRec.recommendationId;
         api.request(browser, {
           method: 'POST',
           path: `/api/v1/optimization/recommendations/${id}:dismiss`,
@@ -472,8 +494,9 @@ module.exports = {
 
   // ---- UI flow (AC1/AC13) ----
 
-  'AC1: the admin page renders the summary cards and filters': function (browser) {
+  'AC1: the organization console page renders the summary cards and filters': function (browser) {
     const org = browser.globals.orgA;
+    selectAdminScope(browser, 'organization', org);
     browser.execute(`localStorage.setItem('go-taas.admin.org-id', '${org}')`);
     browser.url(browser.globals.baseUrl + '/admin/optimization');
     browser.waitForElementPresent('[data-testid="optimization-summary-cards"]', 15000, 'AC1: summary cards');
@@ -482,8 +505,39 @@ module.exports = {
     browser.waitForElementPresent('[data-testid="optimization-active-count"]', 10000, 'AC1: active count');
     browser.waitForElementPresent('[data-testid="optimization-dismissed-count"]', 10000, 'AC1: dismissed count');
     browser.waitForElementPresent('[data-testid="optimization-last-refresh"]', 10000, 'AC1: last refresh');
-    browser.waitForElementPresent('[data-testid="optimization-refresh-now"]', 10000, 'AC1: refresh action');
     browser.waitForElementPresent('[data-testid="optimization-filter-rule"]', 10000, 'AC1: rule filter');
     browser.waitForElementPresent('[data-testid="optimization-filter-status"]', 10000, 'AC1: status filter');
+  },
+
+  'AC13: the project scope only returns project-level recommendations': function (browser) {
+    const org = browser.globals.orgA;
+    const projectID = `proj-opt-${org}`;
+    seedOptimization(browser, org);
+    api.request(browser, {
+      method: 'POST',
+      path: '/api/v1/admin/optimization:refresh',
+      org,
+      sessionRealm: 'admin',
+      body: {}
+    }, (res) => {
+      api.assertOk(browser, res, 'AC13: refresh');
+      api.request(browser, {
+        method: 'GET',
+        path: `/api/v1/admin/optimization/recommendations?status=all&project_id=${encodeURIComponent(projectID)}`,
+        org,
+        sessionRealm: 'admin'
+      }, (res2) => {
+        const list = api.assertOk(browser, res2, 'AC13: project list');
+        browser.assert.ok(Array.isArray(list.recommendations), 'AC13: list shape');
+        for (const rec of list.recommendations || []) {
+          browser.assert.notEqual(rec.rule, 'r3_idle_service', 'AC13: no service-level rule in project scope');
+          browser.assert.notEqual(rec.targetType, 'org_model', 'AC13: no organization-level model row in project scope');
+        }
+      });
+    });
+    selectAdminScope(browser, 'project', org, projectID);
+    browser.execute(`localStorage.setItem('go-taas.admin.org-id', '${org}')`);
+    browser.url(browser.globals.baseUrl + '/admin/optimization');
+    browser.waitForElementPresent('[data-testid="optimization-summary-cards"]', 15000, 'AC13: project page served');
   }
 };

@@ -7,6 +7,8 @@
 | Owning modules | `metering` (dashboard aggregation, voucher cost attribution), reading `billing` charge records and `GetBalance` read-only; console web app; no changes to settlement, charging, or account pipelines |
 | Related documents | [Architecture Design](./architecture.md) — §2.5 `metering`, §2.6 `billing` · [Token Metering Vouchers & Async Settlement](./metering.md) — the usage data and voucher surface being extended · [Model × Card-Type Price Matrix & Tiered Pricing](./pricing.md) — the D2 charge formula and effective-dated prices behind every cost figure · [Balance (Prepaid) & Quota (Postpaid) Account Modes](./balance-quota.md) — the `GetBalance` snapshot the widget shows · [Multi-Tenancy Isolation](./multi-tenancy.md) — org scoping |
 | Status | Implemented |
+ 
+> **2026-12 update:** the platform admin navigation entry for `/admin/usage` is now labelled **Usage statistics** and renders the fleet `GetUsageOverview` reporting page (organization/project/user/model dimension selector beside the time range, a cost/Token/requests pill switcher and a 20-row-paged breakdown). The older per-key admin dashboard described below is no longer the `/admin/usage` surface; the user console keeps its tenant dashboard. See [Console Usage/Billing Consolidation](./console-billing-usage-consolidation.md).
 
 ---
 

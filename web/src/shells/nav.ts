@@ -119,9 +119,7 @@ export const ADMIN_NAV_CATEGORIES: NavCategory[] = [
     icon: Coins,
     items: [
       { path: '/admin/usage', labelKey: 'nav.usage', testid: 'nav-usage', icon: ChartLine },
-      { path: '/admin/cost', labelKey: 'nav.cost', testid: 'nav-cost', icon: ChartLine },
       { path: '/admin/forecast', labelKey: 'nav.forecast', testid: 'nav-forecast', icon: ChartLine },
-      { path: '/admin/optimization', labelKey: 'nav.optimization', testid: 'nav-optimization', icon: TrendDown },
       { path: '/admin/pricing', labelKey: 'nav.pricing', testid: 'nav-pricing', icon: Tag },
       { path: '/admin/billing/balances', labelKey: 'nav.orgBalances', testid: 'nav-org-balances', icon: Coins },
       { path: '/admin/billing', labelKey: 'nav.bills', testid: 'nav-bills', icon: Receipt },
@@ -165,6 +163,7 @@ export const ADMIN_NAV_CATEGORIES: NavCategory[] = [
       { path: '/admin/prompts', labelKey: 'nav.prompts', testid: 'nav-prompts', icon: TextT },
       { path: '/admin/status', labelKey: 'nav.status', testid: 'nav-status', icon: Gauge },
       { path: '/admin/settings', labelKey: 'nav.gatewaySettings', testid: 'nav-gateway-settings', icon: Wrench },
+      { path: '/admin/billing-settings', labelKey: 'nav.billingSettings', testid: 'nav-billing-settings', icon: Coins },
       { path: '/admin/display-settings', labelKey: 'nav.displaySettings', testid: 'nav-display-settings', icon: SlidersHorizontal },
     ],
   },
@@ -311,6 +310,7 @@ export function organizationNavCategories(): NavCategory[] {
       icon: Coins,
       items: [
         { path: '/admin/usage', labelKey: 'nav.usage', testid: 'nav-usage', icon: ChartLine },
+        { path: '/admin/optimization', labelKey: 'nav.optimization', testid: 'nav-optimization', icon: TrendDown },
         { path: '/admin/budgets', labelKey: 'nav.budgets', testid: 'nav-budgets', icon: Coins },
         { path: '/admin/billing', labelKey: 'nav.bills', testid: 'nav-bills', icon: Receipt },
       ],
@@ -330,6 +330,7 @@ export function projectNavCategories(): NavCategory[] {
       items: [
         { path: '/admin/project-members', labelKey: 'nav.projectMembers', testid: 'nav-project-members', icon: Users },
         { path: '/admin/join-requests', labelKey: 'nav.joinRequests', testid: 'nav-join-requests', icon: UserPlus },
+        { path: '/admin/optimization', labelKey: 'nav.optimization', testid: 'nav-optimization', icon: TrendDown },
       ],
     },
   ];

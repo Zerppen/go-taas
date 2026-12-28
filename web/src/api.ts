@@ -2084,7 +2084,7 @@ export interface AlternativeModel {
 export interface OptimizationRecommendation {
   recommendationId: string;
   rule: string; // r1_substitution | r2_batch | r3_idle_service | r4_cache
-  targetType: string; // org_model | api_key | service
+  targetType: string; // org_model | project_model | user_model | api_key | service
   targetId: string;
   targetDisplay: string;
   suggestion: string;
@@ -2156,6 +2156,21 @@ export interface GetMyOptimizationResponse {
   response: ResponseEnvelope;
   overview: OptimizationOverview;
   recommendations: OptimizationRecommendation[];
+}
+
+// ---- platform billing settings ----
+// The default billing mode a newly created organization's account starts
+// in. Platform-admin surface only.
+
+export interface PlatformBillingSettings {
+  defaultBillingMode: string; // prepaid | postpaid
+  billingCurrency: string;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface GetPlatformBillingSettingsResponse extends PlatformBillingSettings {
+  response: ResponseEnvelope;
 }
 
 // ---- Service quotas (feature #51) ----

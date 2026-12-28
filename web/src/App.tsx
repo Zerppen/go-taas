@@ -44,6 +44,7 @@ import ServiceDetailPage from './pages/ServiceDetailPage';
 import ClustersPage from './pages/ClustersPage';
 import ClusterDetailPage from './pages/ClusterDetailPage';
 import GatewaySettingsPage from './pages/GatewaySettingsPage';
+import BillingSettingsPage from './pages/BillingSettingsPage';
 import DisplaySettingsPage from './pages/DisplaySettingsPage';
 import ProvidersPage from './pages/ProvidersPage';
 import ProviderDetailPage from './pages/ProviderDetailPage';
@@ -87,8 +88,6 @@ import TracesPage from './pages/TracesPage';
 import TraceDetailPage from './pages/TraceDetailPage';
 import UserTracesPage from './pages/user/UserTracesPage';
 import UserTraceDetailPage from './pages/user/UserTraceDetailPage';
-import CostAnalyticsPage from './pages/CostAnalyticsPage';
-import CostDetailPage from './pages/CostDetailPage';
 import ForecastPage from './pages/ForecastPage';
 import QuotasPage from './pages/QuotasPage';
 import QuotaHistoryPage from './pages/QuotaHistoryPage';
@@ -265,6 +264,7 @@ function AdminSurface() {
               <Route path="/admin/clusters" element={<ClustersPage />} />
               <Route path="/admin/clusters/:clusterId" element={<ClusterDetailPage />} />
               <Route path="/admin/settings" element={<GatewaySettingsPage />} />
+              <Route path="/admin/billing-settings" element={<BillingSettingsPage />} />
               <Route path="/admin/display-settings" element={<DisplaySettingsPage />} />
               <Route path="/admin/providers" element={<ProvidersPage />} />
               <Route path="/admin/providers/:providerId" element={<ProviderDetailPage />} />
@@ -299,8 +299,6 @@ function AdminSurface() {
               <Route path="/admin/observability/models/:modelId" element={<ModelObservabilityPage />} />
               <Route path="/admin/traces" element={<TracesPage />} />
               <Route path="/admin/traces/:traceId" element={<TraceDetailPage />} />
-              <Route path="/admin/cost" element={<CostAnalyticsPage />} />
-              <Route path="/admin/cost/:dimension/:value" element={<CostDetailPage />} />
               <Route path="/admin/forecast" element={<ForecastPage />} />
               <Route path="/admin/quotas" element={<QuotasPage />} />
               <Route path="/admin/quotas/:orgId/history" element={<QuotaHistoryPage />} />

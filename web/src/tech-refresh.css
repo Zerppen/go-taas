@@ -2622,6 +2622,22 @@ svg text[fill='#5A6B72'] {
   margin-bottom: 16px;
 }
 
+/* A labelled segmented control: the time range and the distribution
+   dimension sit next to each other with the same pill geometry. */
+.usage-filter-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.usage-filter-label {
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
 .usage-range-pills {
   display: inline-flex;
   gap: 2px;

@@ -78,7 +78,7 @@ export const en: Record<string, string> = {
   // ---- Shells / navigation ----
   'nav.quickstart': 'Quickstart',
   'nav.apiDocs': 'API Docs',
-  'nav.usage': 'Usage',
+  'nav.usage': 'Usage statistics',
   'nav.apiKeys': 'API Keys',
   'nav.requestLogs': 'Request Logs',
   'nav.playground': 'Playground',
@@ -294,7 +294,7 @@ export const en: Record<string, string> = {
   // User category labels (top tab bar).
   'nav.cat.start': 'Start',
   'nav.cat.startShort': 'Getting Started',
-  'nav.cat.usage': 'Usage',
+  'nav.cat.usage': 'Usage statistics',
   'nav.cat.usageShort': 'Usage & Cost',
   'nav.cat.api': 'API',
   'nav.cat.apiShort': 'API & Debug',
@@ -370,6 +370,7 @@ export const en: Record<string, string> = {
   'nav.dataExport': 'Data export',
   'nav.status': 'Status',
   'nav.gatewaySettings': 'Gateway settings',
+'nav.billingSettings': 'Billing settings',
   'nav.displaySettings': 'System preferences',
 
   // ---- Gateway settings (admin) ----
@@ -389,6 +390,20 @@ export const en: Record<string, string> = {
   'settings.previewEmpty': '(not configured)',
   // System preferences live on their own page (gateway settings is about the
   // data-plane address only).
+  'billingSettings.title': 'Billing settings',
+  'billingSettings.subtitle': 'The default billing mode for accounts opened automatically with a new organization',
+  'billingSettings.sectionTitle': 'Default billing mode',
+  'billingSettings.body': 'A newly created organization opens a billing account in the mode selected here. Existing organizations are unchanged.',
+  'billingSettings.modeLabel': 'Default billing mode',
+  'billingSettings.modeHint': 'Prepaid draws down the account balance; postpaid accumulates usage per cycle against a monthly quota',
+  'billingSettings.mode.prepaid': 'Prepaid',
+  'billingSettings.mode.postpaid': 'Postpaid',
+  'billingSettings.currencyLabel': 'Settlement currency',
+  'billingSettings.updatedByLabel': 'Last changed by',
+  'billingSettings.loadFailed': 'Failed to load billing settings',
+  'billingSettings.saveFailed': 'Failed to save billing settings',
+  'billingSettings.saved': 'Billing settings saved',
+  'billingSettings.permissionDenied': 'Only a platform administrator can change billing settings',
   'displaySettings.title': 'System preferences',
   'displaySettings.subtitle': 'One time zone, default language and currency for the whole installation.',
   'displaySettings.body': 'Every console renders timestamps in this zone and amounts in this currency. The gateway address is configured on its own page.',
@@ -1315,6 +1330,7 @@ export const en: Record<string, string> = {
     'This permanently removes the organization, its projects, members, invitations and join requests. It is refused while the organization still has API keys or inference services.',
   'orgs.deleteFailed': 'Failed to delete the organization.',
   'orgs.loadFailed': 'failed to load organizations',
+  'orgs.billingAccountNote': 'A billing account is opened automatically in the platform default billing mode.',
   'orgs.createSuccess': 'Organization {name} created.',
   'orgs.updateSuccess': 'Organization {name} updated.',
   'orgs.deleteSuccess': 'Organization {name} deleted.',
@@ -2753,7 +2769,7 @@ export const en: Record<string, string> = {
 
   // ---- Usage (admin) ----
   'usage.unknownName': 'Unknown {dimension}',
-  'usage.overviewTitle': 'Platform usage',
+  'usage.overviewTitle': 'Platform usage statistics',
   'usage.overviewSubtitle': 'Cost, tokens and requests across organizations, projects, users and models for a time window',
   'usage.overviewLoadFailed': 'Failed to load platform usage',
   'usage.stale': 'Showing stale data.',
@@ -2784,8 +2800,8 @@ export const en: Record<string, string> = {
   'usage.shareByCost': 'Share of cost',
   'usage.noData': 'No usage in this range. Data appears after the first inference calls.',
   'usage.breakdownTitle': 'Usage distribution',
-  'usage.breakdownHint': 'Click a row to open that dimension’s cost detail',
-  'usage.dimensionLabel': 'Distribution dimension',
+  'usage.breakdownHint': 'Costs, tokens and requests aggregated by dimension for the selected range',
+  'usage.dimensionLabel': 'Dimension',
   'usage.dimension.organization': 'Organization',
   'usage.dimension.project': 'Project',
   'usage.dimension.user': 'User',
@@ -2798,7 +2814,7 @@ export const en: Record<string, string> = {
   'usage.colTokens': 'Tokens',
   'usage.colAvgCost': 'Avg cost / request',
   'usage.colShare': 'Cost share',
-  'usage.title': 'Usage',
+  'usage.title': 'Usage statistics',
   'usage.subtitle': 'Token consumption and cost per API key. Usage appears within the hour; the current hour is pending.',
   'usage.range24h': 'Last 24 hours',
   'usage.range7d': 'Last 7 days',
@@ -3572,7 +3588,7 @@ export const en: Record<string, string> = {
   'ucompare.retry': 'Retry',
 
   // ---- User: Usage ----
-  'uusage.title': 'Usage',
+  'uusage.title': 'Usage statistics',
   'uusage.subtitle': 'Dates are aggregated by UTC day; figures can lag a few minutes behind the data plane.',
   'uusage.balanceLabel': 'Prepaid balance',
   'uusage.balanceNote': 'Available for inference',

@@ -31,14 +31,10 @@
 //     /api/v1/admin/cost/*, user pages call only /api/v1/cost/*; a
 //     wrong-realm session is rejected with 10038; the admin API is not
 //     reachable on the bare /api/v1/... prefix.
-//   - Console pages (AC6-AC10, AC13): the admin overview page renders the
-//     filter bar, summary cards, the inline-SVG cost trend chart and the
-//     dimension breakdown; changing the time range, dimension or model
-//     filter refetches and the metric switcher toggles the chart metric;
-//     the empty state renders; the admin drill-down renders the dimension
-//     value's cards and trend and the not-found state; the end-user page
-//     renders the tenant's own cards/breakdown/trend; a session without
-//     the required role receives 10036.
+//   - Console pages: the platform console no longer exposes the admin
+//     cost page (its nav entry and routes are removed); the end-user page
+//     renders the tenant's own cards/breakdown/trend and its empty state;
+//     a session without the required role receives 10036 on the API.
 //
 // The compose stack has no controller and no interactive IdP login, so the
 // suites authenticate with a seeded server-side session (see
@@ -76,6 +72,16 @@ function seedCostAnalytics(browser, org) {
   } catch (e) {
     browser.assert.fail(`seedCostAnalytics failed: ${e.message}`);
   }
+}
+
+// selectAdminScope persists the admin console scope the pages read.
+function selectAdminScope(browser, scopeType, org) {
+  browser.execute(function (scopeType, org) {
+    localStorage.setItem(
+      'go-taas.admin.scope',
+      JSON.stringify({ scopeType, organizationId: org, projectId: '' }),
+    );
+  }, [scopeType, org]);
 }
 
 module.exports = {
@@ -304,27 +310,13 @@ module.exports = {
 
   // ---- Console pages: admin overview (AC6/AC7/AC8) ----
 
-  'AC6: admin overview page renders filter bar, cards, chart and breakdown': function (browser) {
-    browser.execute(`localStorage.setItem('go-taas.admin.org-id', '${browser.globals.orgA}')`);
-    browser.url(browser.globals.baseUrl + '/admin/cost');
-
-    browser.waitForElementPresent('[data-testid="cost-page"]', 15000, 'AC6: page renders');
-    browser.waitForElementPresent('[data-testid="cost-filter-range"]', 10000, 'AC6: range filter');
-    browser.waitForElementPresent('[data-testid="cost-filter-dimension"]', 10000, 'AC6: dimension filter');
-    browser.waitForElementPresent('[data-testid="cost-cards"]', 10000, 'AC6: cards');
-    browser.waitForElementPresent('[data-testid="cost-chart"]', 10000, 'AC6: chart');
-    browser.waitForElementPresent('[data-testid="cost-breakdown"]', 10000, 'AC6: breakdown');
-    browser.waitForElementPresent('[data-testid="cost-refresh"]', 10000, 'AC6: refresh button');
-  },
-
-  'AC7: metric switcher toggles the chart metric': function (browser) {
-    browser.execute(`localStorage.setItem('go-taas.admin.org-id', '${browser.globals.orgA}')`);
-    browser.url(browser.globals.baseUrl + '/admin/cost');
-    browser.waitForElementPresent('[data-testid="cost-metric-toggle"]', 15000, 'AC7: metric toggle');
-
-    // Click the tokens metric; the chart stays present (client-side switch).
-    browser.click('[data-testid="cost-metric-tokens"]');
-    browser.waitForElementPresent('[data-testid="cost-chart"]', 5000, 'AC7: chart persists after toggle');
+  'AC6: the platform console no longer exposes the admin cost page': function (browser) {
+    const org = browser.globals.orgA;
+    selectAdminScope(browser, 'platform', org);
+    browser.execute(`localStorage.setItem('go-taas.admin.org-id', '${org}')`);
+    browser.url(browser.globals.baseUrl + '/admin/usage');
+    browser.waitForElementPresent('[data-testid="usage-overview-page"]', 15000, 'AC6: platform usage page renders');
+    browser.assert.not.elementPresent('[data-testid="nav-cost"]', 'AC6: platform nav has no cost entry');
   },
 
   'AC8: empty state renders when no data matches': function (browser) {
@@ -337,20 +329,6 @@ module.exports = {
     browser.url(browser.globals.baseUrl + '/cost');
     browser.waitForElementPresent('[data-testid="user-cost-page"]', 15000, 'AC8: user page renders');
     browser.waitForElementPresent('[data-testid="user-cost-empty"]', 15000, 'AC8: empty state renders');
-  },
-
-  // ---- Console pages: admin drill-down (AC9) ----
-
-  'AC9: admin drill-down renders cards and chart; unknown dimension value shows not-found': function (browser) {
-    browser.execute(`localStorage.setItem('go-taas.admin.org-id', '${browser.globals.orgA}')`);
-    browser.url(browser.globals.baseUrl + `/admin/cost/model/${MODEL_A}`);
-    browser.waitForElementPresent('[data-testid="cost-detail-page"]', 15000, 'AC9: detail page renders');
-    browser.waitForElementPresent('[data-testid="cost-cards"]', 10000, 'AC9: cards');
-    browser.waitForElementPresent('[data-testid="cost-chart"]', 10000, 'AC9: chart');
-
-    // Unknown dimension value -> not-found state.
-    browser.url(browser.globals.baseUrl + '/admin/cost/model/does-not-exist');
-    browser.waitForElementPresent('[data-testid="cost-detail-notfound"]', 15000, 'AC9: not-found state');
   },
 
   // ---- Console pages: end-user (AC10) ----

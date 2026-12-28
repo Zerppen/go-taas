@@ -78,7 +78,7 @@ export const zh: Record<string, string> = {
   // ---- Shells / navigation ----
   'nav.quickstart': '快速开始',
   'nav.apiDocs': 'API 文档',
-  'nav.usage': '用量',
+  'nav.usage': '用量统计',
   'nav.apiKeys': 'API 密钥',
   'nav.requestLogs': '请求日志',
   'nav.playground': '试用',
@@ -292,7 +292,7 @@ export const zh: Record<string, string> = {
   // User category labels (top tab bar).
   'nav.cat.start': '开始',
   'nav.cat.startShort': '快速开始',
-  'nav.cat.usage': '用量',
+  'nav.cat.usage': '用量统计',
   'nav.cat.usageShort': '用量与成本',
   'nav.cat.api': 'API',
   'nav.cat.apiShort': 'API 与调试',
@@ -368,6 +368,7 @@ export const zh: Record<string, string> = {
   'nav.dataExport': '数据导出',
   'nav.status': '状态',
   'nav.gatewaySettings': '网关设置',
+'nav.billingSettings': '计费设置',
   'nav.displaySettings': '系统偏好设置',
 
   // ---- Gateway settings (admin) ----
@@ -386,6 +387,20 @@ export const zh: Record<string, string> = {
   'settings.updatedByLabel': '最近修改人',
   'settings.previewEmpty': '（未配置）',
   // 系统偏好已独立成页（网关设置只负责数据面地址）。
+  'billingSettings.title': '计费设置',
+  'billingSettings.subtitle': '设置新组织自动开通的计费账户默认计费模式',
+  'billingSettings.sectionTitle': '默认计费模式',
+  'billingSettings.body': '新创建的组织会自动开通计费账户，并采用这里选择的计费模式。已存在的组织不受影响。',
+  'billingSettings.modeLabel': '默认计费模式',
+  'billingSettings.modeHint': '预付费从账户余额扣费；后付费按账期累计用量并使用月度额度',
+  'billingSettings.mode.prepaid': '预付费',
+  'billingSettings.mode.postpaid': '后付费',
+  'billingSettings.currencyLabel': '结算币种',
+  'billingSettings.updatedByLabel': '最近修改人',
+  'billingSettings.loadFailed': '加载计费设置失败',
+  'billingSettings.saveFailed': '保存计费设置失败',
+  'billingSettings.saved': '计费设置已保存',
+  'billingSettings.permissionDenied': '只有平台管理员可以修改计费设置',
   'displaySettings.title': '系统偏好设置',
   'displaySettings.subtitle': '为整个平台设置时区、默认语言与货币单位',
   'displaySettings.body': '所有控制台都按此时区显示时间、按此货币显示金额。网关地址在单独的页面中配置',
@@ -1308,6 +1323,7 @@ export const zh: Record<string, string> = {
     '将永久删除该组织及其项目、成员、邀请和加入申请。若组织仍有 API 密钥或推理服务则会被拒绝',
   'orgs.deleteFailed': '删除组织失败',
   'orgs.loadFailed': '加载组织失败',
+  'orgs.billingAccountNote': '创建后会自动开通计费账户，计费模式采用平台默认计费模式',
   'orgs.createSuccess': '组织 {name} 创建成功',
   'orgs.updateSuccess': '组织 {name} 更新成功',
   'orgs.deleteSuccess': '组织 {name} 已删除',
@@ -2718,7 +2734,7 @@ export const zh: Record<string, string> = {
 
   // ---- Usage (admin) ----
   'usage.unknownName': '未知{dimension}',
-  'usage.overviewTitle': '平台用量',
+  'usage.overviewTitle': '平台用量统计',
   'usage.overviewSubtitle': '按组织、项目、用户与模型查看平台在一段时间内的成本、Token 与请求分布',
   'usage.overviewLoadFailed': '加载平台用量失败',
   'usage.stale': '当前展示的是过期数据。',
@@ -2749,8 +2765,8 @@ export const zh: Record<string, string> = {
   'usage.shareByCost': '按成本占比',
   'usage.noData': '此范围内没有用量。首次推理调用后会出现数据',
   'usage.breakdownTitle': '用量分布',
-  'usage.breakdownHint': '点击任意行可进入该维度的成本明细',
-  'usage.dimensionLabel': '分布维度',
+  'usage.breakdownHint': '按维度汇总所选时间范围内的成本、Token 与请求数',
+  'usage.dimensionLabel': '统计维度',
   'usage.dimension.organization': '组织',
   'usage.dimension.project': '项目',
   'usage.dimension.user': '用户',
@@ -2763,7 +2779,7 @@ export const zh: Record<string, string> = {
   'usage.colTokens': 'Token',
   'usage.colAvgCost': '平均成本 / 请求',
   'usage.colShare': '成本占比',
-  'usage.title': '用量',
+  'usage.title': '用量统计',
   'usage.subtitle': '每个 API 密钥的词元消耗与成本。用量在一小时内出现；当前小时为待定',
   'usage.range24h': '最近 24 小时',
   'usage.range7d': '最近 7 天',
@@ -3537,7 +3553,7 @@ export const zh: Record<string, string> = {
   'ucompare.retry': '重试',
 
   // ---- User: Usage ----
-  'uusage.title': '用量',
+  'uusage.title': '用量统计',
   'uusage.subtitle': '日期按 UTC 自然日聚合；数据可能比数据面延迟数分钟',
   'uusage.balanceLabel': '充值余额',
   'uusage.balanceNote': '可用于推理消费',

@@ -35,6 +35,7 @@ package main
 import (
 	"database/sql"
 	"flag"
+	"fmt"
 	"log"
 	"time"
 
@@ -49,6 +50,7 @@ func main() {
 	key := flag.String("key", "", "api key id (default: derived from the org id so each org gets a unique key)")
 	otherOrg := flag.String("other-org", "", "a second org whose usage must NOT appear in the first org's view")
 	clear := flag.Bool("clear", false, "delete all charge_records rows for the given org (for the empty-state e2e case)")
+	extraModels := flag.Int("extra-models", 0, "seed this many extra model rows for pagination coverage")
 	flag.Parse()
 
 	// The charge_records unique group constraint is (api_key_id,
@@ -140,6 +142,19 @@ func main() {
 		log.Fatalf("seed model B: %v", err)
 	}
 	seedCharge(*org, *key, modelB, 0, 50, 100, 0.50)
+
+	// Optional extra models give the model-dimension breakdown more than one
+	// page (the usage console paginates its detail table).
+	for i := 0; i < *extraModels; i++ {
+		extraID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("ca-extra-%s-%d", *org, i))).String()
+		if _, err := db.Exec(`
+			INSERT INTO models (id, name, description, created_at, updated_at)
+			VALUES ($1, $2, 'e2e usage pagination model', now(), now())
+			ON CONFLICT (id) DO NOTHING`, extraID, fmt.Sprintf("usage-extra-model-%02d", i)); err != nil {
+			log.Fatalf("seed extra model %d: %v", i, err)
+		}
+		seedCharge(*org, *key, extraID, 0, 10, 20, 0.25)
+	}
 
 	// A second org's charge records: must NOT appear in the first org's
 	// end-user view (AC4/AC10 tenant scoping).

@@ -1,11 +1,14 @@
-// OptimizationPage is the admin console cost-optimization page
-// (feature #50, architecture §6): overview cards, filterable
-// recommendation list, refresh-now, dismiss/restore lifecycle.
+// OptimizationPage is the admin console cost-optimization page for the
+// organization and project consoles (feature #50): overview cards,
+// filterable recommendation list and dismiss/restore lifecycle, scoped
+// to the active organization or project. It is not part of the platform
+// console.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ErrorBanner, Pagination, usePolling } from '../components';
 import { useApi } from '../surface';
 import { useOrg } from '../org';
+import { useAdminScope } from '../admin-scope';
 import { useI18n } from '../i18n';
 import type {
   DismissRecommendationResponse,
@@ -13,7 +16,6 @@ import type {
   ListOptimizationRecommendationsResponse,
   OptimizationOverview,
   OptimizationRecommendation,
-  RefreshOptimizationResponse,
 } from '../api';
 import SummaryCards from '../components/optimization/SummaryCards';
 import RecommendationCard from '../components/optimization/RecommendationCard';
@@ -27,18 +29,20 @@ export default function OptimizationPage() {
   const { t } = useI18n();
   const api = useApi();
   const { orgId } = useOrg();
+  const { scope } = useAdminScope();
+  const scopeType = scope?.scopeType;
+  const projectId = scopeType === 'project' ? scope?.projectId || '' : '';
+  const platformScope = scopeType === 'platform';
 
   const [overview, setOverview] = useState<OptimizationOverview | null>(null);
   const [recommendations, setRecommendations] = useState<OptimizationRecommendation[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [stale, setStale] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
   const [permissionDenied, setPermissionDenied] = useState(false);
 
   const [rule, setRule] = useState('');
   const [status, setStatus] = useState('active');
-  const [organization, setOrganization] = useState('');
   const [model, setModel] = useState('');
   const [minSaving, setMinSaving] = useState('');
   const [offset, setOffset] = useState(0);
@@ -46,28 +50,36 @@ export default function OptimizationPage() {
 
   const [selected, setSelected] = useState<OptimizationRecommendation | null>(null);
   const [dismissTarget, setDismissTarget] = useState<OptimizationRecommendation | null>(null);
-  const [orgOptions, setOrgOptions] = useState<Array<{ id: string; label: string }>>([]);
   const [modelOptions, setModelOptions] = useState<Array<{ id: string; label: string }>>([]);
 
   const query = useMemo(() => {
     const q = new URLSearchParams();
     if (rule) q.set('rule', rule);
     if (status && status !== 'all') q.set('status', status);
-    if (organization) q.set('organization_id', organization);
     if (model) q.set('model_id', model);
     if (minSaving) q.set('min_saving', minSaving);
+    if (projectId) q.set('project_id', projectId);
     q.set('page.offset', String(offset));
     q.set('page.limit', String(PAGE_SIZE));
     return q.toString();
-  }, [rule, status, organization, model, minSaving, offset]);
+  }, [rule, status, model, minSaving, offset, projectId]);
+
+  const projectQuery = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
 
   const load = useCallback(async () => {
-    if (!orgId) return;
+    if (platformScope) {
+      setLoading(false);
+      return;
+    }
+    if (!orgId || (scopeType === 'project' && !projectId)) return;
     setLoading(true);
     setError('');
     try {
       const [ov, list] = await Promise.all([
-        api.get<{ overview: OptimizationOverview }>(`/api/v1/admin/optimization`, orgId),
+        api.get<{ overview: OptimizationOverview }>(
+          `/api/v1/admin/optimization${projectQuery}`,
+          orgId,
+        ),
         api.get<ListOptimizationRecommendationsResponse>(
           `/api/v1/admin/optimization/recommendations${query ? `?${query}` : ''}`,
           orgId,
@@ -79,7 +91,7 @@ export default function OptimizationPage() {
       setStale(false);
       setPermissionDenied(false);
     } catch (e: any) {
-      if (e?.code === 10036) {
+      if (e?.code === 10036 || e?.code === 10006) {
         setPermissionDenied(true);
       } else {
         setError(e?.message || t('optimization.loadFailed'));
@@ -88,30 +100,20 @@ export default function OptimizationPage() {
     } finally {
       setLoading(false);
     }
-  }, [api, orgId, query, t]);
+  }, [api, orgId, query, projectQuery, platformScope, scopeType, projectId, t]);
 
   useEffect(() => {
     setOffset(0);
-  }, [rule, status, organization, model, minSaving]);
+  }, [rule, status, model, minSaving, projectId]);
 
   // Filter choices resolve to readable names (never raw ids) so the operator
-  // can search by organization or model name.
+  // can search by model name.
   useEffect(() => {
     let active = true;
-    Promise.all([
-      api.get<{ organizations?: Array<Record<string, unknown>> }>(
-        '/api/v1/admin/tenancy/organizations?page.limit=100',
-        orgId,
-      ),
-      api.get<{ models?: Array<Record<string, unknown>> }>('/api/v1/admin/models?page.limit=200', orgId),
-    ])
-      .then(([orgs, models]) => {
+    api
+      .get<{ models?: Array<Record<string, unknown>> }>('/api/v1/admin/models?page.limit=200', orgId)
+      .then((models) => {
         if (!active) return;
-        setOrgOptions(
-          (orgs.organizations || [])
-            .map((o) => ({ id: String(o.organizationId || ''), label: String(o.displayName || o.name || '') }))
-            .filter((o) => o.id !== ''),
-        );
         setModelOptions(
           (models.models || [])
             .map((m) => ({ id: String(m.modelId || ''), label: String(m.name || m.modelId || '') }))
@@ -119,10 +121,7 @@ export default function OptimizationPage() {
         );
       })
       .catch(() => {
-        if (active) {
-          setOrgOptions([]);
-          setModelOptions([]);
-        }
+        if (active) setModelOptions([]);
       });
     return () => {
       active = false;
@@ -134,20 +133,7 @@ export default function OptimizationPage() {
     void load();
   }, [load]);
 
-  usePolling(() => void load(), 30000, !loading);
-
-  const refreshNow = useCallback(async () => {
-    if (!orgId) return;
-    setRefreshing(true);
-    try {
-      await api.post<RefreshOptimizationResponse>(`/api/v1/admin/optimization:refresh`, orgId, {});
-      await load();
-    } catch (e: any) {
-      setError(e?.message || t('optimization.loadFailed'));
-    } finally {
-      setRefreshing(false);
-    }
-  }, [api, orgId, load, t]);
+  usePolling(() => void load(), 30000, !loading && !platformScope);
 
   const applyUpdate = useCallback((updated: OptimizationRecommendation) => {
     setRecommendations((prev) => prev.map((r) => (r.recommendationId === updated.recommendationId ? updated : r)));
@@ -159,7 +145,7 @@ export default function OptimizationPage() {
       if (!dismissTarget || !orgId) return;
       try {
         const res = await api.post<DismissRecommendationResponse>(
-          `/api/v1/admin/optimization/recommendations/${dismissTarget.recommendationId}:dismiss`,
+          `/api/v1/admin/optimization/recommendations/${dismissTarget.recommendationId}:dismiss${projectQuery}`,
           orgId,
           { reason, note },
         );
@@ -178,7 +164,7 @@ export default function OptimizationPage() {
       if (!orgId) return;
       try {
         const res = await api.post<GetOptimizationRecommendationResponse>(
-          `/api/v1/admin/optimization/recommendations/${rec.recommendationId}:restore`,
+          `/api/v1/admin/optimization/recommendations/${rec.recommendationId}:restore${projectQuery}`,
           orgId,
           {},
         );
@@ -191,7 +177,7 @@ export default function OptimizationPage() {
     [api, orgId, applyUpdate, load, t],
   );
 
-  if (permissionDenied) {
+  if (platformScope || permissionDenied) {
     return (
       <div>
         <div className="page-header">
@@ -211,9 +197,6 @@ export default function OptimizationPage() {
           <h1>{t('optimization.title')}</h1>
           <p className="subtitle">{t('optimization.subtitle')}</p>
         </div>
-        <button data-testid="optimization-refresh-now" onClick={() => void refreshNow()} disabled={refreshing}>
-          {refreshing ? t('common.loading') : t('optimization.refreshNow')}
-        </button>
       </div>
 
       {error && <ErrorBanner message={error} />}
@@ -241,21 +224,6 @@ export default function OptimizationPage() {
             <option value="active">{t('optimization.statusActive')}</option>
             <option value="dismissed">{t('optimization.statusDismissed')}</option>
             <option value="all">{t('optimization.statusAll')}</option>
-          </select>
-        </label>
-        <label className="usage-dim-select">
-          {t('optimization.filterOrganization')}
-          <select
-            data-testid="optimization-filter-organization"
-            value={organization}
-            onChange={(e) => setOrganization(e.target.value)}
-          >
-            <option value="">{t('optimization.allOrganizations')}</option>
-            {orgOptions.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.label}
-              </option>
-            ))}
           </select>
         </label>
         <label className="usage-dim-select">

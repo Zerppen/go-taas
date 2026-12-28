@@ -1,18 +1,17 @@
-// Admin platform usage dashboard (billing > Usage).
+// Admin platform usage statistics dashboard (billing > Usage statistics).
 //
 // Fleet-wide usage and cost across every tenant, over a reporting window of a
 // day up to a year: total cost / tokens / requests / average cost per request,
 // a trend with a metric switcher, and the distribution by organization,
-// project, user or model. Data is settled charge records (the same source the
-// cost analytics page reads), so the numbers reconcile with billing.
+// project, user or model. Data is settled charge records, so the numbers
+// reconcile with billing.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, formatTime, type UsageOverviewResponse, type UsageOverviewSeriesPoint } from '../api';
 import { useOrg } from '../org';
 import { useI18n } from '../i18n';
 import { formatMicros } from '../display';
-import { ErrorBanner } from '../components';
-import { navigate } from '../router';
+import { ErrorBanner, Pagination } from '../components';
 
 type Metric = 'cost' | 'tokens' | 'requests';
 type Dimension = 'organization' | 'project' | 'user' | 'model';
@@ -30,6 +29,7 @@ const RANGE_PRESETS = [
 const DIMENSIONS: Dimension[] = ['organization', 'project', 'user', 'model'];
 
 const METRICS: Metric[] = ['cost', 'tokens', 'requests'];
+const PAGE_SIZE = 20;
 
 // rangeFor resolves the preset (or the custom inputs) to unix seconds.
 function rangeFor(preset: string, customSince: string, customUntil: string): { since: number; until: number } {
@@ -107,6 +107,7 @@ export default function UsagePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [stale, setStale] = useState(false);
+  const [offset, setOffset] = useState(0);
 
   const range = useMemo(
     () => rangeFor(preset, customSince, customUntil),
@@ -148,6 +149,11 @@ export default function UsagePage() {
   const totalRequests = cards ? requestsOf(cards) : 0;
   const dataThrough = cards?.dataThrough && cards.dataThrough !== '0' ? formatTime(cards.dataThrough) : '—';
   const topRows = breakdown.slice(0, 5);
+  const pageRows = breakdown.slice(offset, offset + PAGE_SIZE);
+
+  useEffect(() => {
+    setOffset(0);
+  }, [range.since, range.until, dimension]);
 
   return (
     <div data-testid="usage-overview-page">
@@ -162,18 +168,21 @@ export default function UsagePage() {
       </div>
 
       <div className="panel usage-filters" data-testid="usage-range-bar">
-        <div className="usage-range-pills" role="group" aria-label={t('usage.rangeLabel')}>
-          {RANGE_PRESETS.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              className={preset === p.id ? 'usage-range-pill active' : 'usage-range-pill'}
-              data-testid={`usage-range-${p.id}`}
-              onClick={() => setPreset(p.id)}
-            >
-              {t(p.labelKey)}
-            </button>
-          ))}
+        <div className="usage-filter-group">
+          <span className="usage-filter-label">{t('usage.rangeLabel')}</span>
+          <div className="usage-range-pills" role="group" aria-label={t('usage.rangeLabel')}>
+            {RANGE_PRESETS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className={preset === p.id ? 'usage-range-pill active' : 'usage-range-pill'}
+                data-testid={`usage-range-${p.id}`}
+                onClick={() => setPreset(p.id)}
+              >
+                {t(p.labelKey)}
+              </button>
+            ))}
+          </div>
         </div>
         {preset === 'custom' && (
           <div className="usage-custom-range" data-testid="usage-custom-range">
@@ -197,6 +206,23 @@ export default function UsagePage() {
             </label>
           </div>
         )}
+        <div className="usage-filter-group">
+          <span className="usage-filter-label">{t('usage.dimensionLabel')}</span>
+          <div className="usage-range-pills" role="group" aria-label={t('usage.dimensionLabel')}>
+            {DIMENSIONS.map((d) => (
+              <button
+                key={d}
+                type="button"
+                className={dimension === d ? 'usage-range-pill active' : 'usage-range-pill'}
+                aria-pressed={dimension === d}
+                data-testid={`usage-dimension-${d}`}
+                onClick={() => setDimension(d)}
+              >
+                {t(`usage.dimension.${d}`)}
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="usage-range-note" data-testid="usage-data-through">
           {t('common.dataThrough', { time: dataThrough })}
         </div>
@@ -252,12 +278,13 @@ export default function UsagePage() {
                   <h3>{t('usage.trendTitle')}</h3>
                   <div className="usage-panel-hint">{t('usage.trendHint')}</div>
                 </div>
-                <div className="metric-switcher" role="group" aria-label={t('usage.metricLabel')}>
+                <div className="usage-range-pills" role="group" aria-label={t('usage.metricLabel')}>
                   {METRICS.map((m) => (
                     <button
                       key={m}
                       type="button"
-                      className={metric === m ? 'active' : ''}
+                      className={metric === m ? 'usage-range-pill active' : 'usage-range-pill'}
+                      aria-pressed={metric === m}
                       data-testid={`usage-metric-${m}`}
                       onClick={() => setMetric(m)}
                     >
@@ -306,21 +333,6 @@ export default function UsagePage() {
                 <h3>{t('usage.breakdownTitle')}</h3>
                 <div className="usage-panel-hint">{t('usage.breakdownHint')}</div>
               </div>
-              <div className="usage-dim-tabs" role="tablist" aria-label={t('usage.dimensionLabel')}>
-                {DIMENSIONS.map((d) => (
-                  <button
-                    key={d}
-                    type="button"
-                    role="tab"
-                    aria-selected={dimension === d}
-                    className={dimension === d ? 'usage-dim-tab active' : 'usage-dim-tab'}
-                    data-testid={`usage-dimension-${d}`}
-                    onClick={() => setDimension(d)}
-                  >
-                    {t(`usage.dimension.${d}`)}
-                  </button>
-                ))}
-              </div>
             </div>
             {breakdown.length === 0 ? (
               <div className="empty-state" data-testid="usage-breakdown-empty">
@@ -350,18 +362,11 @@ export default function UsagePage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {breakdown.map((row, i) => {
+                    {pageRows.map((row, i) => {
                       const requests = requestsOf(row);
                       return (
-                        <tr
-                          key={row.dimensionValue}
-                          className="row-link"
-                          data-testid={`usage-breakdown-row-${i}`}
-                          onClick={() =>
-                            navigate(`/admin/cost/${dimension}/${encodeURIComponent(row.dimensionValue)}`)
-                          }
-                        >
-                          <td className="muted">{i + 1}</td>
+                        <tr key={row.dimensionValue} data-testid={`usage-breakdown-row-${i}`}>
+                          <td className="muted">{offset + i + 1}</td>
                           <td>
                             <div className="cell-main">{rowLabel(row, dimension, t)}</div>
                           </td>
@@ -386,6 +391,14 @@ export default function UsagePage() {
                   </tbody>
                 </table>
               </div>
+            )}
+            {breakdown.length > PAGE_SIZE && (
+              <Pagination
+                offset={offset}
+                limit={PAGE_SIZE}
+                total={breakdown.length}
+                onPageChange={setOffset}
+              />
             )}
           </section>
         </>
