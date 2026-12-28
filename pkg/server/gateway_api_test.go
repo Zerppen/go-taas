@@ -398,6 +398,36 @@ func TestGatewayVerifyModelAccessErrorFailsClosed(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), "access check unavailable")
 }
 
+// A post-verification model-access denial must release the admission the
+// verifier already booked. The abort path reuses the usage sink and settler
+// so both the funds hold and the quota lease are retired without a fake
+// request reaching the engine.
+func TestGatewayVerifyAbortsAdmissionWhenModelAccessDenied(t *testing.T) {
+	svc := &fakeGatewayService{
+		verifyFn: func(context.Context, *GatewayVerifyRequest) (*GatewayVerifyResponse, error) {
+			return &GatewayVerifyResponse{
+				Allowed: true, OrganizationID: "org-1", KeyID: "key-1",
+				OwnerUserID: "user-1", ProjectID: "proj-1", AdmissionID: "adm-1",
+			}, nil
+		},
+		accessFn: func(context.Context, string, string, string, string) (bool, string, error) {
+			return false, "model is restricted", nil
+		},
+	}
+	mux := newGatewayTestServer(t, svc, GatewayPluginOptions{Enabled: true})
+	rec := postJSON(mux, gatewayVerifyPath, testGatewayToken,
+		`{"key_digest":"`+strings.Repeat("a", 64)+`","model":"qwen"}`)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	svc.mu.Lock()
+	recorded := append([]*GatewayUsageRequest(nil), svc.recorded...)
+	svc.mu.Unlock()
+	require.Len(t, recorded, 1, "the abort must be reported to the usage sink")
+	assert.Equal(t, "adm-1", recorded[0].RequestID)
+	assert.Equal(t, "error", recorded[0].Status)
+	assert.True(t, recorded[0].Usage.Empty(), "an aborted request consumed no tokens")
+}
+
 // TestGatewayVerifyWithoutModelPassesAccess: a verify without a model (older
 // plugin or a health probe) keeps working, so the checker sees an empty model
 // and the infer implementation allows it.

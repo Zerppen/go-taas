@@ -239,3 +239,50 @@ func TestFundsGateReservesTheClampedOutputSize(t *testing.T) {
 	assert.Equal(t, int64(1024), gate.lastMaxTokens,
 		"the hold covers the clamped output, not what the caller asked for")
 }
+
+// A quota rejection must happen before any money is reserved: the request
+// never runs, so a hold would be a leak with no usage event to release it.
+func TestAdmissionDenialDoesNotTakeAFundsHold(t *testing.T) {
+	env := newTestService(t)
+	env.svc.SetQuotaResolver(fakeLimitsResolver{scopes: tenancy.ScopedQuota{
+		Organization: tenancy.QuotaLimits{MaxConcurrentRequests: 1},
+	}})
+	limiter := &fakeLimiter{decision: admissionDecision{
+		Allowed: false, Code: apierrors.CodeQuotaConcurrencyExceeded, Message: "too many",
+	}}
+	env.svc.SetDataPlaneLimiter(limiter)
+	gate := &fakeFundsGate{allowed: true, reserving: true}
+	env.svc.SetFundsGate(gate)
+	created, err := env.svc.CreateAPIKey(orgCtx("org-a"), &authv1.CreateAPIKeyRequest{Name: "gw"})
+	require.NoError(t, err)
+
+	resp, err := env.svc.VerifyGatewayKey(context.Background(), &server.GatewayVerifyRequest{
+		KeyDigest: KeyDigest(created.GetApiKey()),
+	})
+	require.NoError(t, err)
+	assert.False(t, resp.Allowed)
+	assert.Equal(t, 0, gate.calls, "admission denial must not reach the funds gate")
+}
+
+// A funds denial after admission returns the quota lease immediately.
+func TestFundsDenialReleasesTheAdmission(t *testing.T) {
+	env := newTestService(t)
+	env.svc.SetQuotaResolver(fakeLimitsResolver{scopes: tenancy.ScopedQuota{
+		Organization: tenancy.QuotaLimits{MaxConcurrentRequests: 1},
+	}})
+	limiter := &fakeLimiter{decision: admissionDecision{Allowed: true}}
+	env.svc.SetDataPlaneLimiter(limiter)
+	env.svc.SetFundsGate(&fakeFundsGate{allowed: false, reason: "insufficient_funds"})
+	created, err := env.svc.CreateAPIKey(orgCtx("org-a"), &authv1.CreateAPIKeyRequest{Name: "gw"})
+	require.NoError(t, err)
+
+	resp, err := env.svc.VerifyGatewayKey(context.Background(), &server.GatewayVerifyRequest{
+		KeyDigest: KeyDigest(created.GetApiKey()),
+	})
+	require.NoError(t, err)
+	assert.False(t, resp.Allowed)
+	assert.Equal(t, int(apierrors.CodeInsufficientFunds), resp.Code)
+	require.Len(t, limiter.requests, 1)
+	assert.Equal(t, []string{limiter.requests[0].RequestID}, limiter.settled,
+		"the admitted request must be settled before returning the funds denial")
+}

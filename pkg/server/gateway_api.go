@@ -290,7 +290,8 @@ func (s *commonServer) initGatewayAPI() {
 	}
 
 	if verifier != nil {
-		s.monitorMux.HandleFunc(gatewayVerifyPath, guard(s.verifyHandler(verifier, access)))
+		s.monitorMux.HandleFunc(gatewayVerifyPath,
+			guard(s.verifyHandler(verifier, access, sink, settler)))
 	}
 	// Provider-backed models ride the same token: the endpoints spend the
 	// platform's provider credentials, so the caller has to be as trusted as
@@ -322,7 +323,8 @@ func (s *commonServer) initGatewayAPI() {
 // non-200, so the plugin can tell "the key is bad" from "the platform
 // could not answer" — the two demand different reactions (reject vs
 // fail closed).
-func (s *commonServer) verifyHandler(verifier GatewayVerifier, access GatewayModelAccessChecker) http.HandlerFunc {
+func (s *commonServer) verifyHandler(verifier GatewayVerifier, access GatewayModelAccessChecker,
+	sink GatewayUsageSink, settler GatewayUsageSettler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !requirePOST(w, r) {
 			return
@@ -355,6 +357,7 @@ func (s *commonServer) verifyHandler(verifier GatewayVerifier, access GatewayMod
 			allowed, reason, accessErr := access.GatewayModelAccess(ctx, req.Model,
 				resp.OwnerUserID, resp.OrganizationID, resp.ProjectID)
 			if accessErr != nil {
+				abortGatewayAdmission(r, sink, settler, &req, resp, "model access check unavailable")
 				gatewayVerifyTotal.WithLabelValues("error").Inc()
 				writeGatewayError(w, http.StatusServiceUnavailable, 0,
 					"model access check unavailable")
@@ -364,6 +367,7 @@ func (s *commonServer) verifyHandler(verifier GatewayVerifier, access GatewayMod
 				if reason == "" {
 					reason = "the caller is not allowed to use this model"
 				}
+				abortGatewayAdmission(r, sink, settler, &req, resp, reason)
 				resp.Allowed = false
 				resp.Code = int(apierrors.CodeForbidden)
 				resp.Message = reason
@@ -375,6 +379,44 @@ func (s *commonServer) verifyHandler(verifier GatewayVerifier, access GatewayMod
 		}
 		gatewayVerifyTotal.WithLabelValues(outcome).Inc()
 		writeJSON(w, http.StatusOK, resp)
+	}
+}
+
+// abortGatewayAdmission releases the per-request admission that verification
+// already booked when a later gate (model access) rejects the request. The
+// synthetic zero-usage event reaches metering and billing, which retire the
+// funds hold; the settler releases the concurrency lease and token
+// reservation. Without this cleanup the request would hold resources until
+// their TTLs.
+func abortGatewayAdmission(r *http.Request, sink GatewayUsageSink, settler GatewayUsageSettler,
+	verify *GatewayVerifyRequest, resp *GatewayVerifyResponse, reason string) {
+	if resp == nil || resp.AdmissionID == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), gatewayUsageDeadline)
+	defer cancel()
+	usage := &GatewayUsageRequest{
+		RequestID:      resp.AdmissionID,
+		OrganizationID: resp.OrganizationID,
+		APIKeyID:       resp.KeyID,
+		OwnerUserID:    resp.OwnerUserID,
+		ProjectID:      resp.ProjectID,
+		Model:          verify.Model,
+		Status:         "error",
+		Error:          reason,
+		CompletedAt:    time.Now().Unix(),
+	}
+	if sink != nil {
+		if _, err := sink.RecordGatewayUsage(ctx, usage); err != nil {
+			logger.S().Warnw("gateway plugin: abort usage not recorded",
+				"request_id", usage.RequestID, "err", err)
+		}
+	}
+	if settler != nil {
+		if err := settler.SettleGatewayUsage(ctx, usage); err != nil {
+			logger.S().Warnw("gateway plugin: abort settlement failed",
+				"request_id", usage.RequestID, "err", err)
+		}
 	}
 }
 

@@ -79,18 +79,6 @@ func (s *Service) VerifyGatewayKey(ctx context.Context, req *server.GatewayVerif
 			"code", code, "model", req.Model, "err", err)
 		return nil, err
 	}
-	// Funds gate. A denial is a caller-attributable verdict (402 at the
-	// gateway), while a billing failure is deliberately allowed through by
-	// checkInferenceFunds.
-	if err := s.checkInferenceFunds(ctx, verdict, req.Model); err != nil {
-		code := apierrors.CodeOf(err)
-		if isVerdictCode(code) {
-			return rejectWith(code), nil
-		}
-		logger.S().Warnw("auth: gateway funds check failed",
-			"code", code, "model", req.Model, "err", err)
-		return nil, err
-	}
 	// Admission: the cross-request budgets (concurrency, tokens per minute,
 	// prompt size) are enforced here in Redis, after the key and model checks
 	// and before the request is released to the engine. The funds gate may
@@ -111,6 +99,7 @@ func (s *Service) VerifyGatewayKey(ctx context.Context, req *server.GatewayVerif
 		},
 	}
 	reserved := s.fundsGate != nil && s.fundsGate.ReservationActive()
+	admitted := false
 	if admission.desired() {
 		decision, err := s.adjudicate(ctx, admission)
 		if err != nil {
@@ -126,7 +115,27 @@ func (s *Service) VerifyGatewayKey(ctx context.Context, req *server.GatewayVerif
 		// A reserved admission is per-request: tell the plugin so it does
 		// not answer the next request from its local cache (which would skip
 		// both the funds reservation and the quota lease).
+		admitted = true
 		reserved = true
+	}
+	// Funds gate. A denial is a caller-attributable verdict (402 at the
+	// gateway), while a billing failure is deliberately allowed through by
+	// checkInferenceFunds. It runs after admission so a quota-rejected
+	// request never takes (and leaks) a funds hold.
+	if err := s.checkInferenceFunds(ctx, verdict, req.Model); err != nil {
+		// The request will not run, so the admission lease and token
+		// reservation must be returned immediately instead of waiting for
+		// the lease TTL.
+		if admitted {
+			s.settleUsage(ctx, admissionID, 0)
+		}
+		code := apierrors.CodeOf(err)
+		if isVerdictCode(code) {
+			return rejectWith(code), nil
+		}
+		logger.S().Warnw("auth: gateway funds check failed",
+			"code", code, "model", req.Model, "err", err)
+		return nil, err
 	}
 	return &server.GatewayVerifyResponse{
 		Allowed:                   true,
