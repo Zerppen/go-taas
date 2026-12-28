@@ -1,3 +1,16 @@
+## [1.153.1](https://github.com/go-taas/go-taas/compare/v1.153.0...v1.153.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **auth:** isolate admission limits per quota scope ([dc5b05e](https://github.com/go-taas/go-taas/commit/dc5b05e19e2194cc3dc09de3ce13d350f5d50705))
+* **auth:** reserve funds after quota admission ([55afbea](https://github.com/go-taas/go-taas/commit/55afbeace58fcc111d7c5c082e215f86ea94fe67))
+* **auth:** size admission from the effective output cap ([09c4f3f](https://github.com/go-taas/go-taas/commit/09c4f3fc9a561831b3bb5ff9f3608221101eb6e1))
+* **auth:** use rolling token buckets for TPM admission ([bc3ca61](https://github.com/go-taas/go-taas/commit/bc3ca6125a71ee5162412fe805a6175911a00c67))
+* **gateway:** count tools and images in prompt estimates ([de55c59](https://github.com/go-taas/go-taas/commit/de55c59d3335f9e7226048132c66b1601765d887))
+* **gateway:** enforce output cap when max_tokens is omitted ([33869c2](https://github.com/go-taas/go-taas/commit/33869c201d33ce4d3bdddcf3ad10af42d581b7f7))
+* **gateway:** issue admission ids on the platform ([91eb9c8](https://github.com/go-taas/go-taas/commit/91eb9c844e4c5aa11a54c40098688884bddd4fb3))
+
 # [1.153.0](https://github.com/go-taas/go-taas/compare/v1.152.0...v1.153.0) (2026-12-28)
 
 
