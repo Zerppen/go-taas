@@ -219,6 +219,18 @@ func TestFailsClosedOnAnUnparsableVerdict(t *testing.T) {
 	assert.Equal(t, 503, status)
 }
 
+// The tick clock and trailer callbacks are deliberately no-ops on the
+// request path, but Envoy still invokes them; pin that they stay harmless.
+func TestLifecycleCallbacksAreHarmless(t *testing.T) {
+	host, reset := newHost(t, pluginConfigJSON(""))
+	defer reset()
+	id := host.InitializeHttpContext()
+
+	assert.Equal(t, types.ActionContinue, host.CallOnRequestTrailers(id, nil))
+	assert.Equal(t, types.ActionContinue, host.CallOnResponseTrailers(id, nil))
+	host.Tick()
+}
+
 // TestMapsBusinessCodesToStatuses pins the table an SDK's retry logic reads:
 // a bad key is a 401 (do not retry), a rate limit is a 429 (retry later).
 func TestMapsBusinessCodesToStatuses(t *testing.T) {
