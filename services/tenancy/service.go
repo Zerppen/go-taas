@@ -85,6 +85,17 @@ type Service struct {
 	// auditRecorder is the best-effort audit recorder (feature #15, AD3).
 	// Nil until wired: no audit events are produced.
 	auditRecorder AuditRecorder
+
+	// billingProvisioner opens the default billing account for a newly
+	// created organization. Nil until wired: orgs keep the legacy
+	// no-account behavior (unit tests).
+	billingProvisioner BillingAccountProvisioner
+}
+
+// BillingAccountProvisioner opens the default billing account for a new
+// organization, in the platform's configured default mode.
+type BillingAccountProvisioner interface {
+	ProvisionDefaultBillingAccount(ctx context.Context, organizationID string) error
 }
 
 // AuditRecorder is the best-effort, non-fatal audit recorder seam
@@ -108,6 +119,12 @@ func New(components server.Components) *Service {
 // real service stack against a disposable database.
 func NewForFVT(db *gorm.DB) *Service {
 	return &Service{repo: NewRepository(db)}
+}
+
+// SetBillingAccountProvisioner injects the billing account opener run
+// inside organization creation.
+func (s *Service) SetBillingAccountProvisioner(p BillingAccountProvisioner) {
+	s.billingProvisioner = p
 }
 
 // SetRoleGuard injects the membership role guard (feature #10, AD7).
@@ -333,7 +350,19 @@ func (s *Service) CreateOrganization(ctx context.Context, req *tenancyv1.CreateO
 		Description: req.GetDescription(),
 		State:       StateActive,
 	}
-	if err := repo.CreateOrganization(ctx, org); err != nil {
+	// The organization and its opening billing account commit together:
+	// a tenant that exists without the account the platform promises
+	// would leave billing to fail later at first use.
+	err = repo.db.WithinTx(ctx, func(txCtx context.Context) error {
+		if err := repo.CreateOrganization(txCtx, org); err != nil {
+			return err
+		}
+		if s.billingProvisioner != nil {
+			return s.billingProvisioner.ProvisionDefaultBillingAccount(txCtx, org.ID)
+		}
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	summary, err := s.summarizeOrganization(ctx, repo, org)

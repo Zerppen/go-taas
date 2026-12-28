@@ -466,3 +466,45 @@ func TestServiceDeleteProject(t *testing.T) {
 	_, err = svc.DeleteProject(ctx, &tenancyv1.DeleteProjectRequest{ProjectId: "proj-missing"})
 	assert.EqualValues(t, apierrors.CodeProjectNotFound, apierrors.CodeOf(err))
 }
+
+// fakeBillingProvisioner records the organization-creation hook and can
+// fail on demand.
+type fakeBillingProvisioner struct {
+	calls []string
+	err   error
+}
+
+func (f *fakeBillingProvisioner) ProvisionDefaultBillingAccount(_ context.Context, orgID string) error {
+	f.calls = append(f.calls, orgID)
+	return f.err
+}
+
+// TestCreateOrganizationProvisionsBillingAccount asserts the platform
+// opens the billing account as part of creating the tenant.
+func TestCreateOrganizationProvisionsBillingAccount(t *testing.T) {
+	svc := newTestService(t)
+	prov := &fakeBillingProvisioner{}
+	svc.SetBillingAccountProvisioner(prov)
+
+	_, err := svc.CreateOrganization(context.Background(), &tenancyv1.CreateOrganizationRequest{
+		OrganizationId: "org-prov", DisplayName: "Provisioned",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"org-prov"}, prov.calls)
+}
+
+// TestCreateOrganizationRollsBackWhenBillingProvisioningFails proves the
+// organization and its account commit together: no tenant is left behind
+// without the account the platform promises.
+func TestCreateOrganizationRollsBackWhenBillingProvisioningFails(t *testing.T) {
+	svc := newTestService(t)
+	svc.SetBillingAccountProvisioner(&fakeBillingProvisioner{err: apierrors.New(apierrors.CodeInternal)})
+
+	_, err := svc.CreateOrganization(context.Background(), &tenancyv1.CreateOrganizationRequest{
+		OrganizationId: "org-rollback", DisplayName: "Rollback",
+	})
+	require.Error(t, err)
+	_, findErr := svc.repo.FindOrganization(context.Background(), "org-rollback")
+	assert.Error(t, findErr, "the organization must roll back with its account")
+	assert.True(t, isRecordNotFound(findErr))
+}

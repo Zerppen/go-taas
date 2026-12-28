@@ -649,3 +649,49 @@ func TestCheckInferenceAllowedAdapter(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, allowed)
 }
+
+// fakePlatformBillingMode is the PlatformBillingModeProvider double.
+type fakePlatformBillingMode struct {
+	mode string
+	err  error
+}
+
+func (f fakePlatformBillingMode) PlatformDefaultBillingMode(context.Context) (string, error) {
+	return f.mode, f.err
+}
+
+// TestProvisionDefaultBillingAccount covers the organization-creation
+// hook: a prepaid default when no provider is wired, a postpaid default
+// from the platform setting, and idempotency on retry.
+func TestProvisionDefaultBillingAccount(t *testing.T) {
+	svc := newBillingTestService(t)
+	ctx := context.Background()
+
+	// No provider: historical prepaid default.
+	require.NoError(t, svc.ProvisionDefaultBillingAccount(ctx, "org-pre"))
+	repo, err := svc.accountRepo()
+	require.NoError(t, err)
+	acc, err := repo.FindByOrg(ctx, "org-pre")
+	require.NoError(t, err)
+	require.NotNil(t, acc)
+	assert.Equal(t, AccountModePrepaid, acc.Mode)
+
+	// The configured default drives a new organization's account mode.
+	svc.SetPlatformBillingModeProvider(fakePlatformBillingMode{mode: AccountModePostpaid})
+	require.NoError(t, svc.ProvisionDefaultBillingAccount(ctx, "org-post"))
+	acc, err = repo.FindByOrg(ctx, "org-post")
+	require.NoError(t, err)
+	require.NotNil(t, acc)
+	assert.Equal(t, AccountModePostpaid, acc.Mode)
+
+	// A retry is a no-op, not a duplicate-account error.
+	require.NoError(t, svc.ProvisionDefaultBillingAccount(ctx, "org-post"))
+
+	// A broken provider fails the provisioning rather than silently
+	// choosing a different billing mode.
+	svc.SetPlatformBillingModeProvider(fakePlatformBillingMode{mode: "hybrid"})
+	require.Error(t, svc.ProvisionDefaultBillingAccount(ctx, "org-bad"))
+	acc, err = repo.FindByOrg(ctx, "org-bad")
+	require.NoError(t, err)
+	assert.Nil(t, acc, "a rejected mode must not create an account")
+}

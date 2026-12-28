@@ -85,7 +85,7 @@ func (r *AccountRepository) CreateAccount(ctx context.Context, account *Account,
 		account.ID = uuid.NewString()
 	}
 	var opening *Transaction
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.DB(ctx).Transaction(func(tx *gorm.DB) error {
 		result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(account)
 		if result.Error != nil {
 			return result.Error

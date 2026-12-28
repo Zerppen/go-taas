@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"time"
@@ -125,6 +126,79 @@ func (s *Service) CreateAccount(ctx context.Context, req *billingv1.CreateAccoun
 		Result:         "success",
 	})
 	return &billingv1.CreateAccountResponse{Response: okResponse(), Account: summarizeAccount(created)}, nil
+}
+
+// ProvisionDefaultBillingAccount opens the account for a freshly created
+// organization in the platform's configured default mode. It is
+// idempotent and joins the caller's transaction when one is open.
+func (s *Service) ProvisionDefaultBillingAccount(ctx context.Context, orgID string) error {
+	orgID = strings.TrimSpace(orgID)
+	if orgID == "" {
+		return apierrors.New(apierrors.CodeOrganizationNotFound)
+	}
+	repo, err := s.accountRepo()
+	if err != nil {
+		return err
+	}
+	existing, err := repo.FindByOrg(ctx, orgID)
+	if err != nil {
+		return err
+	}
+	if existing != nil {
+		return nil
+	}
+	mode := AccountModePrepaid
+	if s.defaultBillingModeProvider != nil {
+		configured, err := s.defaultBillingModeProvider.PlatformDefaultBillingMode(ctx)
+		if err != nil {
+			return err
+		}
+		configured = strings.ToLower(strings.TrimSpace(configured))
+		if configured != AccountModePrepaid && configured != AccountModePostpaid {
+			return apierrors.Newf(apierrors.CodeAccountInvalid,
+				"billing: platform default billing mode %q is not prepaid or postpaid", configured)
+		}
+		mode = configured
+	}
+	currency := ""
+	if cfg := config.GetConfig(); cfg != nil {
+		currency = cfg.Billing.Currency
+	}
+	account := &Account{
+		OrganizationID:    orgID,
+		Mode:              mode,
+		BalanceCents:      0,
+		OverdrawPolicy:    OverdrawBlock,
+		Currency:          currency,
+		CycleStartedAt:    monthStartOf(time.Now().UTC()),
+		MonthlyQuotaCents: 0,
+	}
+	created, _, err := repo.CreateAccount(ctx, account, 0)
+	if err != nil {
+		if apierrors.CodeOf(err) == apierrors.CodeAccountInvalid {
+			// A concurrent creation won the unique race: the account
+			// exists, which is the postcondition of this call.
+			if existing, findErr := repo.FindByOrg(ctx, orgID); findErr == nil && existing != nil {
+				return nil
+			}
+		}
+		return err
+	}
+	actor, hasSession, _ := s.resolveSessionActor(ctx)
+	if !hasSession {
+		actor = "system"
+	}
+	s.recordAudit(ctx, &audit.AuditEvent{
+		OrganizationID: orgID,
+		ActorUserID:    actor,
+		ActorType:      "user",
+		Action:         "billing.account.create",
+		ResourceType:   "account",
+		ResourceID:     created.ID,
+		Result:         "success",
+		Metadata:       fmt.Sprintf(`{"source":"organization_create","mode":%q}`, mode),
+	})
+	return nil
 }
 
 // ListAccounts returns the caller org's account (0..1 rows, AC10). The

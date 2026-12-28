@@ -14,6 +14,12 @@ const (
 	GatewaySchemeHTTPS = "https"
 )
 
+// Billing modes a new organization's account may start in.
+const (
+	BillingModePrepaid  = "prepaid"
+	BillingModePostpaid = "postpaid"
+)
+
 // PlatformSetting is the GORM model of the singleton platform_settings
 // row: operator-editable values that describe the installation rather
 // than a tenant.
@@ -41,6 +47,9 @@ type PlatformSetting struct {
 	DefaultLanguage string `gorm:"size:8;not null;default:'zh'"`
 	// Currency is the ISO-4217 code every console shows amounts in.
 	Currency string `gorm:"size:8;not null;default:'CNY'"`
+	// DefaultBillingMode is the billing account mode a newly created
+	// organization starts in ("prepaid" or "postpaid").
+	DefaultBillingMode string `gorm:"size:16;not null;default:'prepaid'"`
 	// UpdatedAt is the last change time.
 	UpdatedAt time.Time
 	// CreatedAt is the row creation time.

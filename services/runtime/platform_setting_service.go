@@ -89,6 +89,7 @@ func platformSettingsToProto(row *PlatformSetting) *runtimev1.PlatformSettings {
 		Timezone:                    row.Timezone,
 		DefaultLanguage:             displayLanguage(row.DefaultLanguage),
 		Currency:                    displayCurrency(row.Currency),
+		DefaultBillingMode:          displayBillingMode(row.DefaultBillingMode),
 	}
 }
 
@@ -173,6 +174,115 @@ func displayCurrency(stored string) string {
 		return stored
 	}
 	return defaultDisplayCurrency
+}
+
+// normaliseBillingMode validates the default account mode. Empty falls
+// back to prepaid, the historical behaviour for an installation that
+// never set the preference.
+func normaliseBillingMode(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", BillingModePrepaid:
+		return BillingModePrepaid, nil
+	case BillingModePostpaid:
+		return BillingModePostpaid, nil
+	default:
+		return "", apierrors.Newf(apierrors.CodeRuntimeSettingInvalid,
+			"runtime: default billing mode must be prepaid or postpaid, got %q", raw)
+	}
+}
+
+// displayBillingMode normalizes a stored mode, defaulting to prepaid.
+func displayBillingMode(stored string) string {
+	mode, err := normaliseBillingMode(stored)
+	if err != nil {
+		return BillingModePrepaid
+	}
+	return mode
+}
+
+// PlatformDefaultBillingMode implements the billing module's seam: the
+// mode a newly created organization's account starts in.
+func (s *Service) PlatformDefaultBillingMode(ctx context.Context) (string, error) {
+	repo, err := s.repository()
+	if err != nil {
+		return "", err
+	}
+	row, err := repo.GetPlatformSettings(ctx)
+	if err != nil {
+		return "", err
+	}
+	return displayBillingMode(row.DefaultBillingMode), nil
+}
+
+// GetPlatformBillingSettings returns the platform-wide default account
+// mode and the settlement currency it sits beside.
+func (s *Service) GetPlatformBillingSettings(ctx context.Context, _ *runtimev1.GetPlatformBillingSettingsRequest) (*runtimev1.GetPlatformBillingSettingsResponse, error) {
+	if err := s.requireAdminRole(ctx); err != nil {
+		return nil, err
+	}
+	repo, err := s.repository()
+	if err != nil {
+		return nil, err
+	}
+	row, err := repo.GetPlatformSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &runtimev1.GetPlatformBillingSettingsResponse{
+		Response:           okResponse(),
+		DefaultBillingMode: displayBillingMode(row.DefaultBillingMode),
+		BillingCurrency:    billingCurrency(),
+		UpdatedBy:          s.actorLabel(ctx, row.UpdatedBy),
+		UpdatedAt:          row.UpdatedAt.Unix(),
+	}, nil
+}
+
+// UpdatePlatformBillingSettings saves only the default account mode and
+// records the change in the audit trail.
+func (s *Service) UpdatePlatformBillingSettings(ctx context.Context, req *runtimev1.UpdatePlatformBillingSettingsRequest) (*runtimev1.UpdatePlatformBillingSettingsResponse, error) {
+	if err := s.requireAdminRole(ctx); err != nil {
+		return nil, err
+	}
+	mode, err := normaliseBillingMode(req.GetDefaultBillingMode())
+	if err != nil {
+		return nil, err
+	}
+	repo, err := s.repository()
+	if err != nil {
+		return nil, err
+	}
+	before, err := repo.GetPlatformSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	updated, err := repo.UpdatePlatformBillingSettings(ctx, mode, s.actor(ctx))
+	if err != nil {
+		return nil, err
+	}
+	if s.auditRecorder != nil {
+		beforeJSON, _ := json.Marshal(map[string]string{
+			"defaultBillingMode": displayBillingMode(before.DefaultBillingMode),
+		})
+		afterJSON, _ := json.Marshal(map[string]string{
+			"defaultBillingMode": displayBillingMode(updated.DefaultBillingMode),
+		})
+		s.auditRecorder.Record(ctx, &audit.AuditEvent{
+			ActorUserID:  s.actor(ctx),
+			ActorType:    "user",
+			Action:       "platform.billing_settings_changed",
+			ResourceType: "runtime",
+			ResourceID:   platformSettingID,
+			Result:       "success",
+			Metadata:     string(mustJSON(map[string]string{"before": string(beforeJSON), "after": string(afterJSON)})),
+		})
+	}
+	return &runtimev1.UpdatePlatformBillingSettingsResponse{
+		Response:           okResponse(),
+		DefaultBillingMode: displayBillingMode(updated.DefaultBillingMode),
+		BillingCurrency:    billingCurrency(),
+		UpdatedBy:          s.actorLabel(ctx, updated.UpdatedBy),
+		UpdatedAt:          updated.UpdatedAt.Unix(),
+	}, nil
 }
 
 // GetPlatformDisplaySettings returns the installation's display preferences.

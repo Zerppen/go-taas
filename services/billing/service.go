@@ -176,6 +176,10 @@ type Service struct {
 	// Nil until wired: no audit events are produced.
 	auditRecorder AuditRecorder
 
+	// defaultBillingModeProvider reads the platform's configured default
+	// account mode when provisioning an organization's account.
+	defaultBillingModeProvider PlatformBillingModeProvider
+
 	// fundsReserver tracks in-flight admissions in Redis so concurrent
 	// callers cannot all spend the last of a balance. Nil until wired, or
 	// when Redis is unavailable: the gate then runs on the accrued spend
@@ -183,6 +187,12 @@ type Service struct {
 	fundsReserver FundsReserver
 	// reserverOnce guards the lazy wiring from the shared components.
 	reserverOnce sync.Once
+}
+
+// PlatformBillingModeProvider resolves the platform-wide default account
+// mode used when an organization is created.
+type PlatformBillingModeProvider interface {
+	PlatformDefaultBillingMode(ctx context.Context) (string, error)
 }
 
 // AuditRecorder is the best-effort, non-fatal audit recorder seam
@@ -230,6 +240,12 @@ func (s *Service) SetSpendLimitResolver(r SpendLimitResolver) { s.spendLimitReso
 // SetRoleGuard injects the org role guard that gates the admin
 // billing-report RPCs by the caller's role (feature-25 AD6).
 func (s *Service) SetRoleGuard(g RoleGuard) { s.roleGuard = g }
+
+// SetPlatformBillingModeProvider injects the platform-default billing
+// mode reader used by organization provisioning.
+func (s *Service) SetPlatformBillingModeProvider(p PlatformBillingModeProvider) {
+	s.defaultBillingModeProvider = p
+}
 
 // SetAuditRecorder injects the best-effort audit recorder (feature #15,
 // AD3). Production wires the audit module; unit tests may inject a fake.

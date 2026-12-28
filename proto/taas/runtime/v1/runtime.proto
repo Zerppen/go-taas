@@ -86,6 +86,45 @@ service RuntimeService {
   rpc UpdatePlatformDisplaySettings(UpdatePlatformDisplaySettingsRequest) returns (UpdatePlatformDisplaySettingsResponse) {
     option (google.api.http) = {put: "/api/v1/admin/platform-display-settings" body: "*"};
   }
+
+  // GetPlatformBillingSettings returns the platform-wide billing default:
+  // the mode a newly created organization's account starts in.
+  rpc GetPlatformBillingSettings(GetPlatformBillingSettingsRequest) returns (GetPlatformBillingSettingsResponse) {
+    option (google.api.http) = {get: "/api/v1/admin/platform-billing-settings"};
+  }
+
+  // UpdatePlatformBillingSettings saves only the default billing mode.
+  // Supported values are "prepaid" and "postpaid"; anything else returns
+  // 12905 and writes nothing.
+  rpc UpdatePlatformBillingSettings(UpdatePlatformBillingSettingsRequest) returns (UpdatePlatformBillingSettingsResponse) {
+    option (google.api.http) = {put: "/api/v1/admin/platform-billing-settings" body: "*"};
+  }
+}
+
+message GetPlatformBillingSettingsRequest {}
+
+message GetPlatformBillingSettingsResponse {
+  taas.common.v1.Response response = 1;
+  // default_billing_mode is "prepaid" or "postpaid".
+  string default_billing_mode = 2;
+  // billing_currency is the platform's settlement currency from the server
+  // configuration.
+  string billing_currency = 3;
+  string updated_by = 4;
+  int64 updated_at = 5;
+}
+
+message UpdatePlatformBillingSettingsRequest {
+  // default_billing_mode is "prepaid" or "postpaid".
+  string default_billing_mode = 1;
+}
+
+message UpdatePlatformBillingSettingsResponse {
+  taas.common.v1.Response response = 1;
+  string default_billing_mode = 2;
+  string billing_currency = 3;
+  string updated_by = 4;
+  int64 updated_at = 5;
 }
 
 message UpdatePlatformDisplaySettingsRequest {
@@ -279,6 +318,9 @@ message PlatformSettings {
   string default_language = 9;
   // currency is the ISO-4217 code every console shows amounts in.
   string currency = 10;
+  // default_billing_mode is the mode a newly created organization's
+  // billing account starts in: "prepaid" or "postpaid".
+  string default_billing_mode = 11;
 }
 
 message GetPlatformSettingsRequest {}
