@@ -137,6 +137,11 @@ type GatewayVerifyResponse struct {
 	MaxOutputTokensPerRequest int64  `json:"max_output_tokens_per_request,omitempty"`
 	OwnerUserID               string `json:"owner_user_id,omitempty"`
 	ProjectID                 string `json:"project_id,omitempty"`
+	// AdmissionID is the platform-issued identity for this request's
+	// admission reservation, funds hold and usage settlement. It is not
+	// taken from the caller: a reused client request id must not merge
+	// two in-flight leases or two metering vouchers.
+	AdmissionID string `json:"admission_id,omitempty"`
 	// Reserve tells the gateway this verdict reserved the request's cost,
 	// so it must not be reused for another request: a cached copy would
 	// skip the reservation that makes the admission atomic.

@@ -18,6 +18,8 @@ import (
 	"context"
 	"strings"
 
+	"github.com/google/uuid"
+
 	authv1 "github.com/go-taas/go-taas/proto/taas/auth/v1"
 
 	apierrors "github.com/go-taas/go-taas/pkg/errors"
@@ -48,11 +50,15 @@ func (s *Service) VerifyGatewayKey(ctx context.Context, req *server.GatewayVerif
 		return rejectWith(apierrors.CodeAPIKeyInvalid), nil
 	}
 
+	// The platform issues the identity used by admission, the funds hold and
+	// usage settlement. The caller-controlled id is only a correlation value:
+	// reusing it must not collapse two concurrency leases or two vouchers.
+	admissionID := uuid.NewString()
 	// The request identity only exists on this path: the public
 	// VerifyAPIKey contract has no field for it. Attaching it lets the
 	// funds gate reserve this request's cost and lets metering release the
 	// reservation when the usage arrives.
-	ctx = WithFundsHint(ctx, req.RequestID, req.MaxTokens)
+	ctx = WithFundsHint(ctx, admissionID, req.MaxTokens)
 	verdict, err := s.loadAPIKeyVerdict(ctx, &authv1.VerifyAPIKeyRequest{
 		KeyDigest: req.KeyDigest,
 		Model:     req.Model,
@@ -91,7 +97,7 @@ func (s *Service) VerifyGatewayKey(ctx context.Context, req *server.GatewayVerif
 	// fail open by design (AD4); a quota cap may not, so a limiter error is
 	// returned as an error and the gateway fails closed.
 	admission := admissionRequest{
-		RequestID:    req.RequestID,
+		RequestID:    admissionID,
 		Organization: verdict.OrganizationID,
 		Project:      verdict.ProjectID,
 		User:         verdict.OwnerUserID,
@@ -133,8 +139,19 @@ func (s *Service) VerifyGatewayKey(ctx context.Context, req *server.GatewayVerif
 		MaxOutputTokensPerRequest: verdict.MaxOutputTokensPerRequest,
 		OwnerUserID:               verdict.OwnerUserID,
 		ProjectID:                 verdict.ProjectID,
+		AdmissionID:               admissionIDForResponse(reserved, admissionID),
 		Reserve:                   reserved,
 	}, nil
+}
+
+// admissionIDForResponse only mints a per-request identity when the verdict
+// is not cacheable. A reusable verdict cannot carry a request id, or the next
+// request would reuse the previous request's lease and voucher.
+func admissionIDForResponse(reserved bool, admissionID string) string {
+	if !reserved {
+		return ""
+	}
+	return admissionID
 }
 
 // SettleGatewayUsage implements server.GatewayUsageSettler: the usage event

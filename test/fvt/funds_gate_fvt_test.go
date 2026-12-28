@@ -238,9 +238,10 @@ func TestFVTFundsGateReservesAcrossConcurrentAdmissions(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, first.Allowed)
 	assert.True(t, first.Reserve, "a held admission must not be reused")
+	assert.NotEmpty(t, first.AdmissionID, "the platform must issue the hold key")
 
 	second, err := env.auth.VerifyGatewayKey(context.Background(), &server.GatewayVerifyRequest{
-		KeyDigest: digest, Model: "model-a", RequestID: "req-b", MaxTokens: 1024,
+		KeyDigest: digest, Model: "model-a", RequestID: "req-a", MaxTokens: 1024,
 	})
 	require.NoError(t, err)
 	assert.False(t, second.Allowed, "the first hold already spent the balance")
@@ -248,7 +249,7 @@ func TestFVTFundsGateReservesAcrossConcurrentAdmissions(t *testing.T) {
 
 	// Recording the first request's usage retires its hold; the money is
 	// spendable again for the second.
-	_, err = reserver.Release(context.Background(), "org-funded", "req-a")
+	_, err = reserver.Release(context.Background(), "org-funded", first.AdmissionID)
 	require.NoError(t, err)
 	third, err := env.auth.VerifyGatewayKey(context.Background(), &server.GatewayVerifyRequest{
 		KeyDigest: digest, Model: "model-a", RequestID: "req-b", MaxTokens: 1024,

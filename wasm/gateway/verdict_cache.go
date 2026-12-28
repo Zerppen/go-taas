@@ -26,7 +26,7 @@ package main
 
 import "strings"
 
-const verdictFieldCount = 12
+const verdictFieldCount = 14
 
 // encodeVerdict serializes a verdict for shared data.
 func encodeVerdict(v *verdict) []byte {
@@ -46,6 +46,8 @@ func encodeVerdict(v *verdict) []byte {
 		sanitizeField(v.ownerUserID),
 		sanitizeField(v.projectID),
 		boolField(v.reserve),
+		sanitizeField(v.admissionID),
+		formatInt(v.retryAfter),
 	}
 	return []byte(strings.Join(parts, "|"))
 }
@@ -60,7 +62,7 @@ func decodeVerdict(raw []byte) (*verdict, bool) {
 	}
 	nums := make([]int64, verdictFieldCount)
 	for i, part := range parts {
-		if i == 0 || i == 7 || i == 8 || i == 9 || i == 10 || i == 11 {
+		if i == 0 || i == 7 || i == 8 || i == 9 || i == 10 || i == 11 || i == 12 {
 			continue
 		}
 		n, ok := parseFloat(part)
@@ -90,6 +92,8 @@ func decodeVerdict(raw []byte) (*verdict, bool) {
 		organizationID:            parts[7],
 		keyID:                     parts[8],
 		reserve:                   reserve,
+		admissionID:               parts[12],
+		retryAfter:                nums[13],
 	}, true
 }
 

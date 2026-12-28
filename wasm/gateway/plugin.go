@@ -63,6 +63,9 @@ type pluginContext struct {
 	cfg *config
 	// vmID makes generated request ids unique per worker.
 	vmID uint32
+	// nodeTag fingerprints the Envoy node identity so generated ids stay
+	// distinct across gateway replicas as well as workers.
+	nodeTag string
 	// clock is the coarse second counter this worker ticks forward.
 	clock int64
 }
@@ -127,6 +130,10 @@ func (p *pluginContext) OnPluginStart(pluginConfigurationSize int) types.OnPlugi
 		return types.OnPluginStartStatusFailed
 	}
 	p.cfg = cfg
+	if raw, err := proxywasm.GetProperty([]string{"node", "id"}); err == nil && len(raw) > 0 {
+		sum := keyDigest(string(raw))
+		p.nodeTag = sum[:8]
+	}
 	// The tick drives the coarse clock (see time.go). It must be armed here,
 	// before the first request, or every TTL and token bucket would read a
 	// frozen clock.
@@ -162,10 +169,11 @@ func (h *httpContext) OnHttpRequestHeaders(_ int, endOfStream bool) types.Action
 	if idx := strings.IndexByte(h.path, '?'); idx >= 0 {
 		h.path = h.path[:idx]
 	}
-	h.requestID, _ = proxywasm.GetHttpRequestHeader(headerRequestID)
-	if h.requestID == "" {
-		h.requestID = h.generateRequestID()
-	}
+	// Never trust the inbound x-request-id: it is caller-controlled and used
+	// as an idempotency key for leases and vouchers. Generate a fresh
+	// platform id; the server may replace it with the admission identity it
+	// issued for this request.
+	h.requestID = h.generateRequestID()
 	// Propagate the id so the platform's request logs and the engine's
 	// logs can be joined to this voucher.
 	_ = proxywasm.ReplaceHttpRequestHeader(headerRequestID, h.requestID)
@@ -333,6 +341,14 @@ func (h *httpContext) applyVerdict(v *verdict) {
 		return
 	}
 	h.verdict = v
+	if v.admissionID != "" {
+		// The platform issued a per-request identity for the admission it
+		// just booked. Use it for the usage report and settlement; the
+		// caller-supplied header must not be the settlement key. Request
+		// headers have already been released, so the upstream provisional
+		// id stays as it was.
+		h.requestID = v.admissionID
+	}
 
 	// Rate limit (pipeline step 02) after auth, because an unauthenticated
 	// request must be cheaper to reject than a rate-limited one.
@@ -604,7 +620,11 @@ func (h *httpContext) storeVerdict(v *verdict) {
 // what the ledger's idempotency needs.
 func (h *httpContext) generateRequestID() string {
 	h.plugin.vmID++
-	return "gw-" + strconv.FormatUint(uint64(h.startedAtSeconds), 36) + "-" +
+	prefix := "gw-"
+	if h.plugin.nodeTag != "" {
+		prefix += h.plugin.nodeTag + "-"
+	}
+	return prefix + strconv.FormatUint(uint64(h.startedAtSeconds), 36) + "-" +
 		strconv.FormatUint(uint64(h.plugin.vmID), 36)
 }
 

@@ -280,9 +280,9 @@ func TestPropagatesARequestID(t *testing.T) {
 		"a request id must be propagated for metering")
 }
 
-// TestKeepsTheCallersRequestID proves an inbound id is reused rather than
-// replaced: a caller correlating its own logs must keep working.
-func TestKeepsTheCallersRequestID(t *testing.T) {
+// TestIgnoresCallerSuppliedRequestID keeps the caller id out of the
+// idempotency keys: reusing one must not merge two leases or vouchers.
+func TestIgnoresCallerSuppliedRequestID(t *testing.T) {
 	host, reset := newHost(t, pluginConfigJSON(""))
 	defer reset()
 	id := host.InitializeHttpContext()
@@ -293,11 +293,37 @@ func TestKeepsTheCallersRequestID(t *testing.T) {
 
 	for _, kv := range host.GetCurrentRequestHeaders(id) {
 		if kv[0] == headerRequestID {
-			assert.Equal(t, "caller-supplied-id", kv[1])
+			assert.NotEqual(t, "caller-supplied-id", kv[1])
+			assert.NotEmpty(t, kv[1])
 			return
 		}
 	}
 	t.Fatal("the request id header was dropped")
+}
+
+// TestServerAdmissionIDBecomesTheRequestID proves the platform-issued
+// identity replaces the gateway's provisional id after verification, so the
+// upstream and usage report both use the duplicate-safe admission key.
+func TestServerAdmissionIDBecomesTheRequestID(t *testing.T) {
+	host, reset := newHost(t, pluginConfigJSON(""))
+	defer reset()
+	id := host.InitializeHttpContext()
+
+	headers := append(requestHeaders("/v1/chat/completions", "Bearer "+testKey),
+		[2]string{headerRequestID, "caller-supplied-id"})
+	host.CallOnRequestHeaders(id, headers, false)
+	host.CallOnRequestBody(id, []byte(`{"model":"m","max_tokens":10}`), true)
+	host.CallOnHttpCallResponse(0, [][2]string{{":status", "200"}}, nil,
+		verifyOK(`"admission_id":"srv-1","reserve":true`))
+
+	host.CallOnResponseHeaders(id, [][2]string{{":status", "200"}}, false)
+	host.CallOnResponseBody(id,
+		[]byte(`{"usage":{"prompt_tokens":1,"completion_tokens":2}}`), true)
+	callouts := host.GetCalloutAttributesFromContext(id)
+	require.Len(t, callouts, 2)
+	body := string(callouts[1].Body)
+	assert.Contains(t, body, `"request_id":"srv-1"`)
+	assert.NotContains(t, body, "caller-supplied-id")
 }
 
 // TestEmitsUsageFromANonStreamingResponse is the metering half: the engine's
@@ -738,7 +764,8 @@ func TestVerifyCarriesTheRequestIdentity(t *testing.T) {
 	callout := host.GetCalloutAttributesFromContext(id)
 	require.Len(t, callout, 1)
 	body := string(callout[0].Body)
-	assert.Contains(t, body, `"request_id":"req-identity"`)
+	assert.Contains(t, body, `"request_id":"gw-`)
+	assert.NotContains(t, body, `"request_id":"req-identity"`)
 	assert.Contains(t, body, `"max_tokens":640`)
 }
 

@@ -28,6 +28,7 @@ type fakeFundsGate struct {
 	lastRequestID string
 	lastModel     string
 	lastMaxTokens int64
+	requestIDs    []string
 	// reserving mirrors the gate's ReservationActive answer.
 	reserving bool
 }
@@ -39,6 +40,7 @@ func (f *fakeFundsGate) CheckInferenceAllowed(_ context.Context, orgID, ownerID,
 	f.calls++
 	f.lastOrg, f.lastOwn, f.lastPrj = orgID, ownerID, projectID
 	f.lastRequestID, f.lastModel, f.lastMaxTokens = requestID, model, maxOutputTokens
+	f.requestIDs = append(f.requestIDs, requestID)
 	return f.allowed, f.reason, f.err
 }
 
@@ -179,6 +181,15 @@ func TestFundsGateBypassesTheCacheForReservedRequests(t *testing.T) {
 	assert.Equal(t, "model-a", gate.lastModel)
 	assert.Equal(t, int64(512), gate.lastMaxTokens)
 	assert.NotEmpty(t, gate.lastRequestID)
+	assert.Len(t, gate.requestIDs, 3)
+	seen := map[string]bool{}
+	for i, id := range gate.requestIDs {
+		assert.NotEqual(t, "req-"+string(rune('a'+i)), id,
+			"the caller id must not be the funds hold key")
+		assert.NotEmpty(t, id)
+		assert.False(t, seen[id], "each request needs a fresh admission id")
+		seen[id] = true
+	}
 }
 
 // Without reservation the cached verdict stays reusable, so a burst still

@@ -197,9 +197,12 @@ func TestVerifyGatewayKeyAdmission(t *testing.T) {
 	resp, err := env.svc.VerifyGatewayKey(context.Background(), gatewayVerify(created.GetApiKey(), "qwen", "req-1"))
 	require.NoError(t, err)
 	require.True(t, resp.Allowed)
+	require.NotEmpty(t, resp.AdmissionID, "the platform must issue the admission identity")
+	assert.NotEqual(t, "req-1", resp.AdmissionID,
+		"a caller-supplied request id must not become the admission id")
 	require.Len(t, limiter.requests, 1)
 	got := limiter.requests[0]
-	assert.Equal(t, "req-1", got.RequestID)
+	assert.Equal(t, resp.AdmissionID, got.RequestID)
 	assert.EqualValues(t, 64, got.Limits.MaxInputTokens)
 	assert.EqualValues(t, 500, got.Scopes.Organization.MaxTokensPerMinute)
 	assert.EqualValues(t, 2, got.Scopes.Organization.MaxConcurrentRequests)
@@ -220,8 +223,9 @@ func TestVerifyGatewayKeyAdmission(t *testing.T) {
 	require.Error(t, err)
 
 	// Settlement releases the lease by request id.
-	require.NoError(t, env.svc.SettleGatewayUsage(context.Background(), usageFor("req-1", 10, 20)))
-	assert.Equal(t, []string{"req-1"}, limiter.settled)
+	require.NoError(t, env.svc.SettleGatewayUsage(context.Background(),
+		usageFor(resp.AdmissionID, 10, 20)))
+	assert.Equal(t, []string{resp.AdmissionID}, limiter.settled)
 }
 
 // TestDataPlaneLeaseTTL is a guard on the documented bound: the lease must
