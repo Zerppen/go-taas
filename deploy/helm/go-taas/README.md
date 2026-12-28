@@ -353,7 +353,7 @@ helm install taas deploy/helm/go-taas \
 ```
 
 With no further overrides the release provisions PostgreSQL, Redis and RabbitMQ
-in cluster, generates their credentials (and the two encryption master keys)
+in cluster, generates their credentials (and the encryption master keys)
 into the chart Secret, and wires the control plane to them. Keycloak is **not**
 deployed by default (`dependencies.keycloak.mode: disabled`): the platform seeds
 the administrator `admin` in its own account store with the password from
@@ -488,6 +488,7 @@ Secret and reads these keys from it:
 | `redis-password` | `CONFIG_REDIS_PASSWORD` (`""` when the instance has no auth) |
 | `webhook-secret-encryption-key` | `CONFIG_WEBHOOK_SECRETENCRYPTIONKEY` (optional; omit only if you configure the key another way) |
 | `provider-secret-encryption-key` | `CONFIG_PROVIDER_SECRETENCRYPTIONKEY` (optional, same rule) |
+| `payment-secret-encryption-key` | `CONFIG_BILLING_PAYMENT_SECRETENCRYPTIONKEY` (optional, same rule; protects real payment-channel PSP credentials) |
 
 ```yaml
 secrets:
@@ -767,9 +768,18 @@ mount the same filesystem into the server with
   PostgreSQL, Redis and RabbitMQ; the provisioned instances are single-replica
   and restart with `Recreate`.
 * `secrets.existingSecret` set, with strong values for
-  `webhook-secret-encryption-key` and `provider-secret-encryption-key` —
-  leaving them empty makes the platform fall back to its documented
-  development key.
+  `webhook-secret-encryption-key`, `provider-secret-encryption-key`, and
+  `payment-secret-encryption-key` — leaving them empty makes the platform
+  fall back to its documented development key.
+* If real payment channels are enabled (currently Stripe Checkout), add a
+  `stripe` channel on the Payments page and register
+  `<console public origin>/api/v1/billing/payment-callbacks/<channel id>` in
+  Stripe, subscribing to `checkout.session.completed`,
+  `checkout.session.async_payment_succeeded`,
+  `checkout.session.async_payment_failed`, and `checkout.session.expired`.
+  The production callback endpoint must use HTTPS. Keep
+  `payment-secret-encryption-key` stable across upgrades/reinstalls, or
+  existing channel credentials can no longer be decrypted.
 * `dependencies.postgresql.external.sslMode` set to `require` or
   `verify-full` for a remote database.
 * `dependencies.redis.internal.auth.enabled: true` and

@@ -46,6 +46,9 @@
         },
         "providerSecretEncryptionKey": {
           "type": "string"
+        },
+        "paymentSecretEncryptionKey": {
+          "type": "string"
         }
       }
     },

@@ -341,6 +341,10 @@ type BillingPaymentConfig struct {
 	// channel that credits a balance on a bare POST would be a free-money
 	// path. Compose/e2e set it true explicitly.
 	MockEnabled bool `mapstructure:"mockEnabled"`
+	// SecretEncryptionKey is the AES-256-GCM master key for PSP credentials
+	// stored with payment channels. Empty falls back to a development-only key
+	// derived from the MQ namespace; production must set it.
+	SecretEncryptionKey string `mapstructure:"secretEncryptionKey"`
 }
 
 // BillingAutoRechargeConfig holds the auto-recharge runner settings

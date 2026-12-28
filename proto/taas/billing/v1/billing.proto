@@ -178,7 +178,9 @@ service BillingService {
 
   // ---- Payments, invoices & auto-recharge (feature-14) ----
 
-  // CreatePaymentChannel registers a payment channel.
+  // CreatePaymentChannel registers a payment channel. A "stripe" channel
+  // carries the merchant credentials and redirect URLs in its
+  // stripe config; the credentials are write-only.
   // Admin-surface API: served under /api/v1/admin.
   rpc CreatePaymentChannel(CreatePaymentChannelRequest) returns (CreatePaymentChannelResponse) {
     option (google.api.http) = {
@@ -212,6 +214,9 @@ service BillingService {
   }
 
   // CreatePaymentIntent creates a payment intent for a prepaid account.
+  // A mock channel settles through PayPaymentIntent; a real channel creates
+  // its hosted-checkout session and settles only through the signed PSP
+  // callback.
   // Admin-surface API: served under /api/v1/admin.
   rpc CreatePaymentIntent(CreatePaymentIntentRequest) returns (CreatePaymentIntentResponse) {
     option (google.api.http) = {
@@ -220,7 +225,9 @@ service BillingService {
     };
   }
 
-  // PayPaymentIntent completes a payment intent via the mock channel.
+  // PayPaymentIntent completes a payment intent via the mock channel. It
+  // is rejected for real PSP channels, whose payments settle only through
+  // their signed callbacks.
   // Admin-surface API: served under /api/v1/admin.
   rpc PayPaymentIntent(PayPaymentIntentRequest) returns (PayPaymentIntentResponse) {
     option (google.api.http) = {
@@ -965,18 +972,41 @@ message DebitOrganizationResponse {
 
 // ---- Payments, invoices & auto-recharge (feature-14) ----
 
+// StripeChannelConfig is the write-only configuration of a Stripe
+// Checkout payment channel. The platform never returns secret_key or
+// webhook_secret.
+message StripeChannelConfig {
+  // secret_key is the Stripe secret API key (sk_... or rk_...).
+  string secret_key = 1;
+  // webhook_secret is the signing secret of the Stripe webhook endpoint
+  // registered for this channel (whsec_...).
+  string webhook_secret = 2;
+  // success_url is where Stripe redirects the payer after a successful
+  // Checkout Session. It may contain Stripe's {CHECKOUT_SESSION_ID}
+  // placeholder.
+  string success_url = 3;
+  // cancel_url is where Stripe redirects the payer when Checkout is
+  // canceled. Optional.
+  string cancel_url = 4;
+}
+
 message PaymentChannel {
   string channel_id = 1;
   string type = 2;
   string display_name = 3;
   bool enabled = 4;
   int64 created_at = 5;
+  // webhook_path is the public path at which this channel receives signed
+  // PSP callbacks. Empty for the mock channel.
+  string webhook_path = 6;
 }
 
 message CreatePaymentChannelRequest {
   string channel_id = 1;
   string type = 2;
   string display_name = 3;
+  // stripe is required when type is "stripe" and ignored for "mock".
+  StripeChannelConfig stripe = 4;
 }
 message CreatePaymentChannelResponse {
   taas.common.v1.Response response = 1;
@@ -1017,6 +1047,11 @@ message PaymentIntent {
   int64 paid_at = 9;
   // pay_url is the channel redirect/QR URL (mock: a console pay URL).
   string pay_url = 10;
+  // currency is the ISO 4217 currency code the intent was created in.
+  string currency = 11;
+  // provider_ref is the PSP's identifier for the checkout session, for
+  // reconciliation with the provider's dashboard. Empty for the mock channel.
+  string provider_ref = 12;
 }
 
 message CreatePaymentIntentRequest {

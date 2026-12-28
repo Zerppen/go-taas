@@ -347,6 +347,10 @@ billing:
   # real PSP adapter; otherwise any pending intent could be self-paid.
   payment:
     mockEnabled: false
+    # secretEncryptionKey encrypts PSP credentials stored with a payment
+    # channel. Empty falls back to a development-only key derived from the MQ
+    # namespace; production must set it.
+    secretEncryptionKey: ""
   # autoRecharge configures the feature-14 auto-recharge runner: it tops
   # up prepaid accounts whose balance falls below their threshold. It needs
   # the mock payment channel, so it stays idle while payment.mockEnabled is

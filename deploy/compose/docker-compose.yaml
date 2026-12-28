@@ -190,6 +190,9 @@ services:
       # It is disabled unless explicitly enabled; local compose enables it so
       # the console demo and e2e payment flow work.
       CONFIG_BILLING_PAYMENT_MOCKENABLED: ${BILLING_PAYMENT_MOCK_ENABLED:-true}
+      # Feature-14: real payment-channel credentials are encrypted at rest.
+      # Read from the .env file; empty falls back to a dev-only key.
+      CONFIG_BILLING_PAYMENT_SECRETENCRYPTIONKEY: ${PAYMENT_SECRET_ENCRYPTION_KEY:-}
       CONFIG_BILLING_REPORTS_ENABLED: "true"
       CONFIG_BILLING_REPORTS_GENERATORINTERVAL: ${BILLING_REPORTS_GENERATOR_INTERVAL:-5s}
       CONFIG_BILLING_REPORTS_SCHEDULEINTERVAL: ${BILLING_REPORTS_SCHEDULE_INTERVAL:-1m}

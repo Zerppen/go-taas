@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -160,6 +161,16 @@ type Service struct {
 	invoiceRepo *InvoiceRepository
 	// accounts is the feature-#8 account repository, wired lazily.
 	accounts *AccountRepository
+	// paymentSecretKeyValue encrypts PSP credentials stored with payment
+	// channels at rest.
+	paymentSecretKeyValue string
+	// stripeAPIBaseURL is a test seam for the Stripe adapter; empty uses
+	// Stripe's documented production endpoint.
+	stripeAPIBaseURL string
+	// paymentHTTPClient and paymentClock are test seams for provider HTTP
+	// calls and webhook signature time checks.
+	paymentHTTPClient *http.Client
+	paymentClock      func() time.Time
 
 	// auditRecorder is the best-effort audit recorder (feature #15, AD3).
 	// Nil until wired: no audit events are produced.
@@ -187,7 +198,15 @@ type AuditRecorder interface {
 // on first use from the shared components (the database component is
 // initialized by server Init, which runs after service construction).
 func New(components server.Components) *Service {
-	return &Service{components: components}
+	cfg := config.GetConfig()
+	secretKey := ""
+	if cfg != nil {
+		secretKey = cfg.Billing.Payment.SecretEncryptionKey
+		if secretKey == "" {
+			secretKey = devPaymentKeyPrefix + cfg.MQ.Namespace
+		}
+	}
+	return &Service{components: components, paymentSecretKeyValue: secretKey}
 }
 
 // SetOrgGuard injects the tenancy read guard (the SetDeleteModelGuard
@@ -403,7 +422,11 @@ func validateRange(since, until int64) (int64, int64, error) {
 // GORM database and MQ client. It exists so full-verification tests can
 // wire the real service stack against a disposable database and bus.
 func NewForFVT(db *gorm.DB, publisher mq.Client) *Service {
-	return &Service{repo: NewRepository(db), publisher: publisher}
+	return &Service{
+		repo:                  NewRepository(db),
+		publisher:             publisher,
+		paymentSecretKeyValue: devPaymentKeyPrefix + "fvt",
+	}
 }
 
 // MigrateSchemaForFVT applies the billing schema (price_entries,

@@ -1233,7 +1233,7 @@ func requirePlatformAdmin(ctx context.Context) error {
 		return nil
 	}
 	return apierrors.Newf(apierrors.CodeForbidden,
-		"billing: only a platform administrator can manage organization balances")
+		"billing: this operation requires a platform administrator")
 }
 
 // ListOrganizationBalances returns every organization with its money position.

@@ -102,6 +102,15 @@ spec:
                   key: provider-secret-encryption-key
                   optional: true
             {{- end }}
+            {{- if not (dig "billing" "payment" "secretEncryptionKey" "" .Values.taasServer.secretConfig) }}
+            # Master key for real payment-channel credentials at rest.
+            - name: CONFIG_BILLING_PAYMENT_SECRETENCRYPTIONKEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: payment-secret-encryption-key
+                  optional: true
+            {{- end }}
             {{- range $name, $backend := .Values.storage.backends }}
             {{- if eq (default "" $backend.type) "objectstore" }}
             {{- $credentials := (default dict $backend.objectStore.credentials) }}

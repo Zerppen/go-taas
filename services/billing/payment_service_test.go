@@ -61,7 +61,7 @@ func TestCreatePaymentIntent(t *testing.T) {
 	svc := newPaymentTestService(t)
 	accID := seedPrepaidAccount(t, svc, "org-1", 1000)
 
-	resp, err := svc.CreatePaymentIntent(context.Background(), &billingv1.CreatePaymentIntentRequest{
+	resp, err := svc.CreatePaymentIntent(paymentAdminContext(), &billingv1.CreatePaymentIntentRequest{
 		AccountId: accID, AmountCents: 500, Channel: mockChannelID, IdempotencyKey: "k1",
 	})
 	require.NoError(t, err)
@@ -74,7 +74,7 @@ func TestCreatePaymentIntent(t *testing.T) {
 	assert.Equal(t, int64(1000), acc.BalanceCents, "AC1: account not credited yet")
 
 	// Non-positive amount → 10512.
-	_, err = svc.CreatePaymentIntent(context.Background(), &billingv1.CreatePaymentIntentRequest{
+	_, err = svc.CreatePaymentIntent(paymentAdminContext(), &billingv1.CreatePaymentIntentRequest{
 		AccountId: accID, AmountCents: 0, Channel: mockChannelID, IdempotencyKey: "k2",
 	})
 	assert.EqualValues(t, apierrors.CodePaymentIntentInvalid, apierrors.CodeOf(err))
@@ -86,14 +86,14 @@ func TestPayPaymentIntent(t *testing.T) {
 	svc := newPaymentTestService(t)
 	accID := seedPrepaidAccount(t, svc, "org-1", 1000)
 
-	resp, err := svc.CreatePaymentIntent(context.Background(), &billingv1.CreatePaymentIntentRequest{
+	resp, err := svc.CreatePaymentIntent(paymentAdminContext(), &billingv1.CreatePaymentIntentRequest{
 		AccountId: accID, AmountCents: 500, Channel: mockChannelID, IdempotencyKey: "k1",
 	})
 	require.NoError(t, err)
 	intentID := resp.GetIntent().GetIntentId()
 
 	// Pay it.
-	paid, err := svc.PayPaymentIntent(context.Background(), &billingv1.PayPaymentIntentRequest{IntentId: intentID})
+	paid, err := svc.PayPaymentIntent(paymentAdminContext(), &billingv1.PayPaymentIntentRequest{IntentId: intentID})
 	require.NoError(t, err)
 	assert.Equal(t, IntentStatusPaid, paid.GetIntent().GetStatus())
 
@@ -103,7 +103,7 @@ func TestPayPaymentIntent(t *testing.T) {
 	assert.Equal(t, int64(1500), acc.BalanceCents, "AC2: credited exactly once")
 
 	// Retry the callback: idempotent, no double credit (AC3).
-	_, err = svc.PayPaymentIntent(context.Background(), &billingv1.PayPaymentIntentRequest{IntentId: intentID})
+	_, err = svc.PayPaymentIntent(paymentAdminContext(), &billingv1.PayPaymentIntentRequest{IntentId: intentID})
 	require.NoError(t, err)
 	acc, err = svc.accounts.FindByID(context.Background(), accID)
 	require.NoError(t, err)
@@ -211,11 +211,11 @@ func TestPaymentIntentDoesNotPublishInvoicePaid(t *testing.T) {
 		return nil
 	}))
 	accID := seedPrepaidAccount(t, svc, "org-1", 1000)
-	resp, err := svc.CreatePaymentIntent(context.Background(), &billingv1.CreatePaymentIntentRequest{
+	resp, err := svc.CreatePaymentIntent(paymentAdminContext(), &billingv1.CreatePaymentIntentRequest{
 		AccountId: accID, AmountCents: 500, Channel: mockChannelID, IdempotencyKey: "k1",
 	})
 	require.NoError(t, err)
-	_, err = svc.PayPaymentIntent(context.Background(), &billingv1.PayPaymentIntentRequest{IntentId: resp.GetIntent().GetIntentId()})
+	_, err = svc.PayPaymentIntent(paymentAdminContext(), &billingv1.PayPaymentIntentRequest{IntentId: resp.GetIntent().GetIntentId()})
 	require.NoError(t, err)
 	assert.NotContains(t, events, webhook.EventInvoicePaid)
 }
@@ -252,7 +252,7 @@ func TestCreatePaymentIntentRejectsUnknownOrDisabledChannel(t *testing.T) {
 	svc := newPaymentTestService(t)
 	accID := seedPrepaidAccount(t, svc, "org-1", 1000)
 
-	_, err := svc.CreatePaymentIntent(context.Background(), &billingv1.CreatePaymentIntentRequest{
+	_, err := svc.CreatePaymentIntent(paymentAdminContext(), &billingv1.CreatePaymentIntentRequest{
 		AccountId: accID, AmountCents: 100, Channel: "no-such-channel", IdempotencyKey: "k1",
 	})
 	assert.EqualValues(t, apierrors.CodePaymentChannelInvalid, apierrors.CodeOf(err))
@@ -262,7 +262,7 @@ func TestCreatePaymentIntentRejectsUnknownOrDisabledChannel(t *testing.T) {
 	}))
 	_, err = svc.paymentRepo.SetChannelEnabled(context.Background(), "disabled", false)
 	require.NoError(t, err)
-	_, err = svc.CreatePaymentIntent(context.Background(), &billingv1.CreatePaymentIntentRequest{
+	_, err = svc.CreatePaymentIntent(paymentAdminContext(), &billingv1.CreatePaymentIntentRequest{
 		AccountId: accID, AmountCents: 100, Channel: "disabled", IdempotencyKey: "k2",
 	})
 	assert.EqualValues(t, apierrors.CodePaymentChannelInvalid, apierrors.CodeOf(err))
@@ -270,7 +270,7 @@ func TestCreatePaymentIntentRejectsUnknownOrDisabledChannel(t *testing.T) {
 	// With the mock gate off, even the seeded mock channel is not payable.
 	cfg := config.GetConfig()
 	cfg.Billing.Payment.MockEnabled = false
-	_, err = svc.CreatePaymentIntent(context.Background(), &billingv1.CreatePaymentIntentRequest{
+	_, err = svc.CreatePaymentIntent(paymentAdminContext(), &billingv1.CreatePaymentIntentRequest{
 		AccountId: accID, AmountCents: 100, Channel: mockChannelID, IdempotencyKey: "k3",
 	})
 	assert.EqualValues(t, apierrors.CodePaymentChannelInvalid, apierrors.CodeOf(err))
@@ -283,17 +283,17 @@ func TestCreatePaymentIntentIdempotencyReplay(t *testing.T) {
 	svc := newPaymentTestService(t)
 	accID := seedPrepaidAccount(t, svc, "org-1", 1000)
 
-	first, err := svc.CreatePaymentIntent(context.Background(), &billingv1.CreatePaymentIntentRequest{
+	first, err := svc.CreatePaymentIntent(paymentAdminContext(), &billingv1.CreatePaymentIntentRequest{
 		AccountId: accID, AmountCents: 500, Channel: mockChannelID, IdempotencyKey: "same-key", Reference: "order-1",
 	})
 	require.NoError(t, err)
-	again, err := svc.CreatePaymentIntent(context.Background(), &billingv1.CreatePaymentIntentRequest{
+	again, err := svc.CreatePaymentIntent(paymentAdminContext(), &billingv1.CreatePaymentIntentRequest{
 		AccountId: accID, AmountCents: 500, Channel: mockChannelID, IdempotencyKey: "same-key", Reference: "order-1",
 	})
 	require.NoError(t, err)
 	assert.Equal(t, first.GetIntent().GetIntentId(), again.GetIntent().GetIntentId())
 
-	_, err = svc.CreatePaymentIntent(context.Background(), &billingv1.CreatePaymentIntentRequest{
+	_, err = svc.CreatePaymentIntent(paymentAdminContext(), &billingv1.CreatePaymentIntentRequest{
 		AccountId: accID, AmountCents: 501, Channel: mockChannelID, IdempotencyKey: "same-key", Reference: "order-1",
 	})
 	assert.EqualValues(t, apierrors.CodePaymentIntentInvalid, apierrors.CodeOf(err))
@@ -306,7 +306,7 @@ func TestPayPaymentIntentRollsBackOnCreditFailure(t *testing.T) {
 	svc := newPaymentTestService(t)
 	accID := seedPrepaidAccount(t, svc, "org-1", 1000)
 
-	created, err := svc.CreatePaymentIntent(context.Background(), &billingv1.CreatePaymentIntentRequest{
+	created, err := svc.CreatePaymentIntent(paymentAdminContext(), &billingv1.CreatePaymentIntentRequest{
 		AccountId: accID, AmountCents: 500, Channel: mockChannelID, IdempotencyKey: "k1",
 	})
 	require.NoError(t, err)
@@ -320,7 +320,7 @@ func TestPayPaymentIntentRollsBackOnCreditFailure(t *testing.T) {
 		IdempotencyKey: "payment:" + intentID, CreatedAt: time.Now().UTC(),
 	}).Error)
 
-	_, err = svc.PayPaymentIntent(context.Background(), &billingv1.PayPaymentIntentRequest{IntentId: intentID})
+	_, err = svc.PayPaymentIntent(paymentAdminContext(), &billingv1.PayPaymentIntentRequest{IntentId: intentID})
 	require.Error(t, err)
 
 	stored, err := svc.paymentRepo.FindIntentByID(context.Background(), intentID)

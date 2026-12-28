@@ -146,6 +146,42 @@ func (r *PaymentRepository) FindIntentByIdempotencyKey(ctx context.Context, key 
 	return &row, nil
 }
 
+// FindIntentByProviderRef returns the intent created for a provider's checkout
+// reference. It is the primary reconciliation key for signed callbacks: a
+// retried provider session can still reference an earlier intent id in its
+// metadata even though the platform now holds the same session under the
+// current intent.
+func (r *PaymentRepository) FindIntentByProviderRef(ctx context.Context, ref string) (*PaymentIntent, error) {
+	var row PaymentIntent
+	err := r.DB(ctx).Where("provider_ref = ?", ref).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// UpdateIntentCheckout persists a hosted-checkout URL and provider reference
+// on a still-pending intent.
+func (r *PaymentRepository) UpdateIntentCheckout(ctx context.Context, id, payURL, providerRef string) error {
+	result := r.DB(ctx).Model(&PaymentIntent{}).
+		Where("id = ? AND status = ?", id, IntentStatusPending).
+		Updates(map[string]interface{}{
+			"pay_url":      payURL,
+			"provider_ref": providerRef,
+			"updated_at":   time.Now().UTC(),
+		})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return apierrors.New(apierrors.CodePaymentIntentInvalid)
+	}
+	return nil
+}
+
 // ListIntents returns payment intents, newest first, filtered by
 // account and status.
 func (r *PaymentRepository) ListIntents(ctx context.Context, accountID, status string, offset, limit int) ([]*PaymentIntent, int64, error) {
@@ -187,13 +223,25 @@ func (r *PaymentRepository) MarkIntentPaid(ctx context.Context, intent *PaymentI
 // MarkIntentPaidAtomic is MarkIntentPaid with the transition result exposed.
 // paid reports whether this call changed the row from pending to paid.
 func (r *PaymentRepository) MarkIntentPaidAtomic(ctx context.Context, intent *PaymentIntent) (*PaymentIntent, bool, error) {
+	return r.markIntentPaidWithStatuses(ctx, intent, []string{IntentStatusPending})
+}
+
+// MarkIntentPaidAtomicFromProvider accepts a signed provider success event
+// arriving after a failed/expired status transition. The status update and
+// the ledger credit remain one transaction, and an already-paid row is
+// idempotent.
+func (r *PaymentRepository) MarkIntentPaidAtomicFromProvider(ctx context.Context, intent *PaymentIntent) (*PaymentIntent, bool, error) {
+	return r.markIntentPaidWithStatuses(ctx, intent, []string{IntentStatusPending, IntentStatusFailed, IntentStatusExpired})
+}
+
+func (r *PaymentRepository) markIntentPaidWithStatuses(ctx context.Context, intent *PaymentIntent, allowed []string) (*PaymentIntent, bool, error) {
 	var current PaymentIntent
 	paidNow := false
 	err := database.NewManager(r.db).WithinTx(ctx, func(txCtx context.Context) error {
 		tx := r.DB(txCtx)
 		now := time.Now().UTC()
 		result := tx.Model(&PaymentIntent{}).
-			Where("id = ? AND status = ?", intent.ID, IntentStatusPending).
+			Where("id = ? AND status IN ?", intent.ID, allowed).
 			Updates(map[string]interface{}{
 				"status":     IntentStatusPaid,
 				"paid_at":    now,
@@ -226,4 +274,43 @@ func (r *PaymentRepository) MarkIntentPaidAtomic(ctx context.Context, intent *Pa
 		return nil, false, err
 	}
 	return &current, paidNow, nil
+}
+
+// MarkIntentTerminalFromProvider records a provider-reported failure or
+// expiration. Only a pending row moves; an already-paid intent is left paid
+// and the call is an idempotent no-op for other terminal states.
+func (r *PaymentRepository) MarkIntentTerminalFromProvider(ctx context.Context, intent *PaymentIntent, status string) (*PaymentIntent, error) {
+	if status != IntentStatusFailed && status != IntentStatusExpired {
+		return nil, apierrors.New(apierrors.CodePaymentIntentInvalid)
+	}
+	var current PaymentIntent
+	err := database.NewManager(r.db).WithinTx(ctx, func(txCtx context.Context) error {
+		tx := r.DB(txCtx)
+		now := time.Now().UTC()
+		result := tx.Model(&PaymentIntent{}).
+			Where("id = ? AND status = ?", intent.ID, IntentStatusPending).
+			Updates(map[string]interface{}{
+				"status":     status,
+				"updated_at": now,
+			})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 1 {
+			intent.Status = status
+			current = *intent
+			return nil
+		}
+		if err := tx.Where("id = ?", intent.ID).First(&current).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return apierrors.New(apierrors.CodePaymentIntentInvalid)
+			}
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &current, nil
 }

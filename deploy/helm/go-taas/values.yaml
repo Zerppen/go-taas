@@ -62,9 +62,10 @@ imagePullSecrets: []
 #   redis-password                   the Redis password ("" when Redis has no auth)
 #   webhook-secret-encryption-key    webhook secret-at-rest master key
 #   provider-secret-encryption-key   provider key-at-rest master key
+#   payment-secret-encryption-key    payment-channel credential master key
 #
 # Keys referenced by the chart but missing from an `existingSecret` are
-# optional *only* for the two encryption keys: the platform then falls back
+# optional *only* for the encryption keys: the platform then falls back
 # to the documented development key, so production installs must provide
 # them (here, in the Secret, or through `secretConfig`).
 secrets:
@@ -74,6 +75,8 @@ secrets:
   webhookSecretEncryptionKey: ""
   # -- Master key for external-provider API keys at rest. Empty generates a random key.
   providerSecretEncryptionKey: ""
+  # -- Master key for payment-channel credentials at rest. Empty generates a random key.
+  paymentSecretEncryptionKey: ""
 
 # Third-party dependencies. See the file header for the `mode` semantics.
 dependencies:
