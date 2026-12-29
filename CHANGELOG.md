@@ -1,3 +1,10 @@
+# [1.154.0](https://github.com/go-taas/go-taas/compare/v1.153.1...v1.154.0) (2026-12-29)
+
+
+### Features
+
+* **admin:** complete operations workspace review items ([90d7f68](https://github.com/go-taas/go-taas/commit/90d7f68c3338e3f73e61ab717877a7fa05e7004f))
+
 ## [1.153.1](https://github.com/go-taas/go-taas/compare/v1.153.0...v1.153.1) (2026-12-28)
 
 
