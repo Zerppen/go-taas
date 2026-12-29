@@ -92,3 +92,11 @@ This change addresses those four findings without adding a new aggregate API or 
 | Alert API/UI | `test/e2e/tests/faultDiagnosis.js`: endpoint chain and fault triage controls |
 | Scope/navigation | `web` build, locale parity and console deployment check with platform owner/admin scopes |
 | Shared state | Fault list, fault detail and operations overview regression tests in the existing e2e suites |
+
+## 8. Non-goals and limits
+
+- No on-call rotation scheduler, paging provider integration or rule-based automatic routing. Ownership and escalation are explicit operator actions recorded on the incident.
+- No new notification fan-out for triage transitions; the existing notification center behaviour is unchanged.
+- No bulk triage, auto-close on silence, or automatic escalation timer.
+- No data migration or backfill for incidents created before the new fields existed.
+- The added Nightwatch coverage runs against the compose verification stack; live deployment verification used the deployed console and admin APIs.
