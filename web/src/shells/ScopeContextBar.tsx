@@ -48,7 +48,9 @@ export default function ScopeContextBar() {
       return values.reduce<number>((sum, v) => sum + (v || 0), 0);
     };
     const load = async () => {
-      const [alerts] = await Promise.all([activeAlerts()]);
+      const [alerts] = await Promise.all([
+        scope.scopeType === 'platform' ? activeAlerts() : Promise.resolve(undefined),
+      ]);
       if (cancelled) return;
       const next: Counts = { alerts };
       if (scope.scopeType === 'platform') {
@@ -64,7 +66,7 @@ export default function ScopeContextBar() {
         }
       } else if (scope.scopeType === 'organization' && scope.organizationId) {
         const [projects, members] = await Promise.allSettled([
-          api.get<unknown>('/api/v1/admin/tenancy/projects?page.limit=1', orgId),
+          api.get<unknown>(`/api/v1/admin/tenancy/projects?organizationId=${scope.organizationId}&page.limit=1`, orgId),
           api.get<unknown>(`/api/v1/admin/tenancy/organizations/${scope.organizationId}/members?page.limit=1`, orgId),
         ]);
         if (!cancelled) {
