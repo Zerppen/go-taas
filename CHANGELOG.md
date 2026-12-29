@@ -1,3 +1,10 @@
+## [1.155.2](https://github.com/go-taas/go-taas/compare/v1.155.1...v1.155.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* **admin:** scope impact counts to the active boundary ([468d8d5](https://github.com/go-taas/go-taas/commit/468d8d5629ca69f9c8097a9ec076b150a0432586))
+
 ## [1.155.1](https://github.com/go-taas/go-taas/compare/v1.155.0...v1.155.1) (2026-12-29)
 
 
