@@ -13,6 +13,11 @@
 > Maintainer 组成临时 Steering Committee，晋升确认只需活跃 Maintainer 简单多数
 > （见 `GOVERNANCE.zh-cn.md` §7）。第三名 Maintainer 确认后该模式自动结束。
 
+> **维护者招募。** 领域是多对多的：一个 Maintainer 可以覆盖多个功能领域，一个
+> 功能领域也可以有多名 Maintainer。感兴趣的话，提交一个修改本文件的 Pull
+> Request：在 §2 的 Maintainer 表中新增一行，填写 GitHub、姓名、起始时间和
+> §6.1 中的一个或多个领域。PR 按 `GOVERNANCE.zh-cn.md` §4 的流程评审。
+
 ## 1. Steering Committee（临时）
 
 | GitHub | 姓名 | 起始时间 | 范围 | 备注 |
@@ -23,9 +28,23 @@
 
 ## 2. Maintainer（维护者）
 
-| GitHub | 姓名 | 起始时间 | 领域 |
+| GitHub | 姓名 | 起始时间 | 领域（可多个） |
 | --- | --- | --- | --- |
-| [@sanmuny](https://github.com/sanmuny) | Sen Wang | 2026-10-22 | 全仓库（bootstrap） |
+| [@sanmuny](https://github.com/sanmuny) | Sen Wang | 2026-10-22 | 全部领域（bootstrap） |
+| | | | 推理服务与运行时 |
+| | | | 推理镜像管理 |
+| | | | 模型目录与供给 |
+| | | | 数据面网关与模型路由 |
+| | | | 计量与计费 |
+| | | | 身份、多租户与配额 |
+| | | | 可观测性与可靠性 |
+| | | | 前端控制台 |
+| | | | DevOps 与发布工程 |
+| | | | 开发者体验与提示词工具（可选） |
+
+领域是多对多的：在“领域”列填写 §6.1 中的一个或多个功能领域；一个领域也可以有
+多名 Maintainer。GitHub、姓名、起始时间为空的行是等待 Maintainer 加入的开放
+领域。
 
 ## 3. Reviewer（评审者）
 
@@ -43,10 +62,34 @@
 
 ## 6. 领域与所有权
 
-领域是路径所有权的基本单位。每个领域对应一个 GitHub Team 与一条
+### 6.1 功能维护领域
+
+下表的功能领域是 Maintainer 的招募单位，和领域是多对多的：一个 Maintainer 可以
+覆盖多个领域，一个领域也可以有多名 Maintainer。Maintainer 实际覆盖的领域写在
+§2。
+
+| 模块 | 覆盖服务 / 代码 | 建议团队 |
+| --- | --- | --- |
+| 推理服务与运行时 | infer、runtime、batch、vgpu、accelerator、cluster、Controller | `@go-taas/area-inference` |
+| 推理镜像管理 | image、pkg/registry、镜像上传、兼容矩阵、镜像预热 | `@go-taas/area-image` |
+| 模型目录与供给 | model、模型下载、上传、存储后端、搬运与节点预热 | `@go-taas/area-model` |
+| 数据面网关与模型路由 | wasm/gateway、model-router、routing、provider | `@go-taas/area-dataplane` |
+| 计量与计费 | metering、billing、optimization | `@go-taas/area-billing` |
+| 身份、多租户与配额 | auth、tenancy、audit、account | `@go-taas/area-identity` |
+| 可观测性与可靠性 | observability、tracing、resourcemetrics、fault、notification、webhook | `@go-taas/area-observability` |
+| 前端控制台 | web/，用户台和管理台共 124 个 TSX 页面或组件 | `@go-taas/area-web` |
+| DevOps 与发布工程 | deploy/、build/、CI/CD、Makefile、发布脚本 | `@go-taas/area-devops` |
+| 开发者体验与提示词工具（可选） | prompt、evaluation、docs、Playground/Quickstart | `@go-taas/area-devx` |
+
+建议团队名是目标团队。在这些 Team 创建并接入 `CODEOWNERS` 之前，§6.2 和 §7
+中的路径所有权团队仍然有效。
+
+### 6.2 路径所有权
+
+领域是路径所有权的基本单位。每个路径领域对应一个 GitHub Team 与一条
 `.github/CODEOWNERS` 记录。Team 创建前，由 bootstrap 所有者负责该领域的评审。
 
-| 领域 | 路径 | GitHub Team | bootstrap 所有者 | 状态 |
+| 路径领域 | 路径 | GitHub Team | bootstrap 所有者 | 状态 |
 | --- | --- | --- | --- | --- |
 | 核心服务 | `/services/` | `@go-taas/area-core` | [@sanmuny](https://github.com/sanmuny) | 待创建 Team |
 | 共享包 | `/pkg/` | `@go-taas/area-core` | [@sanmuny](https://github.com/sanmuny) | 待创建 Team |
@@ -57,7 +100,7 @@
 | 测试 | `/test/` | `@go-taas/area-test` | [@sanmuny](https://github.com/sanmuny) | 待创建 Team |
 | 文档与站点 | `/site/docs/`、根目录 `*.md` | `@go-taas/area-docs` | [@sanmuny](https://github.com/sanmuny) | 待创建 Team |
 
-当某个领域出现第二名稳定 Maintainer 时，按 `GOVERNANCE.zh-cn.md` §12 升级为独立
+当某个路径领域出现第二名稳定 Maintainer 时，按 `GOVERNANCE.zh-cn.md` §12 升级为独立
 领域 Team。
 
 ## 7. 待创建的 Team
@@ -79,6 +122,9 @@
 | `triagers` | 全部 Triager | Triage | backlog 管理 |
 
 Reviewer 加入所属领域 Team。Triager 只加入 `triagers`。
+
+§6.1 的功能领域团队名是目标；在领域迁移时创建这些 Team，并把它们接入
+`CODEOWNERS`。迁移完成前，以上路径所有权团队继续生效。
 
 ## 8. 评审服务等级
 
@@ -117,7 +163,7 @@ Maintainer。这是容量信号，不是惩罚。
 - [ ] 限制 Actions 只能运行 `.github/workflows/` 中的工作流，并要求首次贡献者
       的工作流需批准。
 - [ ] 启用 secret scanning 与 Dependabot 告警。
-- [ ] 确认 Discussions 分类与 §6 的领域一致。
+- [ ] 确认 Discussions 分类与 §6.1 的功能领域一致。
 - [ ] 保留 `good first issue` 与 `help wanted` 标签用于新人引导。
 
 ## 10. 修改本文件

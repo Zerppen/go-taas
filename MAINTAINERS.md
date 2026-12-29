@@ -16,6 +16,12 @@ person owns, and the repository settings that back the rules in
 > (see `GOVERNANCE.md` §7). The mode ends automatically when the third
 > Maintainer is confirmed.
 
+> **Maintainer recruitment.** Areas are many-to-many: a Maintainer may cover
+> one or more functional areas, and one functional area may have multiple
+> Maintainers. If you are interested, open a pull request that edits this file:
+> add your GitHub handle, name, start date, and one or more areas from §6.1 to
+> the Maintainers table in §2. The PR is reviewed under `GOVERNANCE.md` §4.
+
 ## 1. Steering Committee (interim)
 
 | GitHub | Name | Since | Scope | Notes |
@@ -27,9 +33,23 @@ of the third Maintainer being confirmed.
 
 ## 2. Maintainers
 
-| GitHub | Name | Since | Area |
+| GitHub | Name | Since | Area(s) |
 | --- | --- | --- | --- |
-| [@sanmuny](https://github.com/sanmuny) | Sen Wang | 2026-10-22 | Whole repository (bootstrap) |
+| [@sanmuny](https://github.com/sanmuny) | Sen Wang | 2026-10-22 | All areas (bootstrap) |
+| | | | Inference services and runtime |
+| | | | Inference image management |
+| | | | Model catalog and supply |
+| | | | Data-plane gateway and model routing |
+| | | | Metering and billing |
+| | | | Identity, multi-tenancy, and quota |
+| | | | Observability and reliability |
+| | | | Web console |
+| | | | DevOps and release engineering |
+| | | | Developer experience and prompt tooling (optional) |
+
+Areas are many-to-many. List one or more functional areas from §6.1 in the
+Area(s) column; an area may have several Maintainers. Rows with blank GitHub,
+Name, and Since cells are open area slots awaiting a Maintainer.
 
 ## 3. Reviewers
 
@@ -50,11 +70,35 @@ from this file.
 
 ## 6. Areas and ownership
 
-Areas are the unit of path ownership. Each area maps to a GitHub team and a
+### 6.1 Functional maintainer areas
+
+The functional areas below are the recruiting units for Maintainers. They are
+many-to-many: one Maintainer may cover several areas, and one area may have
+several Maintainers. A Maintainer's areas belong in §2.
+
+| Module | Coverage | Suggested team |
+| --- | --- | --- |
+| Inference services and runtime | infer, runtime, batch, vgpu, accelerator, cluster, Controller | `@go-taas/area-inference` |
+| Inference image management | image, pkg/registry, image upload, compatibility matrix, image warmup | `@go-taas/area-image` |
+| Model catalog and supply | model, model download/upload, storage backends, transfer, node warmup | `@go-taas/area-model` |
+| Data-plane gateway and model routing | wasm/gateway, model-router, routing, provider | `@go-taas/area-dataplane` |
+| Metering and billing | metering, billing, optimization | `@go-taas/area-billing` |
+| Identity, multi-tenancy, and quota | auth, tenancy, audit, account | `@go-taas/area-identity` |
+| Observability and reliability | observability, tracing, resourcemetrics, fault, notification, webhook | `@go-taas/area-observability` |
+| Web console | web/, user and admin console with 124 TSX pages or components | `@go-taas/area-web` |
+| DevOps and release engineering | deploy/, build/, CI/CD, Makefile, release scripts | `@go-taas/area-devops` |
+| Developer experience and prompt tooling (optional) | prompt, evaluation, docs, Playground/Quickstart | `@go-taas/area-devx` |
+
+The suggested team names are targets. Until those teams are created and wired
+into `CODEOWNERS`, the path-ownership teams in §6.2 and §7 remain in force.
+
+### 6.2 Path ownership
+
+Areas are the unit of path ownership. Each path area maps to a GitHub team and a
 `.github/CODEOWNERS` entry. Until a team exists, the bootstrap owner is
 responsible for review in that area.
 
-| Area | Paths | GitHub team | Bootstrap owner | Status |
+| Path area | Paths | GitHub team | Bootstrap owner | Status |
 | --- | --- | --- | --- | --- |
 | Core services | `/services/` | `@go-taas/area-core` | [@sanmuny](https://github.com/sanmuny) | Team to create |
 | Shared packages | `/pkg/` | `@go-taas/area-core` | [@sanmuny](https://github.com/sanmuny) | Team to create |
@@ -65,7 +109,7 @@ responsible for review in that area.
 | Tests | `/test/` | `@go-taas/area-test` | [@sanmuny](https://github.com/sanmuny) | Team to create |
 | Documentation & site | `/site/docs/`, root `*.md` | `@go-taas/area-docs` | [@sanmuny](https://github.com/sanmuny) | Team to create |
 
-When an area gains a second stable Maintainer, it becomes a standalone area
+When a path area gains a second stable Maintainer, it becomes a standalone area
 team per `GOVERNANCE.md` §12.
 
 ## 7. Teams to create
@@ -88,6 +132,10 @@ settings, and the day-2 operations are in [GITHUB-TEAMS.md](./GITHUB-TEAMS.md);
 
 Reviewers are added to the area team for their area. Triagers are added to
 `triagers` only.
+
+The functional-area team names in §6.1 are targets; create them as part of the
+area migration and wire them into `CODEOWNERS`. Until then, the path-ownership
+teams above remain the active mapping.
 
 ## 8. Review service levels
 
@@ -129,7 +177,7 @@ the ruleset payload and the bootstrap-mode caveat, are in
 - [ ] Limit Actions to the workflows in `.github/workflows/` and require approval
       for first-time contributors.
 - [ ] Enable secret scanning and Dependabot alerts.
-- [ ] Confirm Discussions categories match the areas in §6.
+- [ ] Confirm Discussions categories match the functional areas in §6.1.
 - [ ] Keep the `good first issue` and `help wanted` labels available for
       newcomer routing.
 
