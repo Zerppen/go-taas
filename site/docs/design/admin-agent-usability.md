@@ -3,7 +3,7 @@
 | Attribute | Content |
 | --- | --- |
 | Feature point | Development-agent optimization of admin-console task navigation, persistent scope context, alert triage workflow, and shared page states |
-| Document scope | Admin navigation IA, pinned/recent/pinned entries and role capabilities, persistent scope context and impact counts, incident alert triage (ownership, acknowledgement, silence, escalation, false positive, deduplication), and shared page header/state components |
+| Document scope | Admin navigation IA, pinned quick-access entries and role capabilities, persistent scope context and impact counts, incident alert triage (ownership, acknowledgement, silence, escalation, false positive, deduplication), and shared page header/state components |
 | Owning modules | `web` admin console (`AdminShell`, `ScopeContextBar`, navigation model, fault pages, shared components), `fault` service and gateway for alert triage |
 | Related documents | [Operations Workspace](./ops-workspace.md) · [Fault Diagnosis and Auto Recovery](./fault-diagnosis-auto-recovery.md) · [Notification Center](./notification-center.md) |
 | Status | Implemented; deployment verified from the console |
@@ -19,7 +19,7 @@ This change addresses those four findings without adding a new aggregate API or 
 | # | Decision | Rationale |
 | --- | --- | --- |
 | D1 | **Admin navigation is grouped by task domain** (`ops`, `inference`, `observe`, `billing`, `access`, `platform`). Existing category IDs, item paths, labels and test IDs are preserved; the single-entry `governance` category is folded into platform. | Operators scan tasks, not resource lists; existing bookmarks and automation stay valid. |
-| D2 | **Quick access** shows pinned and recently visited entries in the sidebar. Both live in `localStorage` and are filtered against the entries granted by the active scope, so stale or revoked entries never render. | Fast return to a working set without a backend preference store. |
+| D2 | **Quick access** shows pinned entries in the sidebar. Pins live in `localStorage` and are filtered against the entries granted by the active scope, so stale or revoked entries never render. Recent visits are intentionally not tracked. | Fast return to a working set without a backend preference store, and no behavioral history is retained. |
 | D3 | **Navigation is capability-filtered from the active scope role**: organization owners keep the organization settings and budget entries, organization administrators keep membership and billing entries, and project/platform admins see their scoped sets. Capability checks are declarative on items. | The role with the narrower grant never sees an entry it cannot operate; the server remains authoritative. |
 | D4 | **Scope context is persistent above every admin page**: scope name/type/role, explicit data boundary (`all organizations` vs `only this organization` vs `only this project`), live impact counts, and the scope switch. The duplicate bottom account switch is removed; existing `admin-scope-switch` test id moves to the context bar. | The active boundary and impact must be visible while acting, not only after opening a menu. |
 | D5 | **Scope impact counts reuse existing list endpoints** with `page.limit=1` and tolerant, independent reads; a failed count is omitted rather than shown as zero. Platform shows organizations/projects/users; organization shows its projects/members; project shows members; active alerts are shown for the platform scope. | No aggregate RPC, no cross-module coupling; the same numbers as the source lists, and no global count is presented as scoped when the source endpoint is not organization-scoped. |
@@ -33,7 +33,7 @@ This change addresses those four findings without adding a new aggregate API or 
 
 ### FR1 — Task navigation and quick access
 - The platform admin navigates by operation task, with observation split out from platform settings and governance merged into platform.
-- Pinned and recent entries survive reloads; pin/unpin uses an explicit control with accessible labels; quick access is scope-filtered.
+- Pinned entries survive reloads; pin/unpin uses an explicit control with accessible labels; quick access is scope-filtered.
 - Existing routes, labels, test IDs `nav-*`, `nav-group-*`, and `nav-cat-ops` remain available.
 
 ### FR2 — Persistent scope context and impact
@@ -75,7 +75,7 @@ This change addresses those four findings without adding a new aggregate API or 
 ## 6. Acceptance Criteria
 
 1. Platform navigation renders the six task domains, the old routes/test ids still resolve, and observation entries are no longer mixed into platform settings.
-2. Pinning and recent navigation persist across reload and disappear when the entry is not granted by the active scope.
+2. Pinned navigation persists across reload and disappears when the entry is not granted by the active scope.
 3. An organization owner sees organization settings and budgets; an organization administrator does not; both retain their membership and billing entries.
 4. Every admin page shows the active scope name, type, role, data boundary and available impact counts; switching scope updates them.
 5. Fault detail exposes acknowledge, assign, silence/clear, escalate and false-positive controls; each action appears in the incident timeline and audit trail.

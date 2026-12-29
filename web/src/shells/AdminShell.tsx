@@ -3,7 +3,7 @@
 // keys (AD12).
 
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ArrowsLeftRight, ClockCounterClockwise, MagnifyingGlass, PushPin, SignOut } from '@phosphor-icons/react';
+import { ArrowsLeftRight, MagnifyingGlass, PushPin, SignOut } from '@phosphor-icons/react';
 import { Router, navigate } from '../router';
 import { getSessionToken, setSessionToken, type SessionInfo } from '../api';
 import { useApi, useRealm } from '../surface';
@@ -43,43 +43,22 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const activeCategory = categoryForPath(navCategories, path);
   const activeItem = activeNavPath(activeCategory.items, path);
   const [pinned, setPinned] = useState<string[]>([]);
-  const [recent, setRecent] = useState<string[]>([]);
   const allNavItems = useMemo(() => navCategories.flatMap((c) => c.items), [navCategories]);
   const pinnedItems = pinned.flatMap((p) => {
     const item = allNavItems.find((i) => i.path === p);
     return item ? [item] : [];
   });
-  const recentItems = recent.flatMap((p) => {
-    const item = allNavItems.find((i) => i.path === p);
-    return item && item.path !== activeItem ? [item] : [];
-  });
 
-  // Pinned and recently visited entries are a local convenience only; they
-  // never grant access and are filtered against the current scope's items.
+  // Pinned entries are a local convenience only; they never grant access
+  // and are filtered against the current scope's items.
   useEffect(() => {
     try {
       const p = JSON.parse(localStorage.getItem('go-taas.admin.nav.pinned') || '[]');
-      const r = JSON.parse(localStorage.getItem('go-taas.admin.nav.recent') || '[]');
       if (Array.isArray(p)) setPinned(p.filter((v): v is string => typeof v === 'string'));
-      if (Array.isArray(r)) setRecent(r.filter((v): v is string => typeof v === 'string'));
     } catch {
       // Ignore malformed quick-access storage.
     }
   }, []);
-
-  useEffect(() => {
-    if (!activeItem) return;
-    setRecent((prev) => {
-      const next = [activeItem, ...prev.filter((p) => p !== activeItem)].slice(0, 6);
-      try {
-        localStorage.setItem('go-taas.admin.nav.recent', JSON.stringify(next));
-      } catch {
-        // Storage is optional.
-      }
-      return next;
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeItem]);
 
   const togglePinned = (target: string) => {
     setPinned((prev) => {
@@ -279,57 +258,29 @@ export function AdminShell({ children }: { children: ReactNode }) {
             the bottom, so a long navigation list cannot push it off screen
             or drag it up and down as categories change. */}
         <div className="sidebar-scroll">
-          {(pinnedItems.length > 0 || recentItems.length > 0) && (
+          {pinnedItems.length > 0 && (
             <div className="nav-quick" data-testid="nav-quick-access">
-              {pinnedItems.length > 0 && (
-                <div data-testid="nav-quick-pinned">
-                  <div className="nav-quick-label">{t('nav.quickPinned')}</div>
-                  {pinnedItems.map((item) => {
-                    const IconComp = item.icon;
-                    return (
-                      <a
-                        key={item.path}
-                        href={item.path}
-                        className="nav-quick-item"
-                        data-testid={`nav-pinned-${item.testid}`}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          navigate(item.path);
-                        }}
-                      >
-                        <IconComp size={15} weight="duotone" aria-hidden="true" />
-                        <span>{t(item.labelKey)}</span>
-                      </a>
-                    );
-                  })}
-                </div>
-              )}
-              {recentItems.length > 0 && (
-                <div data-testid="nav-quick-recent">
-                  <div className="nav-quick-label">
-                    <ClockCounterClockwise size={13} aria-hidden="true" />
-                    {t('nav.quickRecent')}
-                  </div>
-                  {recentItems.slice(0, 4).map((item) => {
-                    const IconComp = item.icon;
-                    return (
-                      <a
-                        key={item.path}
-                        href={item.path}
-                        className="nav-quick-item"
-                        data-testid={`nav-recent-${item.testid}`}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          navigate(item.path);
-                        }}
-                      >
-                        <IconComp size={15} weight="duotone" aria-hidden="true" />
-                        <span>{t(item.labelKey)}</span>
-                      </a>
-                    );
-                  })}
-                </div>
-              )}
+              <div data-testid="nav-quick-pinned">
+                <div className="nav-quick-label">{t('nav.quickPinned')}</div>
+                {pinnedItems.map((item) => {
+                  const IconComp = item.icon;
+                  return (
+                    <a
+                      key={item.path}
+                      href={item.path}
+                      className="nav-quick-item"
+                      data-testid={`nav-pinned-${item.testid}`}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigate(item.path);
+                      }}
+                    >
+                      <IconComp size={15} weight="duotone" aria-hidden="true" />
+                      <span>{t(item.labelKey)}</span>
+                    </a>
+                  );
+                })}
+              </div>
             </div>
           )}
           <div className="sidebar-category-label">

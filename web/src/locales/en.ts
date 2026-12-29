@@ -255,7 +255,6 @@ export const en: Record<string, string> = {
   'adminScope.countMembers': '{count} members',
   'adminScope.countAlerts': '{count} active alerts',
   'nav.quickPinned': 'Pinned',
-  'nav.quickRecent': 'Recent',
   'nav.pin': 'Pin to top',
   'nav.unpin': 'Unpin',
   // Organization settings (requirement 3).

@@ -253,7 +253,6 @@ export const zh: Record<string, string> = {
   'adminScope.countMembers': '{count} 位成员',
   'adminScope.countAlerts': '{count} 条活跃告警',
   'nav.quickPinned': '已固定',
-  'nav.quickRecent': '最近访问',
   'nav.pin': '固定到顶部',
   'nav.unpin': '取消固定',
   // Organization settings (requirement 3).
