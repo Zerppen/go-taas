@@ -216,9 +216,9 @@ func (r *Repository) UpdatePolicy(ctx context.Context, autoRestart, autoReschedu
 	restartJSON, _ := json.Marshal(restart)
 	rescheduleJSON, _ := json.Marshal(reschedule)
 	fields := map[string]any{
-		"auto_restart":     string(restartJSON),
-		"auto_reschedule":  string(rescheduleJSON),
-		"updated_at":       now,
+		"auto_restart":    string(restartJSON),
+		"auto_reschedule": string(rescheduleJSON),
+		"updated_at":      now,
 	}
 	if err := r.db.DB(ctx).Model(&FaultPolicy{}).Where("id = 1").Updates(fields).Error; err != nil {
 		return nil, err
@@ -257,4 +257,65 @@ func incidentNotFound(err error) error {
 		return apierrors.New(apierrors.CodeFaultNotFound)
 	}
 	return err
+}
+
+// AcknowledgeIncident records the first acknowledgement. Repeating the
+// call preserves the original timestamp and actor.
+func (r *Repository) AcknowledgeIncident(ctx context.Context, incidentID, actor string, now time.Time) error {
+	res := r.db.DB(ctx).Model(&Incident{}).
+		Where("id = ? AND acknowledged_at IS NULL", incidentID).
+		Updates(map[string]any{"acknowledged_at": now, "acknowledged_by": actor, "updated_at": now})
+	if res.Error != nil {
+		return res.Error
+	}
+	return nil
+}
+
+// AssignIncident sets or clears the incident owner.
+func (r *Repository) AssignIncident(ctx context.Context, incidentID, owner string, now time.Time) error {
+	return r.db.DB(ctx).Model(&Incident{}).Where("id = ?", incidentID).
+		Updates(map[string]any{"owner": owner, "updated_at": now}).Error
+}
+
+// SilenceIncident sets or clears a temporary silence on the incident.
+func (r *Repository) SilenceIncident(ctx context.Context, incidentID, actor, reason string, until *time.Time, now time.Time) error {
+	fields := map[string]any{
+		"silenced_until": until,
+		"silenced_by":    actor,
+		"silence_reason": reason,
+		"updated_at":     now,
+	}
+	return r.db.DB(ctx).Model(&Incident{}).Where("id = ?", incidentID).Updates(fields).Error
+}
+
+// EscalateIncident increments the escalation level and optionally moves
+// ownership.
+func (r *Repository) EscalateIncident(ctx context.Context, incidentID, actor, reason, owner string, now time.Time) error {
+	fields := map[string]any{
+		"escalation_level":  gorm.Expr("escalation_level + 1"),
+		"escalated_at":      now,
+		"escalated_by":      actor,
+		"escalation_reason": reason,
+		"updated_at":        now,
+	}
+	if owner != "" {
+		fields["owner"] = owner
+	}
+	return r.db.DB(ctx).Model(&Incident{}).Where("id = ?", incidentID).Updates(fields).Error
+}
+
+// MarkFalsePositive closes an incident as a false positive.
+func (r *Repository) MarkFalsePositive(ctx context.Context, incidentID, actor, reason string, now time.Time) error {
+	fields := map[string]any{
+		"false_positive":    true,
+		"false_positive_by": actor,
+		"false_positive_at": now,
+		"status":            StatusResolved,
+		"resolved_at":       now,
+		"updated_at":        now,
+	}
+	if reason != "" {
+		fields["escalation_reason"] = reason
+	}
+	return r.db.DB(ctx).Model(&Incident{}).Where("id = ?", incidentID).Updates(fields).Error
 }
