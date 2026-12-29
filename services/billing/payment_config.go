@@ -29,6 +29,8 @@ const (
 const (
 	paymentChannelTypeMock   = "mock"
 	paymentChannelTypeStripe = "stripe"
+	paymentChannelTypeWeChat = "wechat"
+	paymentChannelTypeAlipay = "alipay"
 )
 
 // devPaymentKeyPrefix keeps a deterministic development-only key while the
@@ -43,13 +45,27 @@ func (s *Service) SetStripeAPIBaseURL(baseURL string) {
 	s.stripeAPIBaseURL = strings.TrimRight(baseURL, "/")
 }
 
+// SetWeChatAPIBaseURL overrides WeChat's API endpoint for tests and sandbox
+// verification. An empty value restores the production endpoint.
+func (s *Service) SetWeChatAPIBaseURL(baseURL string) {
+	s.wechatAPIBaseURL = strings.TrimRight(baseURL, "/")
+}
+
+// SetAlipayGatewayURL overrides Alipay's gateway for tests and sandbox
+// verification. An empty value restores the production gateway.
+func (s *Service) SetAlipayGatewayURL(gatewayURL string) {
+	s.alipayGatewayURL = strings.TrimRight(gatewayURL, "/")
+}
+
 // paymentChannelConfig is the persisted JSON shape of PaymentChannel.Config.
-// Only the two PSP secrets are encrypted; the redirect URLs are not secrets and
-// stay readable so a future channel summary can expose them without decrypting
-// credentials.
+// PSP secrets are encrypted; merchant identifiers, public keys, certificates
+// and redirect/notify URLs are not secrets and stay readable so a future
+// channel summary can expose them without decrypting credentials.
 type paymentChannelConfig struct {
 	Version int                 `json:"version"`
 	Stripe  *storedStripeConfig `json:"stripe,omitempty"`
+	WeChat  *storedWeChatConfig `json:"wechat,omitempty"`
+	Alipay  *storedAlipayConfig `json:"alipay,omitempty"`
 }
 
 type storedStripeConfig struct {
@@ -59,10 +75,30 @@ type storedStripeConfig struct {
 	CancelURL               string `json:"cancelUrl,omitempty"`
 }
 
+type storedWeChatConfig struct {
+	AppID                        string `json:"appId"`
+	MchID                        string `json:"mchId"`
+	MerchantSerialNo             string `json:"merchantSerialNo"`
+	MerchantPrivateKeyCiphertext string `json:"merchantPrivateKeyCiphertext"`
+	APIV3KeyCiphertext           string `json:"apiV3KeyCiphertext"`
+	PlatformSerialNo             string `json:"platformSerialNo"`
+	PlatformCertificate          string `json:"platformCertificate"`
+	NotifyURL                    string `json:"notifyUrl"`
+}
+
+type storedAlipayConfig struct {
+	AppID                        string `json:"appId"`
+	MerchantPrivateKeyCiphertext string `json:"merchantPrivateKeyCiphertext"`
+	AlipayPublicKey              string `json:"alipayPublicKey"`
+	NotifyURL                    string `json:"notifyUrl"`
+}
+
 // paymentChannelRuntime is the decrypted, provider-specific configuration used
 // by the payment adapter. It is never serialized or returned by an RPC.
 type paymentChannelRuntime struct {
 	Stripe *stripeRuntimeConfig
+	WeChat *weChatRuntimeConfig
+	Alipay *alipayRuntimeConfig
 }
 
 type stripeRuntimeConfig struct {
@@ -70,6 +106,24 @@ type stripeRuntimeConfig struct {
 	WebhookSecret string
 	SuccessURL    string
 	CancelURL     string
+}
+
+type weChatRuntimeConfig struct {
+	AppID               string
+	MchID               string
+	MerchantSerialNo    string
+	MerchantPrivateKey  string
+	APIV3Key            string
+	PlatformSerialNo    string
+	PlatformCertificate string
+	NotifyURL           string
+}
+
+type alipayRuntimeConfig struct {
+	AppID              string
+	MerchantPrivateKey string
+	AlipayPublicKey    string
+	NotifyURL          string
 }
 
 // paymentProvider is the adapter contract for a real PSP. The mock channel is
@@ -246,6 +300,10 @@ func (s *Service) runtimeForChannel(ch *PaymentChannel) (*paymentChannelRuntime,
 			SuccessURL:    persisted.Stripe.SuccessURL,
 			CancelURL:     persisted.Stripe.CancelURL,
 		}}, nil
+	case paymentChannelTypeWeChat:
+		return s.runtimeForWeChatChannel(ch)
+	case paymentChannelTypeAlipay:
+		return s.runtimeForAlipayChannel(ch)
 	default:
 		return nil, apierrors.New(apierrors.CodePaymentChannelInvalid)
 	}
@@ -259,6 +317,18 @@ func (s *Service) providerFor(channelType string) (paymentProvider, error) {
 			base = stripeAPIBaseURL
 		}
 		return newStripeProvider(base, s.paymentHTTPClient, s.paymentNow), nil
+	case paymentChannelTypeWeChat:
+		base := s.wechatAPIBaseURL
+		if base == "" {
+			base = wechatAPIBaseURL
+		}
+		return newWeChatProvider(base, s.paymentHTTPClient, s.paymentNow), nil
+	case paymentChannelTypeAlipay:
+		base := s.alipayGatewayURL
+		if base == "" {
+			base = alipayGatewayURL
+		}
+		return newAlipayProvider(base, s.paymentHTTPClient, s.paymentNow), nil
 	default:
 		return nil, apierrors.New(apierrors.CodePaymentChannelInvalid)
 	}

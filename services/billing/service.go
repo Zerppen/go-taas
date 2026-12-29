@@ -167,6 +167,10 @@ type Service struct {
 	// stripeAPIBaseURL is a test seam for the Stripe adapter; empty uses
 	// Stripe's documented production endpoint.
 	stripeAPIBaseURL string
+	// wechatAPIBaseURL and alipayGatewayURL are test seams; empty uses
+	// the providers' documented production endpoints.
+	wechatAPIBaseURL string
+	alipayGatewayURL string
 	// paymentHTTPClient and paymentClock are test seams for provider HTTP
 	// calls and webhook signature time checks.
 	paymentHTTPClient *http.Client

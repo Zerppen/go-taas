@@ -71,6 +71,24 @@ func (s *Service) CreatePaymentChannel(ctx context.Context, req *billingv1.Creat
 			return nil, apierrors.Wrap(apierrors.CodeInternal, err, "billing: encrypt payment channel config")
 		}
 		ch.Config = encoded
+	case paymentChannelTypeWeChat:
+		encoded, err := s.encodeWeChatChannelConfig(req.GetWechat())
+		if err != nil {
+			if apierrors.CodeOf(err) != 0 {
+				return nil, err
+			}
+			return nil, apierrors.Wrap(apierrors.CodeInternal, err, "billing: encrypt payment channel config")
+		}
+		ch.Config = encoded
+	case paymentChannelTypeAlipay:
+		encoded, err := s.encodeAlipayChannelConfig(req.GetAlipay())
+		if err != nil {
+			if apierrors.CodeOf(err) != 0 {
+				return nil, err
+			}
+			return nil, apierrors.Wrap(apierrors.CodeInternal, err, "billing: encrypt payment channel config")
+		}
+		ch.Config = encoded
 	default:
 		return nil, apierrors.New(apierrors.CodePaymentChannelInvalid)
 	}
@@ -169,7 +187,9 @@ func (s *Service) CreatePaymentIntent(ctx context.Context, req *billingv1.Create
 	if channelRow == nil || !channelRow.Enabled || (channelRow.Type == paymentChannelTypeMock && !s.mockPaymentsEnabled()) {
 		return nil, apierrors.New(apierrors.CodePaymentChannelInvalid)
 	}
-	if channelRow.Type != paymentChannelTypeMock && channelRow.Type != paymentChannelTypeStripe {
+	switch channelRow.Type {
+	case paymentChannelTypeMock, paymentChannelTypeStripe, paymentChannelTypeWeChat, paymentChannelTypeAlipay:
+	default:
 		return nil, apierrors.New(apierrors.CodePaymentChannelInvalid)
 	}
 	accountRepo, err := s.accountRepository()
@@ -219,9 +239,9 @@ func (s *Service) CreatePaymentIntent(ctx context.Context, req *billingv1.Create
 		}
 	} else if err := s.startProviderCheckout(ctx, channelRow, intent); err != nil {
 		// Keep the pending row. Retrying the same idempotency key reuses the
-		// same intent id and therefore sends Stripe the identical Checkout
-		// Session parameters (including metadata), so Stripe's Idempotency-Key
-		// can converge on the session of an ambiguous network failure.
+		// same intent id and therefore sends the provider the identical checkout
+		// parameters, so the provider's idempotency layer can converge on the
+		// session of an ambiguous network failure.
 		return nil, err
 	}
 	return &billingv1.CreatePaymentIntentResponse{

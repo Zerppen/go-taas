@@ -55,7 +55,7 @@ func (s *Service) handlePaymentCallback(w http.ResponseWriter, r *http.Request) 
 		s.writePaymentCallbackFailure(w, "payment channel lookup failed", err)
 		return
 	}
-	if channel == nil || channel.Type != paymentChannelTypeStripe {
+	if channel == nil || !isProviderChannelType(channel.Type) {
 		http.NotFound(w, r)
 		return
 	}
@@ -77,7 +77,7 @@ func (s *Service) handlePaymentCallback(w http.ResponseWriter, r *http.Request) 
 	}
 	if event.Kind == paymentCallbackIgnored {
 		logger.S().Infow("billing: ignored payment callback", "channel_id", channelID, "event_id", event.ID)
-		writePaymentCallbackOK(w)
+		writePaymentCallbackOK(w, channel.Type)
 		return
 	}
 	if event.Kind != paymentCallbackPaid && event.Kind != paymentCallbackFailed && event.Kind != paymentCallbackExpired {
@@ -92,9 +92,9 @@ func (s *Service) handlePaymentCallback(w http.ResponseWriter, r *http.Request) 
 	}
 	if intent == nil {
 		// Validly signed events that do not reference one of our intents are
-		// acknowledged so Stripe does not retry unrelated deliveries.
+		// acknowledged so the provider does not retry unrelated deliveries.
 		logger.S().Warnw("billing: payment callback for unknown intent", "channel_id", channelID, "event_id", event.ID, "intent_id", event.IntentID)
-		writePaymentCallbackOK(w)
+		writePaymentCallbackOK(w, channel.Type)
 		return
 	}
 	if intent.Channel != channel.ID || (event.ChannelID != "" && event.ChannelID != channel.ID) {
@@ -113,7 +113,7 @@ func (s *Service) handlePaymentCallback(w http.ResponseWriter, r *http.Request) 
 	switch event.Kind {
 	case paymentCallbackPaid:
 		if intent.Status == IntentStatusPaid {
-			writePaymentCallbackOK(w)
+			writePaymentCallbackOK(w, channel.Type)
 			return
 		}
 		if _, err := s.creditPaymentIntent(r.Context(), intent, MoneyMovement{Source: SourcePayment}, true); err != nil {
@@ -133,7 +133,7 @@ func (s *Service) handlePaymentCallback(w http.ResponseWriter, r *http.Request) 
 	}
 	logger.S().Infow("billing: payment callback processed",
 		"channel_id", channelID, "event_id", event.ID, "intent_id", intent.ID, "kind", event.Kind)
-	writePaymentCallbackOK(w)
+	writePaymentCallbackOK(w, channel.Type)
 }
 
 // resolveCallbackIntent finds the intent by the provider's checkout reference
@@ -170,8 +170,28 @@ func (s *Service) writePaymentCallbackFailure(w http.ResponseWriter, message str
 	http.Error(w, "payment callback failed", http.StatusInternalServerError)
 }
 
-func writePaymentCallbackOK(w http.ResponseWriter) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte("{\"received\":true}\n"))
+func isProviderChannelType(channelType string) bool {
+	switch channelType {
+	case paymentChannelTypeStripe, paymentChannelTypeWeChat, paymentChannelTypeAlipay:
+		return true
+	default:
+		return false
+	}
+}
+
+func writePaymentCallbackOK(w http.ResponseWriter, channelType string) {
+	switch channelType {
+	case paymentChannelTypeAlipay:
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("success"))
+	case paymentChannelTypeWeChat:
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"code":"SUCCESS","message":"成功"}`))
+	default:
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("{\"received\":true}\n"))
+	}
 }

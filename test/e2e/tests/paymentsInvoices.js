@@ -100,6 +100,41 @@ module.exports = {
     });
   },
 
+  'AC16: WeChat and Alipay channel dialogs expose their provider fields': function (browser) {
+    browser.execute(`localStorage.setItem('go-taas.org-id', '${browser.globals.orgA}')`);
+    browser.url(browser.globals.baseUrl + '/admin/billing/payments');
+    browser.waitForElementPresent('[data-testid="payment-channel-create-open"]', 15000, 'AC16: add channel button');
+    browser.click('[data-testid="payment-channel-create-open"]');
+    browser.waitForElementPresent('[data-testid="payment-channel-type"]', 15000, 'AC16: channel type select');
+    browser.execute(function () {
+      const el = document.querySelector('[data-testid="payment-channel-type"]');
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
+      setter.call(el, 'wechat');
+      el.dispatchEvent(new Event('change', {bubbles: true}));
+    });
+    browser.waitForElementPresent('[data-testid="payment-wechat-app-id"]', 10000, 'AC16: WeChat app id');
+    browser.waitForElementPresent('[data-testid="payment-wechat-mch-id"]', 10000, 'AC16: WeChat mch id');
+    browser.waitForElementPresent('[data-testid="payment-wechat-private-key"]', 10000, 'AC16: WeChat private key');
+    browser.waitForElementPresent('[data-testid="payment-wechat-api-v3-key"]', 10000, 'AC16: WeChat APIv3 key');
+    browser.waitForElementPresent('[data-testid="payment-wechat-platform-cert"]', 10000, 'AC16: WeChat platform cert');
+    browser.waitForElementPresent('[data-testid="payment-wechat-webhook-path"]', 10000, 'AC16: WeChat notification URL');
+    browser.assert.containsText(
+      '[data-testid="payment-wechat-webhook-path"]',
+      '/api/v1/billing/payment-callbacks/',
+      'AC16: WeChat callback shown'
+    );
+    browser.execute(function () {
+      const el = document.querySelector('[data-testid="payment-channel-type"]');
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
+      setter.call(el, 'alipay');
+      el.dispatchEvent(new Event('change', {bubbles: true}));
+    });
+    browser.waitForElementPresent('[data-testid="payment-alipay-app-id"]', 10000, 'AC16: Alipay app id');
+    browser.waitForElementPresent('[data-testid="payment-alipay-private-key"]', 10000, 'AC16: Alipay private key');
+    browser.waitForElementPresent('[data-testid="payment-alipay-public-key"]', 10000, 'AC16: Alipay public key');
+    browser.waitForElementPresent('[data-testid="payment-alipay-webhook-path"]', 10000, 'AC16: Alipay notification URL');
+  },
+
   'AC15: Stripe channel dialog exposes the provider fields': function (browser) {
     browser.execute(`localStorage.setItem('go-taas.org-id', '${browser.globals.orgA}')`);
     browser.url(browser.globals.baseUrl + '/admin/billing/payments');

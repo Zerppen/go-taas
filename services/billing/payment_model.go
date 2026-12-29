@@ -11,7 +11,7 @@ import (
 type PaymentChannel struct {
 	// ID is the channel id (e.g. "mock").
 	ID string `gorm:"primaryKey;size:64"`
-	// Type selects the payment adapter ("mock" or "stripe").
+	// Type selects the payment adapter ("mock", "stripe", "wechat" or "alipay").
 	Type string `gorm:"size:32;not null"`
 	// DisplayName is the human-readable name.
 	DisplayName string `gorm:"size:128;not null"`

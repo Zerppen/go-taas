@@ -339,7 +339,20 @@ function CreateChannelDialog({
   const [displayName, setDisplayName] = useState('');
   const [secretKey, setSecretKey] = useState('');
   const [webhookSecret, setWebhookSecret] = useState('');
+  const [wechatAppId, setWechatAppId] = useState('');
+  const [wechatMchId, setWechatMchId] = useState('');
+  const [wechatMerchantSerial, setWechatMerchantSerial] = useState('');
+  const [wechatPrivateKey, setWechatPrivateKey] = useState('');
+  const [wechatApiV3Key, setWechatApiV3Key] = useState('');
+  const [wechatPlatformSerial, setWechatPlatformSerial] = useState('');
+  const [wechatPlatformCert, setWechatPlatformCert] = useState('');
+  const [alipayAppId, setAlipayAppId] = useState('');
+  const [alipayPrivateKey, setAlipayPrivateKey] = useState('');
+  const [alipayPublicKey, setAlipayPublicKey] = useState('');
   const origin = typeof window === 'undefined' ? '' : window.location.origin;
+  const callbackUrl = `${origin}/api/v1/billing/payment-callbacks/${
+    channelId.trim() || '<channel-id>'
+  }`;
   const [successUrl, setSuccessUrl] = useState(
     `${origin}/admin/billing/payments?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
   );
@@ -376,6 +389,15 @@ function CreateChannelDialog({
         return;
       }
     }
+    if (type === 'wechat' && (!wechatAppId.trim() || !wechatMchId.trim() || !wechatMerchantSerial.trim() ||
+      !wechatPrivateKey.trim() || !wechatApiV3Key.trim() || !wechatPlatformSerial.trim() || !wechatPlatformCert.trim())) {
+      setError(t('payments.wechatConfigRequired'));
+      return;
+    }
+    if (type === 'alipay' && (!alipayAppId.trim() || !alipayPrivateKey.trim() || !alipayPublicKey.trim())) {
+      setError(t('payments.alipayConfigRequired'));
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -390,6 +412,26 @@ function CreateChannelDialog({
           webhookSecret: webhookSecret.trim(),
           successUrl: successUrl.trim(),
           cancelUrl: cancelUrl.trim(),
+        };
+      }
+      if (type === 'wechat') {
+        payload.wechat = {
+          appId: wechatAppId.trim(),
+          mchId: wechatMchId.trim(),
+          merchantSerialNo: wechatMerchantSerial.trim(),
+          merchantPrivateKey: wechatPrivateKey.trim(),
+          apiV3Key: wechatApiV3Key.trim(),
+          platformSerialNo: wechatPlatformSerial.trim(),
+          platformCertificate: wechatPlatformCert.trim(),
+          notifyUrl: callbackUrl,
+        };
+      }
+      if (type === 'alipay') {
+        payload.alipay = {
+          appId: alipayAppId.trim(),
+          merchantPrivateKey: alipayPrivateKey.trim(),
+          alipayPublicKey: alipayPublicKey.trim(),
+          notifyUrl: callbackUrl,
         };
       }
       const res = await api.post<{ channel?: PaymentChannel }>(
@@ -426,6 +468,8 @@ function CreateChannelDialog({
         >
           <option value="mock">{t('payments.typeMock')}</option>
           <option value="stripe">{t('payments.typeStripe')}</option>
+          <option value="wechat">{t('payments.typeWechat')}</option>
+          <option value="alipay">{t('payments.typeAlipay')}</option>
         </select>
       </label>
       <label>
@@ -489,6 +533,65 @@ function CreateChannelDialog({
             })}
           </div>
           <div className="field-hint">{t('payments.hintStripeWebhookEvents')}</div>
+        </>
+      )}
+      {type === 'wechat' && (
+        <>
+          <label>
+            {t('payments.fieldWechatAppId')}
+            <input data-testid="payment-wechat-app-id" value={wechatAppId} onChange={(e) => setWechatAppId(e.target.value)} />
+          </label>
+          <label>
+            {t('payments.fieldWechatMchId')}
+            <input data-testid="payment-wechat-mch-id" value={wechatMchId} onChange={(e) => setWechatMchId(e.target.value)} />
+          </label>
+          <label>
+            {t('payments.fieldWechatMerchantSerial')}
+            <input data-testid="payment-wechat-merchant-serial" value={wechatMerchantSerial} onChange={(e) => setWechatMerchantSerial(e.target.value)} />
+          </label>
+          <label>
+            {t('payments.fieldWechatPrivateKey')}
+            <textarea rows={3} data-testid="payment-wechat-private-key" value={wechatPrivateKey} onChange={(e) => setWechatPrivateKey(e.target.value)} />
+            <span className="field-hint">{t('payments.hintWechatPrivateKey')}</span>
+          </label>
+          <label>
+            {t('payments.fieldWechatApiV3Key')}
+            <input type="password" autoComplete="off" data-testid="payment-wechat-api-v3-key" value={wechatApiV3Key} onChange={(e) => setWechatApiV3Key(e.target.value)} />
+            <span className="field-hint">{t('payments.hintWechatApiV3Key')}</span>
+          </label>
+          <label>
+            {t('payments.fieldWechatPlatformSerial')}
+            <input data-testid="payment-wechat-platform-serial" value={wechatPlatformSerial} onChange={(e) => setWechatPlatformSerial(e.target.value)} />
+          </label>
+          <label>
+            {t('payments.fieldWechatPlatformCert')}
+            <textarea rows={3} data-testid="payment-wechat-platform-cert" value={wechatPlatformCert} onChange={(e) => setWechatPlatformCert(e.target.value)} />
+            <span className="field-hint">{t('payments.hintWechatPlatformCert')}</span>
+          </label>
+          <div className="field-hint" data-testid="payment-wechat-webhook-path">
+            {t('payments.hintProviderNotifyUrl', { url: callbackUrl })}
+          </div>
+        </>
+      )}
+      {type === 'alipay' && (
+        <>
+          <label>
+            {t('payments.fieldAlipayAppId')}
+            <input data-testid="payment-alipay-app-id" value={alipayAppId} onChange={(e) => setAlipayAppId(e.target.value)} />
+          </label>
+          <label>
+            {t('payments.fieldAlipayPrivateKey')}
+            <textarea rows={3} data-testid="payment-alipay-private-key" value={alipayPrivateKey} onChange={(e) => setAlipayPrivateKey(e.target.value)} />
+            <span className="field-hint">{t('payments.hintAlipayPrivateKey')}</span>
+          </label>
+          <label>
+            {t('payments.fieldAlipayPublicKey')}
+            <textarea rows={3} data-testid="payment-alipay-public-key" value={alipayPublicKey} onChange={(e) => setAlipayPublicKey(e.target.value)} />
+            <span className="field-hint">{t('payments.hintAlipayPublicKey')}</span>
+          </label>
+          <div className="field-hint" data-testid="payment-alipay-webhook-path">
+            {t('payments.hintProviderNotifyUrl', { url: callbackUrl })}
+          </div>
         </>
       )}
       <div className="dialog-actions">

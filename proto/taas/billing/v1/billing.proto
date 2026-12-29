@@ -990,6 +990,28 @@ message StripeChannelConfig {
   string cancel_url = 4;
 }
 
+// WeChatChannelConfig is the merchant configuration for a WeChat Pay
+// Native (QR) channel. The private key and APIv3 key are write-only.
+message WeChatChannelConfig {
+  string app_id = 1;
+  string mch_id = 2;
+  string merchant_serial_no = 3;
+  string merchant_private_key = 4;
+  string api_v3_key = 5;
+  string platform_serial_no = 6;
+  string platform_certificate = 7;
+  string notify_url = 8;
+}
+
+// AlipayChannelConfig is the merchant configuration for an Alipay
+// precreate (QR) channel. The private key is write-only.
+message AlipayChannelConfig {
+  string app_id = 1;
+  string merchant_private_key = 2;
+  string alipay_public_key = 3;
+  string notify_url = 4;
+}
+
 message PaymentChannel {
   string channel_id = 1;
   string type = 2;
@@ -1005,8 +1027,12 @@ message CreatePaymentChannelRequest {
   string channel_id = 1;
   string type = 2;
   string display_name = 3;
-  // stripe is required when type is "stripe" and ignored for "mock".
+  // stripe is required when type is "stripe" and ignored otherwise.
   StripeChannelConfig stripe = 4;
+  // wechat is required when type is "wechat" and ignored otherwise.
+  WeChatChannelConfig wechat = 5;
+  // alipay is required when type is "alipay" and ignored otherwise.
+  AlipayChannelConfig alipay = 6;
 }
 message CreatePaymentChannelResponse {
   taas.common.v1.Response response = 1;
