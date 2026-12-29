@@ -107,19 +107,19 @@ Pitfalls to avoid: a single flat export with no builder (Together, SiliconFlow) 
 
 **Surface**: admin — route `/admin/billing/reports`, API `/api/v1/admin/billing/reports/*`.
 
-**Layout**: rendered inside `AdminShell` (feature #17). A page header ("Billing reports", subtitle "Generate and download usage and cost reports") with a **New report** primary action. Below the header, two tabs:
+**Layout**: rendered inside `AdminShell` (feature #17). A shared page header ("Billing reports", subtitle "Generate and download usage and cost reports") with a **New report** primary action in its right-aligned action toolbar. Below the header, two tabs:
 
 1. **Reports tab** — the report history list and the report builder.
 2. **Schedules tab** — the scheduled-report list and the schedule builder.
 
 **Reports tab**:
 
-1. **Report builder** — a collapsible panel (open by default when the history is empty) with fields: **Name** (text, required), **Dimension** (radio: Organization / API key / Model), **Organization** (dropdown, admin-only, "All organizations" default, populated from the tenancy organization directory rather than only organizations with usage; labels show display name and organization id, falling back to the id, and always retain the active organization even if absent from the directory), **Time range** (presets 24 h / 7 d / 30 d / 90 d / custom with a date-time picker), **Granularity** (radio: Daily / Hourly), **Timezone** (dropdown, default UTC). A **Generate report** primary action and a **Cancel** secondary action. Wire enum values for dimension, granularity, frequency, relative range, and status are displayed with localized labels, falling back to the raw value when unknown.
+1. **Report builder** — a collapsible panel with a shared panel header and the same field rhythm as the other billing forms; fields: **Name** (text, required), **Dimension** (radio group in one aligned row: Organization / API key / Model), **Organization** (dropdown, admin-only, "All organizations" default, populated from the tenancy organization directory rather than only organizations with usage; labels show display name and organization id, falling back to the id, and always retain the active organization even if absent from the directory), **Time range** (presets 24 h / 7 d / 30 d / 90 d / custom with a date-time picker in a shared toolbar), **Granularity** (radio group in one aligned row: Daily / Hourly), **Timezone** (dropdown, default UTC). A **Generate report** primary action and a **Cancel** secondary action sit in a trailing action toolbar. Wire enum values for dimension, granularity, frequency, relative range, and status are displayed with localized labels, falling back to the raw value when unknown.
 2. **Report history** — a table with columns: **Name**, **Dimension**, **Range**, **Granularity**, **Status**, **Rows**, **Created**, **Actions**. Row actions: **Download** (enabled when `status = ready`), **View** (opens a detail drawer). A **Refresh** action above the table.
 
 **Schedules tab**:
 
-1. **Schedule builder** — a panel with fields: **Name** (text, required, unique), **Dimension** (radio), **Organization** (dropdown, admin-only), **Relative range** (dropdown: Last 7 days / Last 30 days / Last month), **Granularity** (radio), **Frequency** (radio: Daily / Weekly / Monthly), **Timezone** (dropdown). A **Create schedule** primary action and a **Cancel** secondary action.
+1. **Schedule builder** — a panel with a shared panel header and the same field rhythm as the report builder: **Name** (text, required, unique), **Dimension** (radio), **Organization** (dropdown, admin-only), **Relative range** (dropdown: Last 7 days / Last 30 days / Last month), **Granularity** (radio), **Frequency** (radio group in one aligned row: Daily / Weekly / Monthly), **Timezone** (dropdown). A **Create schedule** primary action and a **Cancel** secondary action sit in a trailing action toolbar.
 2. **Schedule list** — a table with columns: **Name**, **Dimension**, **Relative range**, **Frequency**, **Status**, **Last run**, **Actions**. Row actions: **View runs** (opens the run history), **Edit**, **Delete**.
 
 **Interactive states**:

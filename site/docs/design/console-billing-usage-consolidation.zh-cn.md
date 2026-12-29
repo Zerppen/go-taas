@@ -45,7 +45,7 @@
 
 - `platform_settings` 新增 `default_billing_mode`（`prepaid` 或 `postpaid`，默认 `prepaid`）。
 - 新增管理面接口 `GetPlatformBillingSettings` / `UpdatePlatformBillingSettings`（`/api/v1/admin/platform-billing-settings`）。只接受两种模式，其他值返回 12905 且不写入；变更记录 `platform.billing_settings_changed` 审计事件。
-- 平台控制台新增**计费设置**页面（平台分类），可修改默认模式并展示结算币种。
+- 平台控制台新增**计费设置**页面（平台分类），可修改默认模式并展示结算币种，并在该值旁提供前往 `/admin/display-settings` 的**更改结算币种**行内链接；结算币种区块与保存按钮之间留出间距，避免读作同一个控件。
 - 组织创建与计费账户开通处于同一事务：账户采用配置的模式、阻断超支策略、结算币种和账期起始；已存在账户时幂等返回；开通失败则组织回滚。
 
 验收：默认改为后付费后创建组织，账户为后付费；默认为预付费时账户为预付费；网关/显示设置保存不影响默认计费模式；开通失败不会留下组织行。

@@ -45,7 +45,7 @@ Acceptance: organization admins see only their organization's rows; project admi
 
 - `platform_settings` gains `default_billing_mode` (`prepaid` or `postpaid`, default `prepaid`).
 - New admin RPCs: `GetPlatformBillingSettings` and `UpdatePlatformBillingSettings` under `/api/v1/admin/platform-billing-settings`. Validation accepts only the two modes; other values return 12905 and write nothing. The update is audited as `platform.billing_settings_changed`.
-- A new platform console page **Billing settings** (Platform category) edits the mode and shows the settlement currency.
+- A new platform console page **Billing settings** (Platform category) edits the mode and shows the settlement currency, with an inline **Change settlement currency** link to `/admin/display-settings`. The settlement-currency block is separated from the Save action so the two do not read as one control.
 - Organization creation and billing-account provisioning run in one transaction. The account is created in the configured mode with the block overdraw policy, the settlement currency and an opening cycle; an existing account makes provisioning a no-op. A provisioning failure rolls the organization back.
 
 Acceptance: changing the default to postpaid and creating an organization produces a postpaid account; with the default prepaid the account is prepaid; the platform setting page survives gateway/display saves; a failed provisioning leaves no organization row.

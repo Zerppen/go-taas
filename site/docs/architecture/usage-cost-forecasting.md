@@ -3,7 +3,7 @@
 | Attribute | Content |
 | --- | --- |
 | Feature point | Usage & cost forecasting — predict future token usage and cost based on historical trends, with forecast charts and confidence bands (backlog row 36) |
-| Document scope | Architecture and detailed design for feature-36: the `GetForecast` RPC on `BillingService` (dual-bound: admin fleet-wide and user tenant-scoped), the deterministic linear-trend forecast with a confidence band, the admin Forecast page (`/admin/forecast`) and the end-user Forecast page (`/forecast`), plus error handling, configuration, security, rollout, and function-level design per layer |
+| Document scope | Architecture and detailed design for feature-36: the `GetForecast` RPC on `BillingService` (dual-bound: admin fleet-wide and user tenant-scoped), the deterministic linear-trend forecast with a confidence band, the admin Cost forecast page (`/admin/forecast`) and the end-user Cost forecast page (`/forecast`), plus error handling, configuration, security, rollout, and function-level design per layer |
 | Owning modules | `billing` (read-only forecast aggregation over `charge_records`/`usage_records` historical trends, plus the `GetForecast` RPC), `metering` (read-only: token totals from `usage_records`), `model` (read-only: `model_name` resolution), `auth` (read-only: `api_key_name` resolution, session realm, session active org), `tenancy` (RoleGuard, read-only), `pkg/server` gateway (admin-prefix and user-prefix bindings), console web app (admin `ForecastPage`, end-user `UserForecastPage`) |
 | Related documents | [Requirement Analysis and UI/UX Design](../design/usage-cost-forecasting.md) · [Architecture Design](../design/architecture.md) §2.5 (`metering`), §2.6 (`billing`), §3.1 (admin/user surface separation) · [Cost Analytics Dashboard](./cost-analytics-dashboard.md) (the sibling read-only aggregation this feature extends with a forecast, and its range/bucket/freshness conventions) · [Usage Dashboards & Per-Request Cost Attribution](./usage-dashboard.md) (the sibling dashboard and its inline-SVG chart, freshness, range, and group-by conventions) · [Console Surface Separation](./console-surface-separation.md) (the two surfaces, the `AdminShell`/`UserShell` conventions, the masked-projection rule) |
 | Status | Implemented |
@@ -22,7 +22,7 @@ This feature adds a **usage & cost forecasting** surface: predict future token u
 - A deterministic linear-trend forecast over the selected historical range, extrapolated forward to a bounded horizon (default 30 days, max 90 days).
 - The horizon bounded relative to the history; the confidence band derived from the historical variance.
 - Explicit freshness (`data_through` watermark).
-- An admin Forecast page (`/admin/forecast`, fleet-wide) and an end-user Forecast page (`/forecast`, tenant-scoped).
+- An admin Cost forecast page (`/admin/forecast`, fleet-wide) and an end-user Cost forecast page (`/forecast`, tenant-scoped).
 - New error codes in a usage-cost-forecasting block (120xx).
 - The page → route → API-prefix table with exact prefixes; per-page interactive states including empty, error, and permission-denied; numbered acceptance criteria testable in Nightwatch against the compose stack.
 
@@ -44,7 +44,7 @@ Section 2 records the architecture decisions (AD1–AD8, mirroring the design's 
 | AD4 | **The horizon is bounded relative to the history** — the forecast horizon cannot exceed the historical range length (e.g. a 30-day forecast needs at least 30 days of history; otherwise the horizon is clamped to the history length) | Design D4. An over-long horizon from short history is meaningless (pitfall); clamping keeps the extrapolation honest |
 | AD5 | **The confidence band is derived from the historical variance** — the band widens with the forecast distance and the historical volatility, giving an upper/lower bound around the forecast line. It is the normal-approximation heuristic `1.96 × population standard deviation × sqrt(forecast step)` at nominal `0.95`, not a formal prediction interval; the response carries the nominal level and assumptions | Design D5. AWS and Datadog both show confidence bands (pattern 1); a variance-derived band communicates uncertainty without a heavy stack. Naming the approximation keeps the band's claim honest |
 | AD6 | **Freshness is explicit** — every response carries `data_through` (the last complete bucket covered by the history) and the console shows a "data through `<time>`" note, reusing the cost-analytics convention | Design D6. The forecast is only as good as its history; the watermark keeps the freshness story honest (pitfall) |
-| AD7 | **The forecast chart is inline SVG** — a historical line, a forecast line, and a shaded confidence band, with a metric switcher (Tokens / Cost) | Design D7. The console is deliberately dependency-light (usage-dashboard D7); a small, testable SVG chart matches the cost-analytics D6 decision |
+| AD7 | **The forecast chart is inline SVG** — a historical line, a forecast line, and a shaded confidence band, with a Tokens / Cost pill toggle matching the usage dashboard's range pills | Design D7. The console is deliberately dependency-light (usage-dashboard D7); a small, testable SVG chart matches the cost-analytics D6 decision |
 | AD8 | **Forecasting is read-only and audited only for access** — it writes no data and mutates nothing; the pages are reachable only by authenticated sessions with the appropriate role | Design D8. The feature is a pure aggregation over existing data; the audit trail (feature #15) already covers the underlying charge-record writes. No new audit events are needed |
 
 ---
@@ -62,7 +62,7 @@ Section 2 records the architecture decisions (AD1–AD8, mirroring the design's 
 | **`auth` module** | API key identity (`api_key_id` → `api_key_name`), session realm, session active org | Read-only: the billing module resolves `api_key_name` in-process and the session active org for the user binding (AD1, AD9) |
 | **`tenancy` module** | Organizations, members, roles, RoleGuard | Read-only: `RoleGuard` gates the admin forecast RPC by the caller's role (10036) |
 | **PostgreSQL** | `charge_records`, `usage_records` (existing) | No new tables; the existing indexes serve the range scans (Section 4) |
-| **Console** | Admin Forecast page and end-user Forecast page | Two new pages on the two surfaces (Section 6) |
+| **Console** | Admin Cost forecast page and end-user Cost forecast page | Two new pages on the two surfaces (Section 6) |
 
 ### 3.2 Runtime component view
 
@@ -243,35 +243,35 @@ The forecast is a deterministic linear trend (AD3):
 
 | Page | Surface | Web route | API prefix |
 | --- | --- | --- | --- |
-| Forecast page | admin | `/admin/forecast` | `/api/v1/admin/forecast/*` |
-| Forecast page | end-user | `/forecast` | `/api/v1/forecast/*` |
+| Cost forecast page | admin | `/admin/forecast` | `/api/v1/admin/forecast/*` |
+| Cost forecast page | end-user | `/forecast` | `/api/v1/forecast/*` |
 
 Every page and API call is on its own surface: the admin page calls only `/api/v1/admin/forecast/*`, the end-user page only `/api/v1/forecast/*`. Admin pages never call a `/api/v1/*` route, and end-user pages never call a `/api/v1/admin/*` route (feature #17).
 
 ### 6.2 Navigation Placement
 
-The Forecast page is a top-level nav item on both surfaces: admin "Forecast" under the operations group, end-user "Forecast" under the usage group. Both render inside their respective shells (`AdminShell` / `UserShell`, feature #17).
+The Cost forecast page is a top-level nav item on both surfaces: admin "Cost forecast" under the operations group, end-user "Cost forecast" under the usage group. Its icon (`ChartLineUp`) differs from the Usage entry so the two analysis pages are not confused. Both render inside their respective shells (`AdminShell` / `UserShell`, feature #17).
 
 ### 6.3 Shared Components and State
 
 - `AdminShell` / `UserShell` (feature #17) — the page shells, session guards, and permission-denied states.
 - The shared time-range preset control (24 h / 7 d / 30 d / custom) from the Usage/Observability pages.
-- The inline-SVG chart component (the cost-analytics AD7 / usage-dashboard AD8 pattern) with a metric switcher.
+- The inline-SVG chart component (the cost-analytics AD7 / usage-dashboard AD8 pattern) with a Tokens / Cost pill toggle.
 - Standard dropdown, card, and skeleton components from the existing pages.
 
 ### 6.4 Auth Guard per Surface
 
 The admin page is admin-surface; the end-user page is end-user surface. The `RealmGuard` (feature #17) rejects a wrong-realm session with 10038 and an unknown/expired/realm-less session with 10027. `tenancy.RoleGuard` gates the admin RPC by the caller's role (10036). The pages' permission-denied handling is the standard feature-17 state.
 
-### 6.5 Page: `/admin/forecast` — Forecast (admin)
+### 6.5 Page: `/admin/forecast` — Cost forecast (admin)
 
 **Purpose**: give the platform operator a fleet-wide forecast of token usage and cost — the historical trend, the forecast line, and the confidence band — to plan capacity and spend.
 
-**Layout**: rendered inside `AdminShell`. A page header ("Forecast", subtitle "Predicted token usage and cost") with a **Refresh** action (secondary). Below:
+**Layout**: rendered inside `AdminShell`. A page header ("Cost forecast", subtitle "Predicted token usage and cost") with a **Refresh** action (secondary). Below:
 
 1. **Filter bar** — a **Time range** control (presets 24 h / 7 d / 30 d / custom), a **Dimension** control (dropdown: Organization / Model / API key; default Organization), a **Dimension value** filter (dropdown, shown when a dimension is selected), and a **Horizon** control (7 / 30 / 90 days; default 30).
 2. **Summary cards** — a row of cards: **Forecast tokens** (over the horizon), **Forecast cost**, **Confidence** (the band width at the horizon), and a "data through `<time>`" freshness note (AD6).
-3. **Forecast chart** — an inline-SVG chart (AD7) with a **metric switcher** (Tokens / Cost): a historical line, a forecast line, and a shaded confidence band.
+3. **Forecast chart** — an inline-SVG chart (AD7) with a Tokens / Cost **pill toggle**; a historical line, a forecast line, and a shaded confidence band.
 
 **Interactive states**:
 
@@ -288,21 +288,21 @@ The admin page is admin-surface; the end-user page is end-user surface. The `Rea
 
 **Summary cards**: Forecast tokens, Forecast cost, Confidence (band width at the horizon), and a "data through `<time>`" freshness note.
 
-**Forecast chart**: inline SVG with a metric switcher (Tokens / Cost); a historical line, a forecast line, and a shaded confidence band.
+**Forecast chart**: inline SVG with a Tokens / Cost pill toggle; a historical line, a forecast line, and a shaded confidence band.
 
-**Method and assumptions panel**: method (`linear_trend`), nominal confidence (`95%`), the response's assumption strings, and a budget note (the forecast does not enforce or check budgets or quotas) with a link to `/admin/budgets`.
+**Method and assumptions panel**: the response's method (`linear_trend`) and assumption strings are localized (falling back to the server string), nominal confidence (`95%`), and a budget note (the forecast does not enforce or check budgets or quotas) with no budgets link.
 
-### 6.6 Page: `/forecast` — Forecast (end-user)
+### 6.6 Page: `/forecast` — Cost forecast (end-user)
 
 **Purpose**: give a tenant finance / capacity planner a forecast of their own token usage and cost — the historical trend, the forecast line, and the confidence band — to plan budget and quota.
 
-**Layout**: rendered inside `UserShell`. A page header ("Forecast", subtitle "Predicted token usage and cost") with a **Refresh** action (secondary). Below:
+**Layout**: rendered inside `UserShell`. A page header ("Cost forecast", subtitle "Predicted token usage and cost") with a **Refresh** action (secondary). Below:
 
 1. **Filter bar** — a **Time range** control (presets 24 h / 7 d / 30 d / custom), a **Dimension** control (dropdown: Model / API key; default Model), a **Dimension value** filter (dropdown, shown when a dimension is selected), and a **Horizon** control (7 / 30 / 90 days; default 30).
 2. **Summary cards** — a row of cards: **Forecast tokens**, **Forecast cost**, **Confidence**, and a "data through `<time>`" freshness note.
-3. **Forecast chart** — the inline-SVG chart with the metric switcher, scoped to the tenant's own usage.
+3. **Forecast chart** — the inline-SVG chart with the same Tokens / Cost pill toggle, scoped to the tenant's own usage.
 
-**Method and assumptions panel** — the same method/confidence/assumptions as §6.5, with a link to `/quotas`; when tenant budget data is available, shows the current personal/project budget context and remaining amounts without changing forecast behavior.
+**Method and assumptions panel** — the same localized method/confidence/assumptions as §6.5, with a link to `/quotas`; when tenant budget data is available, shows the current personal/project budget context and remaining amounts without changing forecast behavior.
 
 **Interactive states**: identical to §6.5, with the empty copy "No usage data to forecast from." and the permission-denied copy for the tenant's own errors (10005 org gone / 10017 org disabled from feature #17 §8.2). The page exposes no service ids or operator internals (AD1).
 
@@ -385,7 +385,7 @@ New configuration in the `billing` section of `pkg/config`:
 | AC2 | `GetForecast` with an unsupported dimension returns 11301, an unknown dimension value returns 11302, and horizon_days > 90 returns a validation error | §5.1, §5.4 | FVT |
 | AC3 | The horizon is clamped to the historical range length when it exceeds it; the confidence band widens with the forecast distance and the historical volatility | §5.5 | FVT |
 | AC4 | `/admin/forecast` renders filter bar, summary cards, and forecast chart (historical line + forecast line + confidence band) from first load with a last-updated timestamp | §6.5 | E2E |
-| AC5 | Changing time range/dimension/dimension value/horizon refetches and re-renders cards and chart; the metric switcher toggles the chart metric (Tokens / Cost) | §6.5 | E2E |
+| AC5 | Changing time range/dimension/dimension value/horizon refetches and re-renders cards and chart; the Tokens / Cost pill toggle switches the chart metric | §6.5 | E2E |
 | AC6 | The empty state ("No usage data to forecast from.") renders when no data matches; a failed load keeps the last good data with a "Showing stale data" banner and a Retry action | §6.5 | E2E |
 | AC7 | `/forecast` renders the tenant's own forecast with no service ids or operator internals visible | §6.6 | E2E |
 | AC8 | The forecast pages are reachable only on their own surfaces: admin route `/admin/forecast` calls only `/api/v1/admin/forecast/*`, end-user route `/forecast` calls only `/api/v1/forecast/*`, with no cross-prefix string | §6.1 | E2E (surface separation) |
@@ -411,7 +411,7 @@ New configuration in the `billing` section of `pkg/config`:
 
 | File | Page | Responsibility |
 | --- | --- | --- |
-| `pages/ForecastPage.tsx` | `/admin/forecast` | Filter bar (time range/dimension/dimension value/horizon), summary cards, inline-SVG forecast chart with metric switcher (AD7) |
+| `pages/ForecastPage.tsx` | `/admin/forecast` | Filter bar (time range/dimension/dimension value/horizon), summary cards, inline-SVG forecast chart with Tokens / Cost pill toggle (AD7) |
 | `pages/user/UserForecastPage.tsx` | `/forecast` | Same, tenant-scoped (AD1) |
 | `App.tsx` / `router.tsx` | route registration | Register `/admin/forecast` on the admin surface and `/forecast` on the end-user surface |
 

@@ -107,19 +107,19 @@ go-taas 对每个推理请求进行计量与计费（特性 #4、#5、#8、#14�
 
 **面**：管理 — 路由 `/admin/billing/reports`，API `/api/v1/admin/billing/reports/*`。
 
-**布局**：在 `AdminShell`（特性 #17）内渲染。页面头部（「Billing reports」，副标题「Generate and download usage and cost reports」）带 **New report** 主操作。头部下方两个标签页：
+**布局**：在 `AdminShell`（特性 #17）内渲染。共享页面头部（「Billing reports」，副标题「Generate and download usage and cost reports」）在右侧操作工具条放置 **New report** 主操作。头部下方两个标签页：
 
 1. **Reports 标签页** — 报表历史列表与报表构建器。
 2. **Schedules 标签页** — 定时报表列表与定时构建器。
 
 **Reports 标签页**：
 
-1. **报表构建器** — 可折叠面板（历史为空时默认展开），字段：**Name**（文本，必填）、**Dimension**（单选：Organization / API key / Model）、**Organization**（下拉，仅管理，默认「All organizations」，选项来自租户组织目录而非只有用量的组织；标签显示显示名与组织 id，缺失时回退到 id，并始终保留当前活动组织，即使目录省略它）、**Time range**（预设 24 h / 7 d / 30 d / 90 d / custom 带日期时间选择器）、**Granularity**（单选：Daily / Hourly）、**Timezone**（下拉，默认 UTC）。**Generate report** 主操作与 **Cancel** 次操作。维度、粒度、频率、相对范围与状态的线上枚举值显示为本地化标签，未知值回退到原始值。
+1. **报表构建器** — 带共享面板标题的可折叠面板，字段节奏与其他计费表单一致：**Name**（文本，必填）、**Dimension**（同一对齐行的单选组：Organization / API key / Model）、**Organization**（下拉，仅管理，默认「All organizations」，选项来自租户组织目录而非只有用量的组织；标签显示显示名与组织 id，缺失时回退到 id，并始终保留当前活动组织，即使目录省略它）、**Time range**（预设 24 h / 7 d / 30 d / 90 d / custom 带日期时间选择器，自定义区间位于共享工具条）、**Granularity**（同一对齐行的单选组：Daily / Hourly）、**Timezone**（下拉，默认 UTC）。**Generate report** 主操作与 **Cancel** 次操作位于末尾操作工具条。维度、粒度、频率、相对范围与状态的线上枚举值显示为本地化标签，未知值回退到原始值。
 2. **报表历史** — 表格，列：**Name**、**Dimension**、**Range**、**Granularity**、**Status**、**Rows**、**Created**、**Actions**。行操作：**Download**（`status = ready` 时启用）、**View**（打开详情抽屉）。表格上方 **Refresh** 操作。
 
 **Schedules 标签页**：
 
-1. **定时构建器** — 面板，字段：**Name**（文本，必填，唯一）、**Dimension**（单选）、**Organization**（下拉，仅管理）、**Relative range**（下拉：Last 7 days / Last 30 days / Last month）、**Granularity**（单选）、**Frequency**（单选：Daily / Weekly / Monthly）、**Timezone**（下拉）。**Create schedule** 主操作与 **Cancel** 次操作。
+1. **定时构建器** — 带共享面板标题、与报表构建器相同字段节奏的面板：**Name**（文本，必填，唯一）、**Dimension**（单选）、**Organization**（下拉，仅管理）、**Relative range**（下拉：Last 7 days / Last 30 days / Last month）、**Granularity**（单选）、**Frequency**（同一对齐行的单选组：Daily / Weekly / Monthly）、**Timezone**（下拉）。**Create schedule** 主操作与 **Cancel** 次操作位于末尾操作工具条。
 2. **定时列表** — 表格，列：**Name**、**Dimension**、**Relative range**、**Frequency**、**Status**、**Last run**、**Actions**。行操作：**View runs**（打开运行历史）、**Edit**、**Delete**。
 
 **交互状态**：
