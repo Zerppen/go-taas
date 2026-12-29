@@ -1,3 +1,10 @@
+## [1.155.1](https://github.com/go-taas/go-taas/compare/v1.155.0...v1.155.1) (2026-12-29)
+
+
+### Reverts
+
+* Revert "docs(maintainers): add functional maintainer areas" ([8dcf89a](https://github.com/go-taas/go-taas/commit/8dcf89aa6a6c0a2c0e25dedd6c99ac5bcc9f2b7d))
+
 # [1.155.0](https://github.com/go-taas/go-taas/compare/v1.154.0...v1.155.0) (2026-12-29)
 
 
