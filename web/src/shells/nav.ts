@@ -59,6 +59,8 @@ export interface NavItem {
   icon: Icon;
   /** Optional task group within the sidebar; consecutive items share a header. */
   groupKey?: string;
+  /** Optional capability required to see this entry (scope role mapping). */
+  capability?: string;
 }
 
 export interface NavCategory {
@@ -98,54 +100,6 @@ export function categoryForPath(categories: NavCategory[], path: string): NavCat
 /** Admin console navigation, grouped into top-level categories. */
 export const ADMIN_NAV_CATEGORIES: NavCategory[] = [
   {
-    id: 'access',
-    labelKey: 'nav.cat.access',
-    shortLabelKey: 'nav.cat.accessShort',
-    icon: ShieldCheck,
-    items: [
-      { path: '/admin/users', labelKey: 'nav.users', testid: 'nav-users', icon: Users },
-      { path: '/admin/organizations', labelKey: 'nav.organizations', testid: 'nav-organizations', icon: Buildings },
-      { path: '/admin/projects', labelKey: 'nav.projects', testid: 'nav-projects', icon: Folder },
-      { path: '/admin/members', labelKey: 'nav.members', testid: 'nav-members', icon: Users },
-      { path: '/admin/invitations', labelKey: 'nav.invitations', testid: 'nav-invitations', icon: Envelope },
-      { path: '/admin/join-requests', labelKey: 'nav.joinRequests', testid: 'nav-join-requests', icon: UserPlus },
-      { path: '/admin/quotas', labelKey: 'nav.quotas', testid: 'nav-quotas', icon: SlidersHorizontal },
-      { path: '/admin/sso', labelKey: 'nav.ssoProviders', testid: 'nav-sso-providers', icon: Key },
-      { path: '/admin/identity-bindings', labelKey: 'nav.identityBindings', testid: 'nav-identity-bindings', icon: LinkSimple },
-    ],
-  },
-  {
-    id: 'inference',
-    labelKey: 'nav.cat.inference',
-    shortLabelKey: 'nav.cat.inferenceShort',
-    icon: Stack,
-    items: [
-      { path: '/admin/models', labelKey: 'nav.models', testid: 'nav-models', icon: Cube },
-      { path: '/admin/images', labelKey: 'nav.images', testid: 'nav-images', icon: Package },
-      { path: '/admin/engine-templates', labelKey: 'nav.engineTemplates', testid: 'nav-engine-templates', icon: SlidersHorizontal },
-      { path: '/admin/inference-services', labelKey: 'nav.inferenceServices', testid: 'nav-inference-services', icon: Rocket },
-      { path: '/admin/providers', labelKey: 'nav.providers', testid: 'nav-providers', icon: Cube },
-      { path: '/admin/deployments', labelKey: 'nav.deployments', testid: 'nav-deployments', icon: Scroll },
-    ],
-  },
-  {
-    id: 'billing',
-    labelKey: 'nav.cat.billing',
-    shortLabelKey: 'nav.cat.billingShort',
-    icon: Coins,
-    items: [
-      { path: '/admin/usage', labelKey: 'nav.usage', testid: 'nav-usage', icon: ChartLine },
-      { path: '/admin/forecast', labelKey: 'nav.forecast', testid: 'nav-forecast', icon: ChartLine },
-      { path: '/admin/pricing', labelKey: 'nav.pricing', testid: 'nav-pricing', icon: Tag },
-      { path: '/admin/billing/balances', labelKey: 'nav.orgBalances', testid: 'nav-org-balances', icon: Coins },
-      { path: '/admin/billing', labelKey: 'nav.bills', testid: 'nav-bills', icon: Receipt },
-      { path: '/admin/billing/accounts', labelKey: 'nav.accounts', testid: 'nav-accounts', icon: UserCircle },
-      { path: '/admin/billing/payments', labelKey: 'nav.payments', testid: 'nav-payments', icon: CreditCard },
-      { path: '/admin/billing/invoices', labelKey: 'nav.invoices', testid: 'nav-invoices', icon: FileText },
-      { path: '/admin/billing/reports', labelKey: 'nav.billingReports', testid: 'nav-billing-reports', icon: FileText },
-    ],
-  },
-  {
     id: 'ops',
     labelKey: 'nav.cat.ops',
     shortLabelKey: 'nav.cat.opsShort',
@@ -167,31 +121,79 @@ export const ADMIN_NAV_CATEGORIES: NavCategory[] = [
     ],
   },
   {
+    id: 'inference',
+    labelKey: 'nav.cat.inference',
+    shortLabelKey: 'nav.cat.inferenceShort',
+    icon: Stack,
+    items: [
+      { path: '/admin/models', labelKey: 'nav.models', testid: 'nav-models', icon: Cube, groupKey: 'nav.group.catalog' },
+      { path: '/admin/images', labelKey: 'nav.images', testid: 'nav-images', icon: Package },
+      { path: '/admin/engine-templates', labelKey: 'nav.engineTemplates', testid: 'nav-engine-templates', icon: SlidersHorizontal },
+      { path: '/admin/inference-services', labelKey: 'nav.inferenceServices', testid: 'nav-inference-services', icon: Rocket, groupKey: 'nav.group.serving' },
+      { path: '/admin/providers', labelKey: 'nav.providers', testid: 'nav-providers', icon: Cube },
+      { path: '/admin/deployments', labelKey: 'nav.deployments', testid: 'nav-deployments', icon: Scroll },
+      { path: '/admin/batch', labelKey: 'nav.batch', testid: 'nav-batch', icon: Cube, groupKey: 'nav.group.workloads' },
+      { path: '/admin/prompts', labelKey: 'nav.prompts', testid: 'nav-prompts', icon: TextT },
+    ],
+  },
+  {
+    id: 'observe',
+    labelKey: 'nav.cat.observe',
+    shortLabelKey: 'nav.cat.observeShort',
+    icon: ChartLine,
+    items: [
+      { path: '/admin/observability', labelKey: 'nav.observability', testid: 'nav-observability', icon: ChartLine },
+      { path: '/admin/traces', labelKey: 'nav.traces', testid: 'nav-traces', icon: ChartLine },
+      { path: '/admin/errors', labelKey: 'nav.errors', testid: 'nav-errors', icon: ChartLine },
+      { path: '/admin/notifications', labelKey: 'nav.notifications', testid: 'nav-notifications', icon: Bell, groupKey: 'nav.group.signals' },
+      { path: '/admin/webhooks', labelKey: 'nav.webhooks', testid: 'nav-webhooks', icon: LinkSimple },
+      { path: '/admin/status', labelKey: 'nav.status', testid: 'nav-status', icon: Gauge },
+    ],
+  },
+  {
+    id: 'billing',
+    labelKey: 'nav.cat.billing',
+    shortLabelKey: 'nav.cat.billingShort',
+    icon: Coins,
+    items: [
+      { path: '/admin/usage', labelKey: 'nav.usage', testid: 'nav-usage', icon: ChartLine },
+      { path: '/admin/forecast', labelKey: 'nav.forecast', testid: 'nav-forecast', icon: ChartLine },
+      { path: '/admin/pricing', labelKey: 'nav.pricing', testid: 'nav-pricing', icon: Tag },
+      { path: '/admin/billing/balances', labelKey: 'nav.orgBalances', testid: 'nav-org-balances', icon: Coins },
+      { path: '/admin/billing', labelKey: 'nav.bills', testid: 'nav-bills', icon: Receipt },
+      { path: '/admin/billing/accounts', labelKey: 'nav.accounts', testid: 'nav-accounts', icon: UserCircle },
+      { path: '/admin/billing/payments', labelKey: 'nav.payments', testid: 'nav-payments', icon: CreditCard },
+      { path: '/admin/billing/invoices', labelKey: 'nav.invoices', testid: 'nav-invoices', icon: FileText },
+      { path: '/admin/billing/reports', labelKey: 'nav.billingReports', testid: 'nav-billing-reports', icon: FileText },
+      { path: '/admin/billing-settings', labelKey: 'nav.billingSettings', testid: 'nav-billing-settings', icon: Coins },
+    ],
+  },
+  {
+    id: 'access',
+    labelKey: 'nav.cat.access',
+    shortLabelKey: 'nav.cat.accessShort',
+    icon: ShieldCheck,
+    items: [
+      { path: '/admin/users', labelKey: 'nav.users', testid: 'nav-users', icon: Users, groupKey: 'nav.group.people' },
+      { path: '/admin/organizations', labelKey: 'nav.organizations', testid: 'nav-organizations', icon: Buildings },
+      { path: '/admin/projects', labelKey: 'nav.projects', testid: 'nav-projects', icon: Folder },
+      { path: '/admin/members', labelKey: 'nav.members', testid: 'nav-members', icon: Users },
+      { path: '/admin/invitations', labelKey: 'nav.invitations', testid: 'nav-invitations', icon: Envelope },
+      { path: '/admin/join-requests', labelKey: 'nav.joinRequests', testid: 'nav-join-requests', icon: UserPlus },
+      { path: '/admin/quotas', labelKey: 'nav.quotas', testid: 'nav-quotas', icon: SlidersHorizontal, groupKey: 'nav.group.entitlements' },
+      { path: '/admin/sso', labelKey: 'nav.ssoProviders', testid: 'nav-sso-providers', icon: Key },
+      { path: '/admin/identity-bindings', labelKey: 'nav.identityBindings', testid: 'nav-identity-bindings', icon: LinkSimple },
+    ],
+  },
+  {
     id: 'platform',
     labelKey: 'nav.cat.platform',
     shortLabelKey: 'nav.cat.platformShort',
     icon: SquaresFour,
     items: [
-      { path: '/admin/webhooks', labelKey: 'nav.webhooks', testid: 'nav-webhooks', icon: LinkSimple },
-      { path: '/admin/notifications', labelKey: 'nav.notifications', testid: 'nav-notifications', icon: Bell },
-      { path: '/admin/observability', labelKey: 'nav.observability', testid: 'nav-observability', icon: ChartLine },
-      { path: '/admin/traces', labelKey: 'nav.traces', testid: 'nav-traces', icon: ChartLine },
-      { path: '/admin/errors', labelKey: 'nav.errors', testid: 'nav-errors', icon: ChartLine },
-      { path: '/admin/batch', labelKey: 'nav.batch', testid: 'nav-batch', icon: Cube },
-      { path: '/admin/prompts', labelKey: 'nav.prompts', testid: 'nav-prompts', icon: TextT },
-      { path: '/admin/status', labelKey: 'nav.status', testid: 'nav-status', icon: Gauge },
-      { path: '/admin/settings', labelKey: 'nav.gatewaySettings', testid: 'nav-gateway-settings', icon: Wrench },
-      { path: '/admin/billing-settings', labelKey: 'nav.billingSettings', testid: 'nav-billing-settings', icon: Coins },
+      { path: '/admin/settings', labelKey: 'nav.gatewaySettings', testid: 'nav-gateway-settings', icon: Wrench, groupKey: 'nav.group.settings' },
       { path: '/admin/display-settings', labelKey: 'nav.displaySettings', testid: 'nav-display-settings', icon: SlidersHorizontal },
-    ],
-  },
-  {
-    id: 'governance',
-    labelKey: 'nav.cat.governance',
-    shortLabelKey: 'nav.cat.governanceShort',
-    icon: ShieldCheck,
-    items: [
-      { path: '/admin/audit-logs', labelKey: 'nav.auditLogs', testid: 'nav-audit-logs', icon: Scroll },
+      { path: '/admin/audit-logs', labelKey: 'nav.auditLogs', testid: 'nav-audit-logs', icon: Scroll, groupKey: 'nav.group.governance' },
     ],
   },
 ];
@@ -313,7 +315,7 @@ export function organizationNavCategories(): NavCategory[] {
       shortLabelKey: 'nav.cat.orgShort',
       icon: Buildings,
       items: [
-        { path: '/admin/org-settings', labelKey: 'nav.orgSettings', testid: 'nav-org-settings', icon: Buildings },
+        { path: '/admin/org-settings', labelKey: 'nav.orgSettings', testid: 'nav-org-settings', icon: Buildings, capability: 'org.owner' },
         { path: '/admin/projects', labelKey: 'nav.projects', testid: 'nav-projects', icon: Folder },
         { path: '/admin/members', labelKey: 'nav.members', testid: 'nav-members', icon: Users },
         { path: '/admin/invitations', labelKey: 'nav.invitations', testid: 'nav-invitations', icon: Envelope },
@@ -329,7 +331,7 @@ export function organizationNavCategories(): NavCategory[] {
       items: [
         { path: '/admin/usage', labelKey: 'nav.usage', testid: 'nav-usage', icon: ChartLine },
         { path: '/admin/optimization', labelKey: 'nav.optimization', testid: 'nav-optimization', icon: TrendDown },
-        { path: '/admin/budgets', labelKey: 'nav.budgets', testid: 'nav-budgets', icon: Coins },
+        { path: '/admin/budgets', labelKey: 'nav.budgets', testid: 'nav-budgets', icon: Coins, capability: 'org.owner' },
         { path: '/admin/billing', labelKey: 'nav.bills', testid: 'nav-bills', icon: Receipt },
       ],
     },
@@ -354,16 +356,51 @@ export function projectNavCategories(): NavCategory[] {
   ];
 }
 
-/** navCategoriesForScope returns the categories of a scope type. */
-export function navCategoriesForScope(scopeType: string | undefined): NavCategory[] {
+/** scopeCapabilities maps a scope type and role to the console
+ * capabilities it grants. Capabilities are deliberately small and
+ * declarative so that a role with fewer grants never sees an entry whose
+ * gated action it cannot perform. */
+export function scopeCapabilities(scopeType: string | undefined, role: string | undefined): Set<string> {
+  const caps = new Set<string>();
   switch (scopeType) {
     case 'organization':
-      return organizationNavCategories();
+      caps.add('org.members');
+      caps.add('org.billing');
+      // The unique owner keeps the organization settings and budgets
+      // surfaces; organization administrators run membership instead.
+      if (role === 'owner') {
+        caps.add('org.owner');
+      }
+      return caps;
     case 'project':
-      return projectNavCategories();
+      return new Set(['project.members', 'project.workloads']);
     case 'platform':
-      return platformNavCategories();
     default:
-      return platformNavCategories();
+      return new Set(['platform.all']);
+  }
+}
+
+function filterByCapabilities(categories: NavCategory[], caps: Set<string>): NavCategory[] {
+  return categories
+    .map((c) => ({
+      ...c,
+      items: c.items.filter((i) => !i.capability || caps.has(i.capability)),
+    }))
+    .filter((c) => c.items.length > 0);
+}
+
+/** navCategoriesForScope returns the categories of a scope type, filtered
+ * to the capabilities granted by its role. */
+export function navCategoriesForScope(scopeType: string | undefined, role?: string): NavCategory[] {
+  const capabilities = scopeCapabilities(scopeType, role);
+  switch (scopeType) {
+    case 'organization':
+      return filterByCapabilities(organizationNavCategories(), capabilities);
+    case 'project':
+      return filterByCapabilities(projectNavCategories(), capabilities);
+    case 'platform':
+      return filterByCapabilities(platformNavCategories(), capabilities);
+    default:
+      return filterByCapabilities(platformNavCategories(), capabilities);
   }
 }

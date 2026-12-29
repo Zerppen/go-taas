@@ -3,7 +3,7 @@
 // evidence, and the recovery-actions card with override/manual controls.
 
 import { useCallback, useEffect, useState } from 'react';
-import { BackLink, Dialog, ErrorBanner, StateBadge } from '../components';
+import { BackLink, Dialog, ErrorBanner, PageHeader, PageState, StateBadge } from '../components';
 import { navigate } from '../router';
 import { useApi } from '../surface';
 import { useOrg } from '../org';
@@ -25,6 +25,10 @@ export default function FaultDetailPage() {
   const [pendingAction, setPendingAction] = useState<'restart' | 'reschedule' | 'override' | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [actionError, setActionError] = useState('');
+  const [ownerInput, setOwnerInput] = useState('');
+  const [alertBusy, setAlertBusy] = useState(false);
+  const [confirmFalsePositive, setConfirmFalsePositive] = useState(false);
+  const [falsePositiveReason, setFalsePositiveReason] = useState('');
 
   const load = useCallback(async () => {
     setError('');
@@ -84,6 +88,23 @@ export default function FaultDetailPage() {
     }
   };
 
+  const runAlertAction = async (path: string, body: Record<string, unknown>) => {
+    setActionError('');
+    setAlertBusy(true);
+    try {
+      await api.post<{ response: { code: number; message: string } }>(
+        `/api/v1/admin/faults/${id}:${path}`,
+        orgId,
+        body,
+      );
+      void load();
+    } catch (e: any) {
+      setActionError(e?.message || t('fault.actionFailed'));
+    } finally {
+      setAlertBusy(false);
+    }
+  };
+
   if (permissionDenied) {
     return (
       <div>
@@ -94,12 +115,12 @@ export default function FaultDetailPage() {
       </div>
     );
   }
-  if (loading) return <div className="loading">{t('common.loading')}</div>;
+  if (loading) return <PageState kind="loading" />;
   if (error)
     return (
       <div>
         <BackLink to="/admin/faults" label={t('fault.back')} />
-        <ErrorBanner message={error} />
+        <PageState kind="error" message={error} />
       </div>
     );
   if (!data) return null;
@@ -179,32 +200,32 @@ export default function FaultDetailPage() {
   return (
     <div>
       <BackLink to="/admin/faults" label={t('fault.back')} />
-      <div className="page-header">
-        <div>
-          <h1 data-testid="fault-detail-name">{inc.targetType}: {inc.targetName}</h1>
-          <div className="subtitle mono">{inc.incidentId}</div>
-        </div>
-        <div className="toolbar">
-          <SeverityBadge severity={inc.severity} />
-          <StateBadge state={inc.status} />
-          <button
-            type="button"
-            className="secondary"
-            data-testid="fault-export-runbook"
-            onClick={() => downloadExport('runbook')}
-          >
-            {t('fault.exportRunbook')}
-          </button>
-          <button
-            type="button"
-            className="secondary"
-            data-testid="fault-export-postmortem"
-            onClick={() => downloadExport('postmortem')}
-          >
-            {t('fault.exportPostmortem')}
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        title={<span data-testid="fault-detail-name">{inc.targetType}: {inc.targetName}</span>}
+        subtitle={<span className="mono">{inc.incidentId}</span>}
+        actions={(
+          <>
+            <SeverityBadge severity={inc.severity} />
+            <StateBadge state={inc.status} />
+            <button
+              type="button"
+              className="secondary"
+              data-testid="fault-export-runbook"
+              onClick={() => downloadExport('runbook')}
+            >
+              {t('fault.exportRunbook')}
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              data-testid="fault-export-postmortem"
+              onClick={() => downloadExport('postmortem')}
+            >
+              {t('fault.exportPostmortem')}
+            </button>
+          </>
+        )}
+      />
 
       {resolved && (
         <div className="success-banner" data-testid="fault-resolved-banner">
@@ -253,6 +274,111 @@ export default function FaultDetailPage() {
           </div>
         </div>
       </div>
+
+      {!inc.falsePositive && (
+        <div className="panel" style={{ marginBottom: 16 }} data-testid="fault-triage">
+          <h3 style={{ marginTop: 0 }}>{t('fault.triage')}</h3>
+          <div className="detail-grid">
+            <div className="detail-item">
+              <div className="label">{t('fault.owner')}</div>
+              <div className="value" data-testid="fault-owner">{inc.owner || t('fault.unassigned')}</div>
+            </div>
+            <div className="detail-item">
+              <div className="label">{t('fault.acknowledged')}</div>
+              <div className="value" data-testid="fault-acknowledged">
+                {inc.acknowledgedAt
+                  ? `${inc.acknowledgedBy || '—'} · ${formatTime(inc.acknowledgedAt)}`
+                  : t('fault.unacknowledged')}
+              </div>
+            </div>
+            <div className="detail-item">
+              <div className="label">{t('fault.silencedUntil')}</div>
+              <div className="value" data-testid="fault-silenced">
+                {inc.silencedUntil
+                  ? `${formatTime(inc.silencedUntil)}${inc.silenceReason ? ` · ${inc.silenceReason}` : ''}`
+                  : t('fault.notSilenced')}
+              </div>
+            </div>
+            <div className="detail-item">
+              <div className="label">{t('fault.escalation')}</div>
+              <div className="value" data-testid="fault-escalation">
+                {inc.escalationLevel ? `${inc.escalationLevel}${inc.escalationReason ? ` · ${inc.escalationReason}` : ''}` : t('fault.notEscalated')}
+              </div>
+            </div>
+          </div>
+          <div className="toolbar" style={{ marginTop: 12 }}>
+            <button
+              type="button"
+              className="secondary"
+              data-testid="fault-acknowledge"
+              disabled={alertBusy || Boolean(inc.acknowledgedAt)}
+              onClick={() => void runAlertAction('acknowledge', {})}
+            >
+              {t('fault.acknowledge')}
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              data-testid="fault-escalate"
+              disabled={alertBusy}
+              onClick={() => void runAlertAction('escalate', { reason: 'manual escalation' })}
+            >
+              {t('fault.escalate')}
+            </button>
+            {inc.silencedUntil ? (
+              <button
+                type="button"
+                className="secondary"
+                data-testid="fault-silence-clear"
+                disabled={alertBusy}
+                onClick={() => void runAlertAction('silence', {})}
+              >
+                {t('fault.clearSilence')}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="secondary"
+                data-testid="fault-silence"
+                disabled={alertBusy}
+                onClick={() => void runAlertAction('silence', {
+                  until: Math.floor(Date.now() / 1000) + 3600,
+                  reason: 'temporary silence from incident detail',
+                })}
+              >
+                {t('fault.silenceOneHour')}
+              </button>
+            )}
+            <button
+              type="button"
+              className="danger"
+              data-testid="fault-false-positive"
+              disabled={alertBusy}
+              onClick={() => setConfirmFalsePositive(true)}
+            >
+              {t('fault.markFalsePositive')}
+            </button>
+          </div>
+          <div className="toolbar" style={{ marginTop: 12 }}>
+            <input
+              data-testid="fault-owner-input"
+              placeholder={t('fault.ownerPlaceholder')}
+              value={ownerInput}
+              onChange={(e) => setOwnerInput(e.target.value)}
+            />
+            <button
+              type="button"
+              className="secondary"
+              data-testid="fault-assign"
+              disabled={alertBusy || !ownerInput.trim()}
+              onClick={() => void runAlertAction('assign', { owner: ownerInput.trim() })}
+            >
+              {t('fault.assign')}
+            </button>
+          </div>
+          <p className="muted">{t('fault.triageHint')}</p>
+        </div>
+      )}
 
       <div className="panel" style={{ marginBottom: 16 }} data-testid="fault-evidence">
         <h3 style={{ marginTop: 0 }}>{t('fault.evidence')}</h3>
@@ -321,6 +447,38 @@ export default function FaultDetailPage() {
           </div>
           <p className="muted">{t('fault.actionsHint')}</p>
         </div>
+      )}
+
+      {confirmFalsePositive && (
+        <Dialog
+          title={t('fault.markFalsePositive')}
+          onClose={() => (alertBusy ? undefined : setConfirmFalsePositive(false))}
+          testId="fault-false-positive-dialog"
+        >
+          <p>{t('fault.falsePositiveConfirm')}</p>
+          <input
+            data-testid="fault-false-positive-reason"
+            placeholder={t('fault.reasonPlaceholder')}
+            value={falsePositiveReason}
+            onChange={(e) => setFalsePositiveReason(e.target.value)}
+          />
+          <div className="dialog-actions">
+            <button className="secondary" onClick={() => setConfirmFalsePositive(false)}>
+              {t('common.cancel')}
+            </button>
+            <button
+              className="danger"
+              data-testid="fault-false-positive-confirm"
+              disabled={alertBusy}
+              onClick={() => {
+                setConfirmFalsePositive(false);
+                void runAlertAction('false-positive', { reason: falsePositiveReason });
+              }}
+            >
+              {t('fault.markFalsePositive')}
+            </button>
+          </div>
+        </Dialog>
       )}
 
       {pendingAction && (

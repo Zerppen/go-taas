@@ -2,8 +2,8 @@
 // session guard and transitional banner. It never reads the user realm's
 // keys (AD12).
 
-import { Fragment, useEffect, useState, type ReactNode } from 'react';
-import { ArrowsLeftRight, MagnifyingGlass, SignOut, Stack } from '@phosphor-icons/react';
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { ArrowsLeftRight, ClockCounterClockwise, MagnifyingGlass, PushPin, SignOut } from '@phosphor-icons/react';
 import { Router, navigate } from '../router';
 import { getSessionToken, setSessionToken, type SessionInfo } from '../api';
 import { useApi, useRealm } from '../surface';
@@ -16,9 +16,10 @@ import brandLogo from '../assets/brand/logo.svg';
 import { Avatar, ErrorBoundary } from '../components';
 import { useAvatar, useProfile } from '../profile';
 import { activeNavPath, categoryForPath, navCategoriesForScope } from './nav';
-import { scopeTypeLabelKey, useAdminScope } from '../admin-scope';
+import { useAdminScope } from '../admin-scope';
 import { useOrg } from '../org';
 import { CommandPalette } from '../components/CommandPalette';
+import ScopeContextBar from './ScopeContextBar';
 
 export function AdminShell({ children }: { children: ReactNode }) {
   const realm = useRealm();
@@ -37,10 +38,60 @@ export function AdminShell({ children }: { children: ReactNode }) {
   // more than the server granted.
   const displayName = profile?.displayName || '';
   const { scope, scopes, loading: scopeLoading } = useAdminScope();
-  const navCategories = navCategoriesForScope(scope?.scopeType);
+  const navCategories = navCategoriesForScope(scope?.scopeType, scope?.role);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const activeCategory = categoryForPath(navCategories, path);
   const activeItem = activeNavPath(activeCategory.items, path);
+  const [pinned, setPinned] = useState<string[]>([]);
+  const [recent, setRecent] = useState<string[]>([]);
+  const allNavItems = useMemo(() => navCategories.flatMap((c) => c.items), [navCategories]);
+  const pinnedItems = pinned.flatMap((p) => {
+    const item = allNavItems.find((i) => i.path === p);
+    return item ? [item] : [];
+  });
+  const recentItems = recent.flatMap((p) => {
+    const item = allNavItems.find((i) => i.path === p);
+    return item && item.path !== activeItem ? [item] : [];
+  });
+
+  // Pinned and recently visited entries are a local convenience only; they
+  // never grant access and are filtered against the current scope's items.
+  useEffect(() => {
+    try {
+      const p = JSON.parse(localStorage.getItem('go-taas.admin.nav.pinned') || '[]');
+      const r = JSON.parse(localStorage.getItem('go-taas.admin.nav.recent') || '[]');
+      if (Array.isArray(p)) setPinned(p.filter((v): v is string => typeof v === 'string'));
+      if (Array.isArray(r)) setRecent(r.filter((v): v is string => typeof v === 'string'));
+    } catch {
+      // Ignore malformed quick-access storage.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!activeItem) return;
+    setRecent((prev) => {
+      const next = [activeItem, ...prev.filter((p) => p !== activeItem)].slice(0, 6);
+      try {
+        localStorage.setItem('go-taas.admin.nav.recent', JSON.stringify(next));
+      } catch {
+        // Storage is optional.
+      }
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeItem]);
+
+  const togglePinned = (target: string) => {
+    setPinned((prev) => {
+      const next = prev.includes(target) ? prev.filter((p) => p !== target) : [target, ...prev].slice(0, 8);
+      try {
+        localStorage.setItem('go-taas.admin.nav.pinned', JSON.stringify(next));
+      } catch {
+        // Storage is optional.
+      }
+      return next;
+    });
+  };
   // The role badge names the role in the active scope; before a scope is
   // chosen it falls back to the strongest session role.
   const roleLabel = scope?.role || highestRole(session?.roles);
@@ -228,6 +279,59 @@ export function AdminShell({ children }: { children: ReactNode }) {
             the bottom, so a long navigation list cannot push it off screen
             or drag it up and down as categories change. */}
         <div className="sidebar-scroll">
+          {(pinnedItems.length > 0 || recentItems.length > 0) && (
+            <div className="nav-quick" data-testid="nav-quick-access">
+              {pinnedItems.length > 0 && (
+                <div data-testid="nav-quick-pinned">
+                  <div className="nav-quick-label">{t('nav.quickPinned')}</div>
+                  {pinnedItems.map((item) => {
+                    const IconComp = item.icon;
+                    return (
+                      <a
+                        key={item.path}
+                        href={item.path}
+                        className="nav-quick-item"
+                        data-testid={`nav-pinned-${item.testid}`}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          navigate(item.path);
+                        }}
+                      >
+                        <IconComp size={15} weight="duotone" aria-hidden="true" />
+                        <span>{t(item.labelKey)}</span>
+                      </a>
+                    );
+                  })}
+                </div>
+              )}
+              {recentItems.length > 0 && (
+                <div data-testid="nav-quick-recent">
+                  <div className="nav-quick-label">
+                    <ClockCounterClockwise size={13} aria-hidden="true" />
+                    {t('nav.quickRecent')}
+                  </div>
+                  {recentItems.slice(0, 4).map((item) => {
+                    const IconComp = item.icon;
+                    return (
+                      <a
+                        key={item.path}
+                        href={item.path}
+                        className="nav-quick-item"
+                        data-testid={`nav-recent-${item.testid}`}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          navigate(item.path);
+                        }}
+                      >
+                        <IconComp size={15} weight="duotone" aria-hidden="true" />
+                        <span>{t(item.labelKey)}</span>
+                      </a>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
           <div className="sidebar-category-label">
             {t(activeCategory.shortLabelKey)}
           </div>
@@ -243,33 +347,45 @@ export function AdminShell({ children }: { children: ReactNode }) {
                       {t(item.groupKey!)}
                     </div>
                   )}
-                  <a
-                    href={item.path}
-                    className={activeItem === item.path ? 'nav-item active' : 'nav-item'}
-                    data-testid={item.testid}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      navigate(item.path);
-                    }}
-                  >
-                    <IconComp size={18} weight="duotone" aria-hidden="true" />
-                    <span>{t(item.labelKey)}</span>
-                    {badges[item.path] > 0 && (
-                      <span
-                        className="nav-badge"
-                        data-testid={`${item.testid}-badge`}
-                        title={
-                          item.path === '/admin/faults'
-                            ? t('nav.badgeFaults', { count: badges[item.path] })
-                            : item.path === '/admin/clusters'
-                              ? t('nav.badgeClusters', { count: badges[item.path] })
-                              : t('nav.badgeLoadTests', { count: badges[item.path] })
-                        }
-                      >
-                        {badges[item.path]}
-                      </span>
-                    )}
-                  </a>
+                  <div className="nav-item-row">
+                    <a
+                      href={item.path}
+                      className={activeItem === item.path ? 'nav-item active' : 'nav-item'}
+                      data-testid={item.testid}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigate(item.path);
+                      }}
+                    >
+                      <IconComp size={18} weight="duotone" aria-hidden="true" />
+                      <span>{t(item.labelKey)}</span>
+                      {badges[item.path] > 0 && (
+                        <span
+                          className="nav-badge"
+                          data-testid={`${item.testid}-badge`}
+                          title={
+                            item.path === '/admin/faults'
+                              ? t('nav.badgeFaults', { count: badges[item.path] })
+                              : item.path === '/admin/clusters'
+                                ? t('nav.badgeClusters', { count: badges[item.path] })
+                                : t('nav.badgeLoadTests', { count: badges[item.path] })
+                          }
+                        >
+                          {badges[item.path]}
+                        </span>
+                      )}
+                    </a>
+                    <button
+                      type="button"
+                      className={pinned.includes(item.path) ? 'nav-pin-button active' : 'nav-pin-button'}
+                      data-testid={`nav-pin-${item.testid}`}
+                      aria-label={t(pinned.includes(item.path) ? 'nav.unpin' : 'nav.pin')}
+                      title={t(pinned.includes(item.path) ? 'nav.unpin' : 'nav.pin')}
+                      onClick={() => togglePinned(item.path)}
+                    >
+                      <PushPin size={13} weight="fill" aria-hidden="true" />
+                    </button>
+                  </div>
                 </Fragment>
               );
             })}
@@ -301,20 +417,6 @@ export function AdminShell({ children }: { children: ReactNode }) {
               </div>
             )}
             <div className="account-actions">
-              {scope && scopes.length > 1 && (
-                <button
-                  className="account-action account-action-scope"
-                  data-testid="admin-scope-switch"
-                  title={t('adminScope.switch')}
-                  onClick={() => navigate('/admin')}
-                >
-                  <Stack size={15} weight="bold" aria-hidden="true" />
-                  <span className="account-action-label">{t('adminScope.switch')}</span>
-                  <span className="account-scope-badge">
-                    {t(scopeTypeLabelKey(scope.scopeType))}
-                  </span>
-                </button>
-              )}
               <button
                 className="account-action"
                 data-testid="switch-to-user"
@@ -340,6 +442,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
         )}
       </aside>
       <main className="main">
+        <ScopeContextBar />
         <ErrorBoundary title={t('common.pageError')}>{children}</ErrorBoundary>
       </main>
       {paletteOpen && (

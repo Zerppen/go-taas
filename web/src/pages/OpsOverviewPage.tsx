@@ -9,7 +9,7 @@ import { navigate } from '../router';
 import { useApi } from '../surface';
 import { useOrg } from '../org';
 import { useI18n } from '../i18n';
-import { ErrorBanner, PermissionDenied, StateBadge, usePolling } from '../components';
+import { ErrorBanner, PageHeader, PageState, PermissionDenied, StateBadge, usePolling } from '../components';
 import {
   formatTime,
   isPermissionDenied,
@@ -125,7 +125,7 @@ export default function OpsOverviewPage() {
     return <PermissionDenied title={t('ops.title')} testId="ops-overview-page" />;
   }
 
-  if (loading && !data) return <div className="loading">{t('common.loading')}</div>;
+  if (loading && !data) return <PageState kind="loading" />;
 
   const activeIncidents = (data?.recentIncidents || []).filter((inc) =>
     ACTIVE_STATUSES.includes(inc.status),
@@ -133,20 +133,20 @@ export default function OpsOverviewPage() {
 
   return (
     <div data-testid="ops-overview-page">
-      <div className="page-header">
-        <div>
-          <h1>{t('ops.title')}</h1>
-          <div className="subtitle">{t('ops.subtitle')}</div>
-        </div>
-        <div className="toolbar">
-          <span className="muted" data-testid="ops-last-updated">
-            {t('common.lastUpdated', { time: updatedAt ? formatTime(updatedAt) : '—' })}
-          </span>
-          <button className="secondary" data-testid="ops-refresh" onClick={() => void load()}>
-            {t('common.refresh')}
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        title={t('ops.title')}
+        subtitle={t('ops.subtitle')}
+        actions={(
+          <>
+            <span className="muted" data-testid="ops-last-updated">
+              {t('common.lastUpdated', { time: updatedAt ? formatTime(updatedAt) : '—' })}
+            </span>
+            <button className="secondary" data-testid="ops-refresh" onClick={() => void load()}>
+              {t('common.refresh')}
+            </button>
+          </>
+        )}
+      />
 
       {error && <ErrorBanner message={error} />}
       {stale && (

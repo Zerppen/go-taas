@@ -2381,6 +2381,19 @@ export interface Incident {
   startedAt: string;
   resolvedAt: string;
   autoRecovered: boolean;
+  owner?: string;
+  acknowledgedAt?: string;
+  acknowledgedBy?: string;
+  silencedUntil?: string;
+  silencedBy?: string;
+  silenceReason?: string;
+  falsePositive?: boolean;
+  falsePositiveBy?: string;
+  falsePositiveAt?: string;
+  escalationLevel?: number;
+  escalatedAt?: string;
+  escalatedBy?: string;
+  escalationReason?: string;
 }
 
 export interface IncidentStep {

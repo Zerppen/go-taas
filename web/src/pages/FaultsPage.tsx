@@ -4,7 +4,7 @@
 // root-cause, target-type, search, pagination).
 
 import { useCallback, useEffect, useState } from 'react';
-import { ErrorBanner, Pagination, StateBadge } from '../components';
+import { ErrorBanner, FilterBar, PageHeader, PageState, Pagination, StateBadge } from '../components';
 import { SavedViews } from '../components/SavedViews';
 import { useApi } from '../surface';
 import { useOrg } from '../org';
@@ -91,24 +91,18 @@ export default function FaultsPage() {
   if (permissionDenied) {
     return (
       <div>
-        <div className="page-header">
-          <h1>{t('fault.title')}</h1>
-        </div>
-        <div className="empty-state" data-testid="fault-permission-denied">
-          {t('fault.permissionDenied')}
-        </div>
+        <PageHeader title={t('fault.title')} />
+        <PageState kind="permission" message={t('fault.permissionDenied')} testId="fault-permission-denied" />
       </div>
     );
   }
 
   return (
     <div>
-      <div className="page-header">
-        <div>
-          <h1>{t('fault.title')}</h1>
-          <div className="subtitle">{t('fault.subtitle')}</div>
-        </div>
-        <div className="toolbar">
+      <PageHeader
+        title={t('fault.title')}
+        subtitle={t('fault.subtitle')}
+        actions={(
           <button
             className="secondary"
             data-testid="fault-policy-link"
@@ -116,12 +110,12 @@ export default function FaultsPage() {
           >
             {t('nav.faultPolicy')}
           </button>
-        </div>
-      </div>
+        )}
+      />
 
       {error && <ErrorBanner message={error} />}
 
-      <div className="filter-bar">
+      <FilterBar>
         <input
           data-testid="fault-search"
           placeholder={t('fault.search')}
@@ -153,14 +147,12 @@ export default function FaultsPage() {
           ))}
         </select>
         <SavedViews storageKey="faults" testId="fault-saved-views" />
-      </div>
+      </FilterBar>
 
       {loading ? (
-        <div className="loading">{t('common.loading')}</div>
+        <PageState kind="loading" />
       ) : incidents.length === 0 ? (
-        <div className="empty-state" data-testid="fault-empty">
-          {t('fault.empty')}
-        </div>
+        <PageState kind="empty" message={t('fault.empty')} testId="fault-empty" />
       ) : (
         <table className="data-table" data-testid="fault-table">
           <thead>
@@ -169,6 +161,8 @@ export default function FaultsPage() {
               <th>{t('fault.status')}</th>
               <th>{t('fault.rootCause')}</th>
               <th>{t('fault.target')}</th>
+              <th>{t('fault.alert')}</th>
+              <th>{t('fault.owner')}</th>
               <th>{t('fault.autoRecovered')}</th>
               <th>{t('fault.started')}</th>
               <th>{t('fault.resolved')}</th>
@@ -186,6 +180,17 @@ export default function FaultsPage() {
                 <td><StateBadge state={inc.status} /></td>
                 <td><span className="badge">{inc.rootCause}</span></td>
                 <td>{inc.targetType}: {inc.targetName}</td>
+                <td data-testid={`fault-alert-${inc.incidentId}`}>
+                  {inc.falsePositive
+                    ? t('fault.falsePositive')
+                    : inc.silencedUntil
+                      ? t('fault.silenced')
+                      : inc.acknowledgedAt
+                        ? t('fault.acked')
+                        : t('fault.unacked')}
+                  {inc.escalationLevel ? ` · ${t('fault.escalatedCount', { count: inc.escalationLevel })}` : ''}
+                </td>
+                <td>{inc.owner || '—'}</td>
                 <td>{inc.autoRecovered ? '✓' : '—'}</td>
                 <td>{formatTime(inc.startedAt)}</td>
                 <td>{inc.resolvedAt ? formatTime(inc.resolvedAt) : '—'}</td>

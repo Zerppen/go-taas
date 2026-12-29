@@ -707,3 +707,70 @@ export class ErrorBoundary extends Component<
     return this.props.children;
   }
 }
+
+// PageHeader is the one page-title contract for admin and tenant pages:
+// title, optional subtitle and a right-aligned action cluster.
+export function PageHeader({
+  title,
+  subtitle,
+  actions,
+  testId,
+}: {
+  title: ReactNode;
+  subtitle?: ReactNode;
+  actions?: ReactNode;
+  testId?: string;
+}) {
+  return (
+    <div className="page-header" data-testid={testId}>
+      <div>
+        <h1>{title}</h1>
+        {subtitle ? <div className="subtitle">{subtitle}</div> : null}
+      </div>
+      {actions ? <div className="toolbar">{actions}</div> : null}
+    </div>
+  );
+}
+
+// PageState renders the four non-content states consistently. A page
+// supplies the state and copy; the layout, accessibility role and test id
+// stay uniform so operators learn one pattern.
+export function PageState({
+  kind,
+  message,
+  testId,
+}: {
+  kind: 'loading' | 'empty' | 'error' | 'permission';
+  message?: string;
+  testId?: string;
+}) {
+  const { t } = useI18n();
+  if (kind === 'loading') {
+    return (
+      <div className="loading" role="status" aria-live="polite" data-testid={testId}>
+        {message || t('common.loading')}
+      </div>
+    );
+  }
+  if (kind === 'error') {
+    return (
+      <div className="error-banner" role="alert" data-testid={testId || 'error-banner'}>
+        {message || t('common.loadFailed')}
+      </div>
+    );
+  }
+  return (
+    <div className="empty-state" data-testid={testId} role={kind === 'permission' ? 'alert' : undefined}>
+      {message || (kind === 'permission' ? t('common.permissionDenied') : t('common.empty'))}
+    </div>
+  );
+}
+
+// FilterBar standardises the horizontal filter/action strip above a list.
+export function FilterBar({ children, testId }: { children: ReactNode; testId?: string }) {
+  return (
+    <div className="filter-bar" data-testid={testId}>
+      {children}
+    </div>
+  );
+}

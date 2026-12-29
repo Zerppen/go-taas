@@ -4668,3 +4668,132 @@ table.table tbody tr.row-link:hover {
     grid-template-columns: 1fr;
   }
 }
+
+/* Admin scope context and quick navigation. */
+.scope-context {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--border, #e5e7eb);
+  background: var(--surface, #fff);
+}
+.scope-context-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 240px;
+}
+.scope-context-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--accent-soft, #eef2ff);
+  color: var(--accent, #4f46e5);
+}
+.scope-context-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.scope-context-type,
+.scope-context-role {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--muted-bg, #f3f4f6);
+  color: var(--muted, #6b7280);
+}
+.scope-context-boundary {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--muted, #6b7280);
+}
+.scope-context-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 12px;
+  color: var(--muted, #6b7280);
+}
+.scope-context-metrics span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.scope-context-switch {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.nav-quick {
+  margin: 10px 8px 4px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--muted-bg, #f8fafc);
+}
+.nav-quick + .nav-quick {
+  margin-top: 6px;
+}
+.nav-quick-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted, #6b7280);
+  margin-bottom: 4px;
+}
+.nav-quick-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  color: inherit;
+  text-decoration: none;
+  font-size: 12px;
+}
+.nav-quick-item:hover {
+  background: var(--hover-bg, rgba(0, 0, 0, 0.04));
+}
+.nav-item-row {
+  display: flex;
+  align-items: center;
+}
+.nav-item-row .nav-item {
+  flex: 1;
+  min-width: 0;
+}
+.nav-pin-button {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-right: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted, #6b7280);
+  opacity: 0;
+  cursor: pointer;
+}
+.nav-item-row:hover .nav-pin-button,
+.nav-pin-button:focus-visible,
+.nav-pin-button.active {
+  opacity: 1;
+}
+.nav-pin-button.active {
+  color: var(--accent, #4f46e5);
+}
