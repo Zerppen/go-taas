@@ -1,3 +1,10 @@
+# [1.156.0](https://github.com/go-taas/go-taas/compare/v1.155.2...v1.156.0) (2026-12-29)
+
+
+### Features
+
+* **admin:** refine scope context card ([220f752](https://github.com/go-taas/go-taas/commit/220f752386886f3163a1ef7c6009351847bfc44d))
+
 ## [1.155.2](https://github.com/go-taas/go-taas/compare/v1.155.1...v1.155.2) (2026-12-29)
 
 
