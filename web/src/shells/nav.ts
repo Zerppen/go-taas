@@ -33,6 +33,7 @@ import {
   Shuffle,
   Pulse,
   TrendDown,
+  ChartLineUp,
   SlidersHorizontal,
   ListMagnifyingGlass,
   Play,
@@ -157,7 +158,7 @@ export const ADMIN_NAV_CATEGORIES: NavCategory[] = [
     icon: Coins,
     items: [
       { path: '/admin/usage', labelKey: 'nav.usage', testid: 'nav-usage', icon: ChartLine },
-      { path: '/admin/forecast', labelKey: 'nav.forecast', testid: 'nav-forecast', icon: ChartLine },
+      { path: '/admin/forecast', labelKey: 'nav.forecast', testid: 'nav-forecast', icon: ChartLineUp },
       { path: '/admin/pricing', labelKey: 'nav.pricing', testid: 'nav-pricing', icon: Tag },
       { path: '/admin/billing/balances', labelKey: 'nav.orgBalances', testid: 'nav-org-balances', icon: Coins },
       { path: '/admin/billing', labelKey: 'nav.bills', testid: 'nav-bills', icon: Receipt },
@@ -219,7 +220,7 @@ export const USER_NAV_CATEGORIES: NavCategory[] = [
     items: [
       { path: '/usage', labelKey: 'nav.usage', testid: 'user-nav-usage', icon: ChartLine },
       { path: '/cost', labelKey: 'nav.cost', testid: 'user-nav-cost', icon: ChartLine },
-      { path: '/forecast', labelKey: 'nav.forecast', testid: 'user-nav-forecast', icon: ChartLine },
+      { path: '/forecast', labelKey: 'nav.forecast', testid: 'user-nav-forecast', icon: ChartLineUp },
       { path: '/quotas', labelKey: 'nav.quotas', testid: 'user-nav-quotas', icon: Gauge },
       { path: '/optimization', labelKey: 'nav.optimization', testid: 'user-nav-optimization', icon: TrendDown },
     ],
@@ -331,7 +332,7 @@ export function organizationNavCategories(): NavCategory[] {
       items: [
         { path: '/admin/usage', labelKey: 'nav.usage', testid: 'nav-usage', icon: ChartLine },
         { path: '/admin/optimization', labelKey: 'nav.optimization', testid: 'nav-optimization', icon: TrendDown },
-        { path: '/admin/budgets', labelKey: 'nav.budgets', testid: 'nav-budgets', icon: Coins, capability: 'org.owner' },
+        { path: '/admin/budgets', labelKey: 'nav.budgets', testid: 'nav-budgets', icon: Coins },
         { path: '/admin/billing', labelKey: 'nav.bills', testid: 'nav-bills', icon: Receipt },
       ],
     },

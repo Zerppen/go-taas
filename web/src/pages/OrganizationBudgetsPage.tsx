@@ -75,7 +75,7 @@ export default function OrganizationBudgetsPage() {
     setError('');
     try {
       const data = await api.get<ListProjectsResponse>(
-        '/api/v1/admin/tenancy/projects?page.limit=100',
+        `/api/v1/admin/tenancy/projects?organizationId=${encodeURIComponent(orgId)}&page.limit=100`,
         orgId,
       );
       const base = data.projects || [];

@@ -22,7 +22,7 @@ import {
 } from '../api';
 import { useOrg } from '../org';
 import { useI18n } from '../i18n';
-import { Dialog, ErrorBanner, Pagination, RowActionsMenu, StateBadge, Toast, usePolling } from '../components';
+import { Dialog, ErrorBanner, PageHeader, Pagination, RowActionsMenu, StateBadge, Toast, usePolling } from '../components';
 
 const PAGE_SIZE = 20;
 const RANGE_PRESETS = [
@@ -423,15 +423,15 @@ export default function BillingReportsPage() {
 
   return (
     <div className="page" data-testid="billing-reports-page">
-      <div className="page-header">
-        <div>
-          <h1>{t('reports.title')}</h1>
-          <div className="subtitle">{t('reports.subtitle')}</div>
-        </div>
-        <button className="primary" data-testid="new-report" onClick={() => setBuilderOpen(true)}>
-          {t('reports.newReport')}
-        </button>
-      </div>
+      <PageHeader
+        title={t('reports.title')}
+        subtitle={t('reports.subtitle')}
+        actions={(
+          <button className="primary" data-testid="new-report" onClick={() => setBuilderOpen(true)}>
+            {t('reports.newReport')}
+          </button>
+        )}
+      />
 
       <Toast message={notice} onDismiss={() => setNotice('')} testId="reports-toast" />
 
@@ -456,7 +456,9 @@ export default function BillingReportsPage() {
         <>
           {builderOpen && (
             <div className="panel" data-testid="report-builder">
-              <h3>{t('reports.builderTitle')}</h3>
+              <div className="panel-header">
+                <h2>{t('reports.builderTitle')}</h2>
+              </div>
               <div className="form-row">
                 <label>{t('reports.fieldName')}</label>
                 <input
@@ -468,7 +470,7 @@ export default function BillingReportsPage() {
               </div>
               <div className="form-row">
                 <label>{t('reports.fieldDimension')}</label>
-                <div>
+                <div className="radio-group">
                   {DIMENSIONS.map((d) => (
                     <label key={d.id} className="radio">
                       <input
@@ -500,7 +502,7 @@ export default function BillingReportsPage() {
               </div>
               <div className="form-row">
                 <label>{t('reports.fieldRange')}</label>
-                <div>
+                <div className="radio-group">
                   {RANGE_PRESETS.map((p) => (
                     <label key={p.id} className="radio">
                       <input
@@ -515,7 +517,7 @@ export default function BillingReportsPage() {
                   ))}
                 </div>
                 {reportPreset === 'custom' && (
-                  <div>
+                  <div className="toolbar">
                     <input
                       type="datetime-local"
                       data-testid="report-custom-since"
@@ -533,7 +535,7 @@ export default function BillingReportsPage() {
               </div>
               <div className="form-row">
                 <label>{t('reports.fieldGranularity')}</label>
-                <div>
+                <div className="radio-group">
                   {GRANULARITIES.map((g) => (
                     <label key={g.id} className="radio">
                       <input
@@ -562,7 +564,7 @@ export default function BillingReportsPage() {
                   ))}
                 </select>
               </div>
-              <div>
+              <div className="toolbar" style={{ marginTop: 16 }}>
                 <button
                   className="primary"
                   data-testid="generate-report"
@@ -667,7 +669,9 @@ export default function BillingReportsPage() {
       {tab === 'schedules' && (
         <>
           <div className="panel" data-testid="schedule-builder">
-            <h3>{t('reports.scheduleBuilderTitle')}</h3>
+            <div className="panel-header">
+              <h2>{t('reports.scheduleBuilderTitle')}</h2>
+            </div>
             <div className="form-row">
               <label>{t('reports.fieldName')}</label>
               <input
@@ -679,7 +683,7 @@ export default function BillingReportsPage() {
             </div>
             <div className="form-row">
               <label>{t('reports.fieldDimension')}</label>
-              <div>
+              <div className="radio-group">
                 {DIMENSIONS.map((d) => (
                   <label key={d.id} className="radio">
                     <input
@@ -725,7 +729,7 @@ export default function BillingReportsPage() {
             </div>
             <div className="form-row">
               <label>{t('reports.fieldGranularity')}</label>
-              <div>
+              <div className="radio-group">
                 {GRANULARITIES.map((g) => (
                   <label key={g.id} className="radio">
                     <input
@@ -742,7 +746,7 @@ export default function BillingReportsPage() {
             </div>
             <div className="form-row">
               <label>{t('reports.fieldFrequency')}</label>
-              <div>
+              <div className="radio-group">
                 {FREQUENCIES.map((f) => (
                   <label key={f.id} className="radio">
                     <input
@@ -771,7 +775,7 @@ export default function BillingReportsPage() {
                 ))}
               </select>
             </div>
-            <div>
+            <div className="toolbar" style={{ marginTop: 16 }}>
               <button
                 className="primary"
                 data-testid="create-schedule"

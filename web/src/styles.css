@@ -2176,7 +2176,7 @@ button.primary:hover {
   padding: 10px 12px;
   font-size: 13.5px;
   font-family: var(--font-body);
-  background: var(--panel-solid);
+  background-color: var(--panel-solid);
   color: var(--text);
   transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
 }
@@ -2279,10 +2279,10 @@ button.primary:hover {
 .member-role-select {
   border: 1px solid var(--border-strong);
   border-radius: 8px;
-  padding: 6px 10px;
+  padding: 6px 30px 6px 10px;
   font-size: 12.5px;
   font-family: var(--font-body);
-  background: var(--panel-solid);
+  background-color: var(--panel-solid);
   color: var(--text);
   cursor: pointer;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
@@ -2393,7 +2393,7 @@ button.primary:hover {
   padding: 10px 12px;
   font-size: 13.5px;
   font-family: var(--font-body);
-  background: var(--panel-solid);
+  background-color: var(--panel-solid);
   color: var(--text);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
@@ -2648,10 +2648,10 @@ button.primary:hover {
 .toolbar select {
   border: 1px solid var(--border-strong);
   border-radius: 10px;
-  padding: 9px 12px;
+  padding: 9px 34px 9px 12px;
   font-size: 13.5px;
   min-width: 220px;
-  background: var(--panel-solid);
+  background-color: var(--panel-solid);
   font-family: var(--font-body);
   color: var(--text);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
@@ -2696,7 +2696,7 @@ button.primary:hover {
   border-radius: 10px;
   padding: 9px 12px;
   font-size: 13.5px;
-  background: var(--panel-solid);
+  background-color: var(--panel-solid);
   font-family: var(--font-body);
   color: var(--text);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
@@ -2704,6 +2704,7 @@ button.primary:hover {
 
 .filters select {
   min-width: 160px;
+  padding-right: 34px;
 }
 
 .filters input[type='text'],
@@ -3970,10 +3971,10 @@ button.primary:hover {
 
 .usage-filter select,
 .usage-filter-bar input[type='datetime-local'] {
-  padding: 7px 12px;
+  padding: 7px 30px 7px 12px;
   border-radius: 9px;
   border: 1px solid var(--border);
-  background: #fff;
+  background-color: #fff;
   color: var(--text);
   font: inherit;
   font-size: 13px;
@@ -4828,4 +4829,71 @@ table.table tbody tr.row-link:hover {
 }
 .nav-pin-button.active {
   color: var(--primary);
+}
+
+/* Forecast and other compact filter selects keep exactly one chevron. */
+.forecast-method {
+  margin-bottom: 16px;
+}
+
+/* Give every form select room for the single chevron icon. */
+.form-field select,
+.form select,
+.form-row select,
+.dialog > label select {
+  padding-right: 34px;
+}
+
+/* The organization balance summary uses the same content-card geometry as
+   the panels below it. */
+.summary-strip.org-balances-summary {
+  align-items: center;
+  gap: 16px 36px;
+  margin-bottom: 12px;
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+}
+.summary-strip.org-balances-summary > span {
+  min-width: 120px;
+  gap: 5px;
+}
+.summary-strip.org-balances-summary strong {
+  font-size: 18px;
+  line-height: 1.2;
+}
+.org-balances-summary-scope {
+  margin-bottom: 16px;
+}
+
+.kv-value-row {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.inline-link {
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.inline-link:hover {
+  text-decoration: underline;
+}
+.billing-settings-save {
+  margin-top: 16px;
+}
+.tier-add {
+  margin-top: 8px;
+}
+
+/* Radio choices inside a form row read as options, not as the field label. */
+.form-row .radio-group .radio {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
 }

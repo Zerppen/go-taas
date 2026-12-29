@@ -560,7 +560,7 @@ function SetPriceDialog({
           </button>
         </div>
       ))}
-      <button className="secondary" data-testid="tier-add" onClick={addTier}>
+      <button className="secondary tier-add" data-testid="tier-add" onClick={addTier}>
         {t('pricing.addTier')}
       </button>
       </FormSection>

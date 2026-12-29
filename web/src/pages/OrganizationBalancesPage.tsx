@@ -98,7 +98,7 @@ export default function OrganizationBalancesPage() {
       {error && <ErrorBanner message={error} />}
       <Toast message={notice} onDismiss={() => setNotice('')} testId="org-balances-toast" />
 
-      <div className="summary-strip" data-testid="org-balances-summary">
+      <div className="summary-strip org-balances-summary" data-testid="org-balances-summary">
         <span>
           <span className="stat-label">{t('orgBalances.summaryFunded')}</span>
           <strong>{summary.funded}</strong>
@@ -112,7 +112,7 @@ export default function OrganizationBalancesPage() {
           <strong>{formatMoney(summary.totalPrepaid)}</strong>
         </span>
       </div>
-      <div className="muted small" data-testid="org-balances-summary-scope">
+      <div className="muted small org-balances-summary-scope" data-testid="org-balances-summary-scope">
         {t('orgBalances.summaryScope')}
       </div>
 

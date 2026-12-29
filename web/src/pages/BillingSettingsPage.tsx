@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useApi } from '../surface';
 import { useOrg } from '../org';
 import { useI18n } from '../i18n';
+import { navigate } from '../router';
 import { ErrorBanner } from '../components';
 
 interface ResponseEnvelope {
@@ -148,14 +149,26 @@ export default function BillingSettingsPage() {
         <div className="kv-grid settings-summary">
           <div>
             <span className="kv-label">{t('billingSettings.currencyLabel')}</span>
-            <span className="mono">{currency || '—'}</span>
+            <span className="kv-value-row">
+              <span className="mono">{currency || '—'}</span>
+              <a
+                className="inline-link"
+                href="/admin/display-settings"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigate('/admin/display-settings');
+                }}
+              >
+                {t('billingSettings.changeCurrency')}
+              </a>
+            </span>
           </div>
           <div>
             <span className="kv-label">{t('billingSettings.updatedByLabel')}</span>
             <span>{updatedBy || '—'}</span>
           </div>
         </div>
-        <button data-testid="billing-settings-save" disabled={loading || saving} onClick={() => void save()}>
+        <button className="billing-settings-save" data-testid="billing-settings-save" disabled={loading || saving} onClick={() => void save()}>
           {saving ? t('common.saving') : t('common.save')}
         </button>
       </section>

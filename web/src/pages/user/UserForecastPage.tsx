@@ -59,7 +59,7 @@ function rangeFor(preset: string): { since: number; until: number } {
 export default function UserForecastPage() {
   const api = useApi();
   const { orgId } = useOrg();
-  const { t } = useI18n();
+  const { t, tOr } = useI18n();
   const [preset, setPreset] = useState('30d');
   const [dimension, setDimension] = useState('model');
   const [dimensionValue, setDimensionValue] = useState('');
@@ -247,17 +247,19 @@ export default function UserForecastPage() {
             </div>
           </div>
 
-          <section className="panel" data-testid="forecast-method">
+          <section className="panel forecast-method" data-testid="forecast-method">
             <h3>{t('forecast.methodTitle')}</h3>
             <div className="muted">
               {t('forecast.methodValue', {
-                method: data?.method || '—',
+                method: data?.method
+                  ? tOr(`forecast.method.${data.method}`, data.method)
+                  : '—',
                 level: Math.round((data?.confidenceLevel || 0) * 100),
               })}
             </div>
             <ul className="muted">
-              {(data?.assumptions || []).map((a) => (
-                <li key={a}>{a}</li>
+              {(data?.assumptions || []).map((a, i) => (
+                <li key={a}>{tOr(`forecast.assumption.${i + 1}`, a)}</li>
               ))}
             </ul>
             <p className="muted" data-testid="forecast-budget-note">
@@ -283,16 +285,20 @@ export default function UserForecastPage() {
           </section>
 
           <div className="panel">
-            <div className="metric-switcher">
+            <div className="usage-range-pills" role="group" aria-label={t('usage.metricLabel')}>
               <button
-                className={metric === 'tokens' ? '' : 'secondary'}
+                type="button"
+                className={metric === 'tokens' ? 'usage-range-pill active' : 'usage-range-pill'}
+                aria-pressed={metric === 'tokens'}
                 data-testid="forecast-metric-tokens"
                 onClick={() => setMetric('tokens')}
               >
                 {t('forecast.tokens')}
               </button>
               <button
-                className={metric === 'cost' ? '' : 'secondary'}
+                type="button"
+                className={metric === 'cost' ? 'usage-range-pill active' : 'usage-range-pill'}
+                aria-pressed={metric === 'cost'}
                 data-testid="forecast-metric-cost"
                 onClick={() => setMetric('cost')}
               >
