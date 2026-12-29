@@ -23,7 +23,7 @@ export const MOVED_ADMIN_ROUTES: Record<string, string> = {
 
 // realmHome returns the landing route of a realm.
 export function realmHome(realm: Realm): string {
-  return realm === 'admin' ? '/admin/models' : '/usage';
+  return realm === 'admin' ? '/admin/ops' : '/usage';
 }
 
 // LoginPath is the single shared login route. Both surfaces sign in at

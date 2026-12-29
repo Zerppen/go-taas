@@ -5,10 +5,12 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { ErrorBanner, Pagination, StateBadge } from '../components';
+import { SavedViews } from '../components/SavedViews';
 import { useApi } from '../surface';
 import { useOrg } from '../org';
 import { useI18n } from '../i18n';
 import { navigate } from '../router';
+import { offsetFromParam, useDebouncedValue, useUrlState } from '../url-state';
 import { formatTime, type Incident, type ListIncidentsResponse } from '../api';
 import SeverityBadge from './faults/SeverityBadge';
 
@@ -29,17 +31,32 @@ export default function FaultsPage() {
   const api = useApi();
   const { orgId } = useOrg();
   const { t, tEnum } = useI18n();
+  const url = useUrlState();
+  const status = url.get('status');
+  const severity = url.get('severity');
+  const rootCause = url.get('rootCause');
+  const targetType = url.get('targetType');
+  const search = url.get('search');
+  const offset = offsetFromParam(url.get('page.offset'), PAGE_SIZE);
+  const [searchInput, setSearchInput] = useState(search);
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [total, setTotal] = useState(0);
-  const [offset, setOffset] = useState(0);
-  const [status, setStatus] = useState('');
-  const [severity, setSeverity] = useState('');
-  const [rootCause, setRootCause] = useState('');
-  const [targetType, setTargetType] = useState('');
-  const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [permissionDenied, setPermissionDenied] = useState(false);
+  const debouncedSearch = useDebouncedValue(searchInput, 300);
+
+  // Keep the input in sync when the URL changes from navigation (back/forward
+  // or a shared link), then write the debounced value back to the URL.
+  useEffect(() => {
+    setSearchInput(search);
+  }, [search]);
+  useEffect(() => {
+    if (debouncedSearch !== search) {
+      url.update({ search: debouncedSearch || null, 'page.offset': null });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedSearch, search]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -91,6 +108,15 @@ export default function FaultsPage() {
           <h1>{t('fault.title')}</h1>
           <div className="subtitle">{t('fault.subtitle')}</div>
         </div>
+        <div className="toolbar">
+          <button
+            className="secondary"
+            data-testid="fault-policy-link"
+            onClick={() => navigate('/admin/faults/policy')}
+          >
+            {t('nav.faultPolicy')}
+          </button>
+        </div>
       </div>
 
       {error && <ErrorBanner message={error} />}
@@ -99,36 +125,34 @@ export default function FaultsPage() {
         <input
           data-testid="fault-search"
           placeholder={t('fault.search')}
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            setOffset(0);
-          }}
+          value={searchInput}
+          onChange={(e) => setSearchInput(e.target.value)}
         />
-        <select data-testid="fault-filter-status" value={status} onChange={(e) => { setStatus(e.target.value); setOffset(0); }}>
+        <select data-testid="fault-filter-status" value={status} onChange={(e) => url.update({ status: e.target.value || null, 'page.offset': null })}>
           <option value="">{t('fault.allStatuses')}</option>
           {STATUSES.map((s) => (
             <option key={s} value={s}>{tEnum('state', s)}</option>
           ))}
         </select>
-        <select data-testid="fault-filter-severity" value={severity} onChange={(e) => { setSeverity(e.target.value); setOffset(0); }}>
+        <select data-testid="fault-filter-severity" value={severity} onChange={(e) => url.update({ severity: e.target.value || null, 'page.offset': null })}>
           <option value="">{t('fault.allSeverities')}</option>
           {SEVERITIES.map((s) => (
             <option key={s} value={s}>{tEnum('state', s)}</option>
           ))}
         </select>
-        <select data-testid="fault-filter-root-cause" value={rootCause} onChange={(e) => { setRootCause(e.target.value); setOffset(0); }}>
+        <select data-testid="fault-filter-root-cause" value={rootCause} onChange={(e) => url.update({ rootCause: e.target.value || null, 'page.offset': null })}>
           <option value="">{t('fault.allRootCauses')}</option>
           {ROOT_CAUSES.map((r) => (
             <option key={r} value={r}>{tEnum('state', r)}</option>
           ))}
         </select>
-        <select data-testid="fault-filter-target-type" value={targetType} onChange={(e) => { setTargetType(e.target.value); setOffset(0); }}>
+        <select data-testid="fault-filter-target-type" value={targetType} onChange={(e) => url.update({ targetType: e.target.value || null, 'page.offset': null })}>
           <option value="">{t('fault.allTargetTypes')}</option>
           {TARGET_TYPES.map((tt) => (
             <option key={tt} value={tt}>{tEnum('state', tt)}</option>
           ))}
         </select>
+        <SavedViews storageKey="faults" testId="fault-saved-views" />
       </div>
 
       {loading ? (
@@ -171,7 +195,7 @@ export default function FaultsPage() {
         </table>
       )}
 
-      <Pagination total={total} offset={offset} limit={PAGE_SIZE} onPageChange={setOffset} />
+      <Pagination total={total} offset={offset} limit={PAGE_SIZE} onPageChange={url.setOffset} />
     </div>
   );
 }

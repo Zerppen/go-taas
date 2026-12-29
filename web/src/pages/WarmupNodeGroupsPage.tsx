@@ -4,10 +4,10 @@
 // and the controller materializes KServe LocalModelNodeGroup resources.
 
 import { useCallback, useEffect, useState } from 'react';
-import { api, ApiError, type WarmupNodeGroup } from '../api';
+import { api, ApiError, isPermissionDenied, type WarmupNodeGroup } from '../api';
 import { useOrg } from '../org';
 import { useI18n } from '../i18n';
-import { Dialog, ErrorBanner, RowActionsMenu, Toast } from '../components';
+import { Dialog, ErrorBanner, PermissionDenied, RowActionsMenu, Toast } from '../components';
 
 interface ListResponse {
   response: { code: number; message: string };
@@ -56,6 +56,7 @@ export default function WarmupNodeGroupsPage() {
   const [groups, setGroups] = useState<WarmupNodeGroup[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [permissionDenied, setPermissionDenied] = useState(false);
   const [notice, setNotice] = useState('');
   const [editing, setEditing] = useState<WarmupNodeGroup | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
@@ -70,7 +71,8 @@ export default function WarmupNodeGroupsPage() {
       setGroups(data.nodeGroups || []);
       setError('');
     } catch (e) {
-      setError(e instanceof Error ? e.message : t('warmupGroups.loadFailed'));
+      if (isPermissionDenied(e)) setPermissionDenied(true);
+      else setError(e instanceof Error ? e.message : t('warmupGroups.loadFailed'));
     } finally {
       setLoading(false);
     }
@@ -97,6 +99,10 @@ export default function WarmupNodeGroupsPage() {
       setDeleting(false);
     }
   };
+
+  if (permissionDenied) {
+    return <PermissionDenied title={t('warmupGroups.title')} testId="warmup-node-groups-page" />;
+  }
 
   return (
     <div>

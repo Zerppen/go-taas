@@ -220,6 +220,71 @@ export default function ServiceDetailPage() {
 
       <Toast message={notice} onDismiss={() => setNotice('')} testId="service-detail-toast" />
 
+      <div className="panel" style={{ marginBottom: 16 }} data-testid="service-ops-links">
+        <h3 style={{ marginTop: 0 }}>{t('service.opsLinks')}</h3>
+        <p className="muted">{t('service.opsLinksHint')}</p>
+        <div className="toolbar">
+          <button
+            type="button"
+            className="secondary"
+            data-testid="service-ops-faults"
+            onClick={() =>
+              navigate(`/admin/faults?targetType=service&search=${encodeURIComponent(s.name)}`)
+            }
+          >
+            {t('service.opsFaults')}
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            data-testid="service-ops-load-tests"
+            onClick={() => navigate(`/admin/load-tests?search=${encodeURIComponent(s.name)}`)}
+          >
+            {t('service.opsLoadTests')}
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            data-testid="service-ops-capacity"
+            onClick={() =>
+              navigate(
+                s.acceleratorType
+                  ? `/admin/compatibility?cardType=${encodeURIComponent(s.acceleratorType)}`
+                  : '/admin/accelerators',
+              )
+            }
+          >
+            {t('service.opsCapacity')}
+          </button>
+          {s.poolName && (
+            <button
+              type="button"
+              className="secondary"
+              data-testid="service-ops-pool"
+              onClick={() => navigate(`/admin/vgpu-pools?name=${encodeURIComponent(s.poolName || '')}`)}
+            >
+              {t('service.opsPool')}
+            </button>
+          )}
+          <button
+            type="button"
+            className="secondary"
+            data-testid="service-ops-routing"
+            onClick={() => navigate(`/admin/routing-policies?search=${encodeURIComponent(s.modelId)}`)}
+          >
+            {t('service.opsRouting')}
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            data-testid="service-ops-clusters"
+            onClick={() => navigate('/admin/clusters')}
+          >
+            {t('service.opsClusters')}
+          </button>
+        </div>
+      </div>
+
       <div className="panel" style={{ marginBottom: 16 }}>
         <h3 style={{ marginTop: 0 }}>{t('service.spec')}</h3>
         <div className="detail-grid">

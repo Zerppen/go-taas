@@ -7,9 +7,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { navigate } from '../router';
 import { useApi } from '../surface';
 import { useOrg } from '../org';
-import { formatTime, type PageMeta } from '../api';
-import { ErrorBanner, Pagination, Toast, usePolling } from '../components';
+import { formatTime, isPermissionDenied, type PageMeta } from '../api';
+import { ErrorBanner, Pagination, PermissionDenied, Toast, usePolling } from '../components';
+import { SavedViews } from '../components/SavedViews';
 import { useI18n } from '../i18n';
+import { offsetFromParam, useDebouncedValue, useUrlState } from '../url-state';
 
 // vgpuSlicing marks a HAMi-sliced node: its capacity is measured in vGPU
 // slices and the physical cards come from HAMi's card register.
@@ -109,20 +111,35 @@ export default function AcceleratorsPage() {
   const api = useApi();
   const { orgId } = useOrg();
   const { t, tEnum } = useI18n();
+  const url = useUrlState();
+  const vendor = url.get('vendor');
+  const health = url.get('health');
+  const search = url.get('search');
+  const offset = offsetFromParam(url.get('page.offset'), PAGE_SIZE);
+  const [searchInput, setSearchInput] = useState(search);
+  const debouncedSearch = useDebouncedValue(searchInput, 300);
   const [nodes, setNodes] = useState<AcceleratorNodeSummary[]>([]);
   const [cardTypes, setCardTypes] = useState<CardTypeSummary[]>([]);
   const [cpuNodeCount, setCpuNodeCount] = useState(0);
   const [total, setTotal] = useState(0);
-  const [offset, setOffset] = useState(0);
-  const [vendor, setVendor] = useState('');
-  const [health, setHealth] = useState('');
-  const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [stale, setStale] = useState(false);
+  const [permissionDenied, setPermissionDenied] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<number | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    setSearchInput(search);
+  }, [search]);
+  useEffect(() => {
+    if (debouncedSearch !== search) {
+      url.update({ search: debouncedSearch || null, 'page.offset': null });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedSearch, search]);
 
   const load = useCallback(
     async (showLoading: boolean) => {
@@ -151,9 +168,12 @@ export default function AcceleratorsPage() {
         setLastUpdated(Math.floor(Date.now() / 1000));
         setStale(false);
       } catch (e) {
-        setError(e instanceof Error ? e.message : t('accelerators.loadFailed'));
-        // A failed poll keeps the last good data (FR5.3).
-        if (nodes.length > 0) setStale(true);
+        if (isPermissionDenied(e)) setPermissionDenied(true);
+        else {
+          setError(e instanceof Error ? e.message : t('accelerators.loadFailed'));
+          // A failed poll keeps the last good data (FR5.3).
+          if (nodes.length > 0) setStale(true);
+        }
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -165,6 +185,11 @@ export default function AcceleratorsPage() {
   useEffect(() => {
     void load(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offset, vendor, health, search]);
+
+  // A selection only ever refers to the rows currently on screen.
+  useEffect(() => {
+    setSelectedIds(new Set());
   }, [offset, vendor, health, search]);
 
   usePolling(() => void load(false), POLL_MS, !loading);
@@ -200,6 +225,74 @@ export default function AcceleratorsPage() {
     return `${gpuAllocatedTotal(n.gpusAllocated, n.gpusFree)} ${t('accelerators.cardsUnit')}`;
   };
 
+  const toggleNode = (id: string) => {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleAll = () => {
+    setSelectedIds((current) =>
+      current.size === nodes.length ? new Set() : new Set(nodes.map((n) => n.nodeId)),
+    );
+  };
+
+  const selectedNodes = nodes.filter((n) => selectedIds.has(n.nodeId));
+
+  const copySelectedNames = async () => {
+    const text = selectedNodes.map((n) => n.name).join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setNotice(t('accelerators.batchCopied', { count: selectedNodes.length }));
+    } catch {
+      setNotice(t('accelerators.batchCopyFailed'));
+    }
+  };
+
+  const exportSelected = () => {
+    const header = [
+      t('accelerators.colNode'),
+      'node_id',
+      t('accelerators.colVendor'),
+      t('accelerators.colMode'),
+      t('accelerators.colCardTypes'),
+      t('accelerators.colCapacity'),
+      t('accelerators.colDriver'),
+      t('accelerators.colReadiness'),
+      t('accelerators.colHealth'),
+    ];
+    const rows = selectedNodes.map((n) => [
+      n.name,
+      n.nodeId,
+      n.vendor,
+      n.vgpuSlicing ? t('accelerators.modeVGPU') : t('accelerators.modeWholeCard'),
+      (n.cardTypes || []).join(' / '),
+      nodeCapacity(n),
+      n.driverVersion,
+      n.readiness,
+      n.health,
+    ]);
+    const csv = [header, ...rows]
+      .map((row) => row.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `accelerator-nodes-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  if (permissionDenied) {
+    return <PermissionDenied title={t('accelerators.title')} testId="accelerators-page" />;
+  }
+
   return (
     <div data-testid="accelerators-page">
       <div className="page-header">
@@ -220,6 +313,13 @@ export default function AcceleratorsPage() {
             onClick={refresh}
           >
             {refreshing ? t('common.refreshing') : t('common.refresh')}
+          </button>
+          <button
+            className="secondary"
+            data-testid="accelerators-compatibility-link"
+            onClick={() => navigate('/admin/compatibility')}
+          >
+            {t('accelerators.openCompatibility')}
           </button>
         </div>
       </div>
@@ -369,8 +469,7 @@ export default function AcceleratorsPage() {
           data-testid="accelerators-vendor-filter"
           value={vendor}
           onChange={(e) => {
-            setVendor(e.target.value);
-            setOffset(0);
+            url.update({ vendor: e.target.value || null, 'page.offset': null });
           }}
         >
           <option value="">{t('common.allVendors')}</option>
@@ -384,8 +483,7 @@ export default function AcceleratorsPage() {
           data-testid="accelerators-health-filter"
           value={health}
           onChange={(e) => {
-            setHealth(e.target.value);
-            setOffset(0);
+            url.update({ health: e.target.value || null, 'page.offset': null });
           }}
         >
           <option value="">{t('common.allHealth')}</option>
@@ -398,13 +496,46 @@ export default function AcceleratorsPage() {
         <input
           data-testid="accelerators-search"
           placeholder={t('common.searchByName')}
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            setOffset(0);
-          }}
+          value={searchInput}
+          onChange={(e) => setSearchInput(e.target.value)}
         />
+        <SavedViews storageKey="accelerators" testId="accelerators-saved-views" />
       </div>
+
+      {selectedNodes.length > 0 && (
+        <div className="batch-bar" data-testid="accelerators-batch-bar">
+          <span className="batch-count">
+            {t('accelerators.batchSelected', { count: selectedNodes.length })}
+          </span>
+          <button
+            type="button"
+            className="secondary"
+            data-testid="accelerators-batch-copy"
+            onClick={() => void copySelectedNames()}
+          >
+            {t('accelerators.batchCopy')}
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            data-testid="accelerators-batch-export"
+            onClick={exportSelected}
+          >
+            {t('accelerators.batchExport')}
+          </button>
+          <button
+            type="button"
+            className="ghost"
+            data-testid="accelerators-batch-clear"
+            onClick={() => setSelectedIds(new Set())}
+          >
+            {t('accelerators.batchClear')}
+          </button>
+          <span className="muted small" data-testid="accelerators-batch-note">
+            {t('accelerators.batchReadOnly')}
+          </span>
+        </div>
+      )}
 
       <div className="panel">
         {loading ? (
@@ -417,6 +548,15 @@ export default function AcceleratorsPage() {
           <table className="data" data-testid="accelerators-table">
             <thead>
               <tr>
+                <th className="batch-select-cell">
+                  <input
+                    type="checkbox"
+                    aria-label={t('accelerators.batchSelectAll')}
+                    data-testid="accelerators-select-all"
+                    checked={nodes.length > 0 && selectedNodes.length === nodes.length}
+                    onChange={toggleAll}
+                  />
+                </th>
                 <th>{t('accelerators.colNode')}</th>
                 <th>{t('accelerators.colVendor')}</th>
                 <th>{t('accelerators.colMode')}</th>
@@ -432,6 +572,15 @@ export default function AcceleratorsPage() {
             <tbody>
               {nodes.map((n) => (
                 <tr key={n.nodeId} data-testid={`accelerator-node-${n.nodeId}`}>
+                  <td className="batch-select-cell">
+                    <input
+                      type="checkbox"
+                      aria-label={t('accelerators.batchSelectNode', { name: n.name })}
+                      data-testid={`accelerators-select-${n.nodeId}`}
+                      checked={selectedIds.has(n.nodeId)}
+                      onChange={() => toggleNode(n.nodeId)}
+                    />
+                  </td>
                   <td>
                     <a
                       href={`/admin/accelerators/${n.nodeId}`}
@@ -490,7 +639,7 @@ export default function AcceleratorsPage() {
             offset={offset}
             limit={PAGE_SIZE}
             total={total}
-            onPageChange={setOffset}
+            onPageChange={url.setOffset}
           />
         )}
       </div>

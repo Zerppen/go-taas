@@ -7,9 +7,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useApi } from '../surface';
 import { useOrg } from '../org';
-import { formatTime, type PageMeta } from '../api';
-import { Dialog, ErrorBanner, Pagination, Toast, usePolling } from '../components';
+import { formatTime, isPermissionDenied, type PageMeta } from '../api';
+import { Dialog, ErrorBanner, Pagination, PermissionDenied, Toast, usePolling } from '../components';
+import { SavedViews } from '../components/SavedViews';
 import { useI18n } from '../i18n';
+import { navigate } from '../router';
+import { offsetFromParam, useDebouncedValue, useUrlState } from '../url-state';
 
 interface CompatibilityCell {
   modelId: string;
@@ -89,28 +92,51 @@ export default function CompatibilityPage() {
   const api = useApi();
   const { orgId } = useOrg();
   const { t } = useI18n();
+  const url = useUrlState();
+  const modelFilter = url.get('model');
+  const engineFilter = url.get('engine');
+  const cardFilter = url.get('cardType');
+  const statusFilter = url.get('status');
+  const search = url.get('search');
+  const view = (url.get('view') === 'table' ? 'table' : 'grid') as 'grid' | 'table';
+  const offset = offsetFromParam(url.get('page.offset'), PAGE_SIZE);
+  const [searchInput, setSearchInput] = useState(search);
+  const debouncedSearch = useDebouncedValue(searchInput, 300);
   const [cells, setCells] = useState<CompatibilityCell[]>([]);
   const [total, setTotal] = useState(0);
-  const [offset, setOffset] = useState(0);
   const [models, setModels] = useState<DimensionModel[]>([]);
   const [engines, setEngines] = useState<DimensionEngine[]>([]);
   const [cardTypes, setCardTypes] = useState<DimensionCardType[]>([]);
   const [counts, setCounts] = useState<StatusCounts | null>(null);
-  const [modelFilter, setModelFilter] = useState('');
-  const [engineFilter, setEngineFilter] = useState('');
-  const [cardFilter, setCardFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [search, setSearch] = useState('');
-  const [view, setView] = useState<'grid' | 'table'>('grid');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [stale, setStale] = useState(false);
+  const [permissionDenied, setPermissionDenied] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<number | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [editCell, setEditCell] = useState<CompatibilityCell | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+
+  const gridModelId = modelFilter || models[0]?.modelId || '';
+
+  useEffect(() => {
+    setSearchInput(search);
+  }, [search]);
+  useEffect(() => {
+    if (debouncedSearch !== search) {
+      url.update({ search: debouncedSearch || null, 'page.offset': null });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedSearch, search]);
+
+  // A selection only ever means "the rows on this page": filters, paging,
+  // a model switch or a view switch all change which rows the bulk action
+  // can resolve, so stale keys must not inflate the selected count.
+  useEffect(() => {
+    setSelected(new Set());
+  }, [offset, modelFilter, engineFilter, cardFilter, statusFilter, search, view]);
 
   const load = useCallback(
     async (showLoading: boolean) => {
@@ -122,7 +148,10 @@ export default function CompatibilityPage() {
           'page.offset': String(offset),
           'page.limit': String(PAGE_SIZE),
         });
-        if (modelFilter) params.set('model_id', modelFilter);
+        // In grid view the matrix is fetched for the displayed model so the
+        // grid is complete rather than filtered client-side from one page.
+        const modelParam = view === 'grid' ? gridModelId : modelFilter;
+        if (modelParam) params.set('model_id', modelParam);
         if (engineFilter) params.set('engine', engineFilter);
         if (cardFilter) params.set('card_type', cardFilter);
         if (statusFilter) params.set('status', statusFilter);
@@ -140,28 +169,28 @@ export default function CompatibilityPage() {
         setLastUpdated(Math.floor(Date.now() / 1000));
         setStale(false);
       } catch (e) {
-        setError(e instanceof Error ? e.message : t('compat.loadFailed'));
-        if (cells.length > 0) setStale(true);
+        if (isPermissionDenied(e)) setPermissionDenied(true);
+        else {
+          setError(e instanceof Error ? e.message : t('compat.loadFailed'));
+          if (cells.length > 0) setStale(true);
+        }
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [api, orgId, offset, modelFilter, engineFilter, cardFilter, statusFilter, search, cells.length, t],
+    [api, orgId, offset, modelFilter, engineFilter, cardFilter, statusFilter, search, view, gridModelId, cells.length, t],
   );
 
   useEffect(() => {
     void load(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [offset, modelFilter, engineFilter, cardFilter, statusFilter, search]);
+  }, [offset, modelFilter, engineFilter, cardFilter, statusFilter, search, view, gridModelId]);
 
   usePolling(() => void load(false), POLL_MS, !loading);
 
   const refresh = () => void load(false);
 
-  // The grid renders rows = engines, columns = card types for the
-  // selected model (defaults to the first model).
-  const gridModelId = modelFilter || models[0]?.modelId || '';
   const gridCells = useMemo(() => {
     if (!gridModelId) return [];
     return cells.filter((c) => c.modelId === gridModelId);
@@ -215,6 +244,10 @@ export default function CompatibilityPage() {
 
   const empty = !loading && cells.length === 0;
 
+  if (permissionDenied) {
+    return <PermissionDenied title={t('compat.title')} testId="compatibility-page" />;
+  }
+
   return (
     <div data-testid="compatibility-page">
       <div className="page-header">
@@ -228,6 +261,20 @@ export default function CompatibilityPage() {
               time: lastUpdated ? formatTime(lastUpdated) : '—',
             })}
           </span>
+          <button
+            className="secondary"
+            data-testid="compatibility-accelerators-link"
+            onClick={() => navigate('/admin/accelerators')}
+          >
+            {t('compat.openAccelerators')}
+          </button>
+          <button
+            className="secondary"
+            data-testid="compatibility-clusters-link"
+            onClick={() => navigate('/admin/clusters')}
+          >
+            {t('compat.openClusters')}
+          </button>
           <button
             className="secondary"
             data-testid="compatibility-refresh"
@@ -277,10 +324,14 @@ export default function CompatibilityPage() {
           <div className="label">{t('compat.summaryUnsupported')}</div>
           <div className="value">{counts?.unsupported || '0'}</div>
         </div>
-        <div className="dashboard-card" data-testid="compatibility-not-in-fleet-count">
+        <button
+          className="dashboard-card"
+          data-testid="compatibility-not-in-fleet-count"
+          onClick={() => navigate('/admin/accelerators')}
+        >
           <div className="label">{t('compat.summaryNotInFleet')}</div>
           <div className="value">{counts?.notInFleet || '0'}</div>
-        </div>
+        </button>
       </div>
 
       <div className="toolbar" style={{ marginBottom: 14 }} data-testid="compatibility-filters">
@@ -288,8 +339,7 @@ export default function CompatibilityPage() {
           data-testid="compatibility-model-filter"
           value={modelFilter}
           onChange={(e) => {
-            setModelFilter(e.target.value);
-            setOffset(0);
+            url.update({ model: e.target.value || null, 'page.offset': null });
           }}
         >
           <option value="">{t('common.allModels')}</option>
@@ -303,8 +353,7 @@ export default function CompatibilityPage() {
           data-testid="compatibility-engine-filter"
           value={engineFilter}
           onChange={(e) => {
-            setEngineFilter(e.target.value);
-            setOffset(0);
+            url.update({ engine: e.target.value || null, 'page.offset': null });
           }}
         >
           <option value="">{t('common.allEngines')}</option>
@@ -318,8 +367,7 @@ export default function CompatibilityPage() {
           data-testid="compatibility-card-filter"
           value={cardFilter}
           onChange={(e) => {
-            setCardFilter(e.target.value);
-            setOffset(0);
+            url.update({ cardType: e.target.value || null, 'page.offset': null });
           }}
         >
           <option value="">{t('common.allCardTypes')}</option>
@@ -333,8 +381,7 @@ export default function CompatibilityPage() {
           data-testid="compatibility-status-filter"
           value={statusFilter}
           onChange={(e) => {
-            setStatusFilter(e.target.value);
-            setOffset(0);
+            url.update({ status: e.target.value || null, 'page.offset': null });
           }}
         >
           <option value="">{t('common.allStatuses')}</option>
@@ -347,28 +394,26 @@ export default function CompatibilityPage() {
         <input
           data-testid="compatibility-search"
           placeholder={t('common.searchByName')}
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            setOffset(0);
-          }}
+          value={searchInput}
+          onChange={(e) => setSearchInput(e.target.value)}
         />
         <div className="segmented" data-testid="compatibility-view-toggle">
           <button
             className={view === 'grid' ? 'active' : ''}
             data-testid="compatibility-view-grid"
-            onClick={() => setView('grid')}
+            onClick={() => url.update({ view: null, 'page.offset': null })}
           >
             {t('compat.viewGrid')}
           </button>
           <button
             className={view === 'table' ? 'active' : ''}
             data-testid="compatibility-view-table"
-            onClick={() => setView('table')}
+            onClick={() => url.update({ view: 'table', 'page.offset': null })}
           >
             {t('compat.viewTable')}
           </button>
         </div>
+        <SavedViews storageKey="compatibility" testId="compatibility-saved-views" />
       </div>
 
       {empty && (
@@ -380,11 +425,19 @@ export default function CompatibilityPage() {
       {!empty && view === 'grid' && (
         <div className="panel" data-testid="compatibility-grid">
           {gridModelId ? (
-            <CompatibilityGrid
-              cells={gridCells}
-              cardTypes={cardTypes}
-              onCellClick={(c) => setEditCell(c)}
-            />
+            <>
+              <CompatibilityGrid
+                cells={gridCells}
+                cardTypes={cardTypes}
+                onCellClick={(c) => setEditCell(c)}
+              />
+              <Pagination
+                offset={offset}
+                limit={PAGE_SIZE}
+                total={total}
+                onPageChange={url.setOffset}
+              />
+            </>
           ) : (
             <div className="muted">{t('compat.gridEmpty')}</div>
           )}
@@ -428,14 +481,14 @@ export default function CompatibilityPage() {
                       <span className={statusBadgeClass(c.status)}>{statusLabel(c.status, t)}</span>
                     </td>
                     <td className="muted">{c.note || '—'}</td>
-                    <td>{c.notInFleet ? <span className="badge failed">not in fleet</span> : '—'}</td>
+                    <td>{c.notInFleet ? <span className="badge failed">{t('common.notInFleet')}</span> : '—'}</td>
                     <td className="muted">{formatTime(c.updatedAt)}</td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
-          <Pagination offset={offset} limit={PAGE_SIZE} total={total} onPageChange={setOffset} />
+          <Pagination offset={offset} limit={PAGE_SIZE} total={total} onPageChange={url.setOffset} />
         </>
       )}
 
@@ -478,7 +531,7 @@ function CompatibilityGrid({
           {cardTypes.map((ct) => (
             <th key={ct.cardType}>
               {ct.cardType}
-              {!ct.inFleet && <span className="badge failed">not in fleet</span>}
+              {!ct.inFleet && <span className="badge failed">{t('common.notInFleet')}</span>}
             </th>
           ))}
         </tr>
@@ -503,7 +556,7 @@ function CompatibilityGrid({
                       className="badge failed"
                       data-testid={`compatibility-cell-not-in-fleet-${cell.modelId}-${cell.engine}-${cell.cardType}`}
                     >
-                      not in fleet
+                      {t('common.notInFleet')}
                     </span>
                   )}
                 </td>

@@ -2,8 +2,8 @@
 // session guard and transitional banner. It never reads the user realm's
 // keys (AD12).
 
-import { useEffect, useState, type ReactNode } from 'react';
-import { ArrowsLeftRight, SignOut, Stack } from '@phosphor-icons/react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { ArrowsLeftRight, MagnifyingGlass, SignOut, Stack } from '@phosphor-icons/react';
 import { Router, navigate } from '../router';
 import { getSessionToken, setSessionToken, type SessionInfo } from '../api';
 import { useApi, useRealm } from '../surface';
@@ -15,12 +15,10 @@ import ThemeToggle from '../components/ThemeToggle';
 import brandLogo from '../assets/brand/logo.svg';
 import { Avatar, ErrorBoundary } from '../components';
 import { useAvatar, useProfile } from '../profile';
-import { categoryForPath, navCategoriesForScope } from './nav';
+import { activeNavPath, categoryForPath, navCategoriesForScope } from './nav';
 import { scopeTypeLabelKey, useAdminScope } from '../admin-scope';
-
-function isActive(path: string, current: string): boolean {
-  return current === path || current.startsWith(`${path}/`);
-}
+import { useOrg } from '../org';
+import { CommandPalette } from '../components/CommandPalette';
 
 export function AdminShell({ children }: { children: ReactNode }) {
   const realm = useRealm();
@@ -32,15 +30,84 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const [switching, setSwitching] = useState(false);
   const [switchNotice, setSwitchNotice] = useState('');
   const { profile } = useProfile();
+  const { orgId } = useOrg();
+  const [badges, setBadges] = useState<Record<string, number>>({});
   // The display name is what people call the account; the role label is the
   // highest role the session actually carries, so the badge never claims
   // more than the server granted.
   const displayName = profile?.displayName || '';
   const { scope, scopes, loading: scopeLoading } = useAdminScope();
   const navCategories = navCategoriesForScope(scope?.scopeType);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const activeCategory = categoryForPath(navCategories, path);
+  const activeItem = activeNavPath(activeCategory.items, path);
   // The role badge names the role in the active scope; before a scope is
   // chosen it falls back to the strongest session role.
   const roleLabel = scope?.role || highestRole(session?.roles);
+
+  // Cmd/Ctrl+K opens the page palette from anywhere in the admin shell.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // Operational counts next to the navigation entries: an operator should
+  // see that there are active incidents or degraded clusters without
+  // opening each list. Counts refresh on a slow timer; failures leave the
+  // last known badges in place instead of showing a false zero.
+  useEffect(() => {
+    if (!scope || scope.scopeType !== 'platform') return;
+    let cancelled = false;
+    const loadBadges = async () => {
+      try {
+        const [detected, diagnosing, recovering, clusters, loadTests] = await Promise.all([
+          api.get<{ pageMeta?: { total: string } }>(
+            '/api/v1/admin/faults?status=detected&page.limit=1&page.offset=0',
+            orgId,
+          ),
+          api.get<{ pageMeta?: { total: string } }>(
+            '/api/v1/admin/faults?status=diagnosing&page.limit=1&page.offset=0',
+            orgId,
+          ),
+          api.get<{ pageMeta?: { total: string } }>(
+            '/api/v1/admin/faults?status=recovering&page.limit=1&page.offset=0',
+            orgId,
+          ),
+          api.get<{ clusters?: { health?: string }[] }>('/api/v1/admin/clusters', orgId),
+          api.get<{ pageMeta?: { total: string } }>(
+            '/api/v1/admin/load-tests?status=running&page.limit=1&page.offset=0',
+            orgId,
+          ),
+        ]);
+        if (cancelled) return;
+        const total = [detected, diagnosing, recovering].reduce(
+          (sum, page) => sum + (Number.parseInt(page.pageMeta?.total || '0', 10) || 0),
+          0,
+        );
+        setBadges({
+          '/admin/faults': total,
+          '/admin/clusters': (clusters.clusters || []).filter(
+            (c) => c.health && c.health !== 'healthy',
+          ).length,
+          '/admin/load-tests': Number.parseInt(loadTests.pageMeta?.total || '0', 10) || 0,
+        });
+      } catch {
+        // Badges are advisory; keep the previous value when a poll fails.
+      }
+    };
+    void loadBadges();
+    const timer = window.setInterval(() => void loadBadges(), 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [api, orgId, scope]);
 
   useEffect(() => {
     return Router.subscribe(() => setPath(window.location.pathname));
@@ -120,16 +187,17 @@ export function AdminShell({ children }: { children: ReactNode }) {
         <nav className="topbar-nav" aria-label={t('nav.adminCategoriesAria')}>
           {navCategories.map((cat) => {
             const IconComp = cat.icon;
-            const active = categoryForPath(navCategories, path).id === cat.id;
+            const active = activeCategory.id === cat.id;
+            const home = cat.homePath || cat.items[0].path;
             return (
               <a
                 key={cat.id}
-                href={cat.items[0].path}
+                href={home}
                 className={active ? 'topbar-nav-item active' : 'topbar-nav-item'}
                 data-testid={`nav-cat-${cat.id}`}
                 onClick={(e) => {
                   e.preventDefault();
-                  navigate(cat.items[0].path);
+                  navigate(home);
                 }}
               >
                 <IconComp size={16} weight="duotone" aria-hidden="true" />
@@ -139,6 +207,17 @@ export function AdminShell({ children }: { children: ReactNode }) {
           })}
         </nav>
         <div className="topbar-actions">
+          <button
+            type="button"
+            className="topbar-command-button"
+            aria-label={t('command.open')}
+            title={t('command.open')}
+            data-testid="admin-command-open"
+            onClick={() => setPaletteOpen(true)}
+          >
+            <MagnifyingGlass size={15} aria-hidden="true" />
+            <kbd>⌘K</kbd>
+          </button>
           <ThemeToggle testId="admin-theme-toggle" />
           <NotificationBell path="/api/v1/admin/notifications" testId="admin-bell-badge" />
           <LanguageSwitcher testId="admin-lang-switcher" />
@@ -150,25 +229,48 @@ export function AdminShell({ children }: { children: ReactNode }) {
             or drag it up and down as categories change. */}
         <div className="sidebar-scroll">
           <div className="sidebar-category-label">
-            {t(categoryForPath(navCategories, path).shortLabelKey)}
+            {t(activeCategory.shortLabelKey)}
           </div>
           <nav>
-            {categoryForPath(navCategories, path).items.map((item) => {
+            {activeCategory.items.map((item, index) => {
               const IconComp = item.icon;
+              const showGroup =
+                item.groupKey && activeCategory.items[index - 1]?.groupKey !== item.groupKey;
               return (
-                <a
-                  key={item.path}
-                  href={item.path}
-                  className={isActive(item.path, path) ? 'nav-item active' : 'nav-item'}
-                  data-testid={item.testid}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate(item.path);
-                  }}
-                >
-                  <IconComp size={18} weight="duotone" aria-hidden="true" />
-                  <span>{t(item.labelKey)}</span>
-                </a>
+                <Fragment key={item.path}>
+                  {showGroup && (
+                    <div className="sidebar-group-label" data-testid={`nav-group-${item.groupKey}`}>
+                      {t(item.groupKey!)}
+                    </div>
+                  )}
+                  <a
+                    href={item.path}
+                    className={activeItem === item.path ? 'nav-item active' : 'nav-item'}
+                    data-testid={item.testid}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigate(item.path);
+                    }}
+                  >
+                    <IconComp size={18} weight="duotone" aria-hidden="true" />
+                    <span>{t(item.labelKey)}</span>
+                    {badges[item.path] > 0 && (
+                      <span
+                        className="nav-badge"
+                        data-testid={`${item.testid}-badge`}
+                        title={
+                          item.path === '/admin/faults'
+                            ? t('nav.badgeFaults', { count: badges[item.path] })
+                            : item.path === '/admin/clusters'
+                              ? t('nav.badgeClusters', { count: badges[item.path] })
+                              : t('nav.badgeLoadTests', { count: badges[item.path] })
+                        }
+                      >
+                        {badges[item.path]}
+                      </span>
+                    )}
+                  </a>
+                </Fragment>
               );
             })}
           </nav>
@@ -240,6 +342,9 @@ export function AdminShell({ children }: { children: ReactNode }) {
       <main className="main">
         <ErrorBoundary title={t('common.pageError')}>{children}</ErrorBoundary>
       </main>
+      {paletteOpen && (
+        <CommandPalette categories={navCategories} onClose={() => setPaletteOpen(false)} />
+      )}
     </div>
   );
 }

@@ -14,8 +14,10 @@ import {
   type RoutingGroup,
 } from '../api';
 import { ErrorBanner, Pagination } from '../components';
+import { SavedViews } from '../components/SavedViews';
 import { navigate } from '../router';
 import { useI18n } from '../i18n';
+import { offsetFromParam, useDebouncedValue, useUrlState } from '../url-state';
 
 const PAGE_SIZE = 20;
 const STRATEGIES = ['manual', 'weighted', 'cost_priority', 'latency_priority'];
@@ -25,27 +27,46 @@ export default function RoutingDecisionsPage() {
   const api = useApi();
   const { orgId } = useOrg();
   const { t } = useI18n();
+  const url = useUrlState();
+  const offset = offsetFromParam(url.get('page.offset'), PAGE_SIZE);
+  const groupFilter = url.get('group_id') || url.get('group');
+  const strategyFilter = url.get('strategy');
+  const matchedRuleSearch = url.get('matched_rule');
+  const selectedModelSearch = url.get('selected_model');
+  const outcomeFilter = url.get('outcome');
+  const range = url.get('range') || '24h';
   const [decisions, setDecisions] = useState<RoutingDecision[]>([]);
   const [groups, setGroups] = useState<RoutingGroup[]>([]);
   const [total, setTotal] = useState(0);
-  const [offset, setOffset] = useState(0);
-  const [groupFilter, setGroupFilter] = useState('');
-  const [strategyFilter, setStrategyFilter] = useState('');
-  const [matchedRuleSearch, setMatchedRuleSearch] = useState('');
-  const [selectedModelSearch, setSelectedModelSearch] = useState('');
-  const [outcomeFilter, setOutcomeFilter] = useState('');
-  const [range, setRange] = useState('24h');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [permissionDenied, setPermissionDenied] = useState(false);
   const [selected, setSelected] = useState<RoutingDecision | null>(null);
+  const [matchedRuleInput, setMatchedRuleInput] = useState(matchedRuleSearch);
+  const [selectedModelInput, setSelectedModelInput] = useState(selectedModelSearch);
+  const debouncedMatchedRule = useDebouncedValue(matchedRuleInput, 300);
+  const debouncedSelectedModel = useDebouncedValue(selectedModelInput, 300);
 
-  // The URL accepts ?group=<group_id> to pre-filter (design §5.5).
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const group = params.get('group');
-    if (group) setGroupFilter(group);
-  }, []);
+    setMatchedRuleInput(matchedRuleSearch);
+  }, [matchedRuleSearch]);
+  useEffect(() => {
+    setSelectedModelInput(selectedModelSearch);
+  }, [selectedModelSearch]);
+  useEffect(() => {
+    const changes: Record<string, string | null> = {};
+    if (debouncedMatchedRule !== matchedRuleSearch) {
+      changes.matched_rule = debouncedMatchedRule || null;
+    }
+    if (debouncedSelectedModel !== selectedModelSearch) {
+      changes.selected_model = debouncedSelectedModel || null;
+    }
+    if (Object.keys(changes).length > 0) {
+      changes['page.offset'] = null;
+      url.update(changes);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedMatchedRule, debouncedSelectedModel, matchedRuleSearch, selectedModelSearch]);
 
   const load = useCallback(
     async (showLoading: boolean) => {
@@ -96,8 +117,7 @@ export default function RoutingDecisionsPage() {
 
   useEffect(() => {
     void load(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [offset, groupFilter, strategyFilter, outcomeFilter, range]);
+  }, [load]);
 
   // The group filter options come from the groups list.
   useEffect(() => {
@@ -173,8 +193,9 @@ export default function RoutingDecisionsPage() {
           <select
             value={groupFilter}
             onChange={(e) => {
-              setOffset(0);
-              setGroupFilter(e.target.value);
+              url.update(
+                { group_id: e.target.value || null, group: null, 'page.offset': null },
+              );
             }}
             disabled={loading}
             data-testid="routing-decisions-group-filter"
@@ -189,8 +210,7 @@ export default function RoutingDecisionsPage() {
           <select
             value={strategyFilter}
             onChange={(e) => {
-              setOffset(0);
-              setStrategyFilter(e.target.value);
+              url.update({ strategy: e.target.value || null, 'page.offset': null });
             }}
             disabled={loading}
             data-testid="routing-decisions-strategy-filter"
@@ -204,23 +224,22 @@ export default function RoutingDecisionsPage() {
           </select>
           <input
             placeholder={t('routingDecisions.matchedRuleSearch')}
-            value={matchedRuleSearch}
-            onChange={(e) => setMatchedRuleSearch(e.target.value)}
+            value={matchedRuleInput}
+            onChange={(e) => setMatchedRuleInput(e.target.value)}
             disabled={loading}
             data-testid="routing-decisions-matched-rule-search"
           />
           <input
             placeholder={t('routingDecisions.selectedModelSearch')}
-            value={selectedModelSearch}
-            onChange={(e) => setSelectedModelSearch(e.target.value)}
+            value={selectedModelInput}
+            onChange={(e) => setSelectedModelInput(e.target.value)}
             disabled={loading}
             data-testid="routing-decisions-selected-model-search"
           />
           <select
             value={outcomeFilter}
             onChange={(e) => {
-              setOffset(0);
-              setOutcomeFilter(e.target.value);
+              url.update({ outcome: e.target.value || null, 'page.offset': null });
             }}
             disabled={loading}
             data-testid="routing-decisions-outcome-filter"
@@ -232,8 +251,7 @@ export default function RoutingDecisionsPage() {
           <select
             value={range}
             onChange={(e) => {
-              setOffset(0);
-              setRange(e.target.value);
+              url.update({ range: e.target.value === '24h' ? null : e.target.value, 'page.offset': null });
             }}
             disabled={loading}
             data-testid="routing-decisions-range-filter"
@@ -252,6 +270,7 @@ export default function RoutingDecisionsPage() {
           >
             {t('common.refresh')}
           </button>
+          <SavedViews storageKey="routing-decisions" testId="routing-decisions-saved-views" />
         </div>
 
         {loading ? (
@@ -311,7 +330,7 @@ export default function RoutingDecisionsPage() {
               offset={offset}
               limit={PAGE_SIZE}
               total={total}
-              onPageChange={setOffset}
+              onPageChange={url.setOffset}
             />
           </>
         )}
@@ -367,6 +386,34 @@ export default function RoutingDecisionsPage() {
                 <div className="label">{t('routingDecisions.createdAt')}</div>
                 <div className="value">{formatTime(String(selected.createdAt))}</div>
               </div>
+            </div>
+            <div className="toolbar" style={{ marginBottom: 14 }}>
+              {selected.groupId && (
+                <button
+                  type="button"
+                  className="secondary"
+                  data-testid="routing-decision-group-link"
+                  onClick={() => {
+                    setSelected(null);
+                    navigate(`/admin/routing-groups/${selected.groupId}`);
+                  }}
+                >
+                  {t('routingDecisions.openGroup')}
+                </button>
+              )}
+              {selected.selectedModelId && (
+                <button
+                  type="button"
+                  className="secondary"
+                  data-testid="routing-decision-model-link"
+                  onClick={() => {
+                    setSelected(null);
+                    navigate(`/admin/models/${selected.selectedModelId}`);
+                  }}
+                >
+                  {t('routingDecisions.openModel')}
+                </button>
+              )}
             </div>
             <h3>{t('routingDecisions.candidatesConsidered')}</h3>
             {(selected.candidatesConsidered || []).length === 0 ? (

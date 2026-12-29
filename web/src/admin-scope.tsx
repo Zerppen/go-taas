@@ -80,13 +80,16 @@ export function scopeKey(scope: AdminScope): string {
 export function scopeHome(scope: AdminScope): string {
   switch (scope.scopeType) {
     case 'platform':
-      return '/admin/models';
+      // The operations overview is the platform administrator's landing
+      // page: it surfaces active incidents, degraded clusters and capacity
+      // before the catalog.
+      return '/admin/ops';
     case 'organization':
       return '/admin/members';
     case 'project':
       return '/admin/project-members';
     default:
-      return '/admin/models';
+      return '/admin/ops';
   }
 }
 

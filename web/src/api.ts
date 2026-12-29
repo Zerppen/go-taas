@@ -26,6 +26,19 @@ export class ApiError extends Error {
   }
 }
 
+// isPermissionDenied reports whether an admin API failure means the caller
+// lacks the platform role (or is using the wrong console's session). The
+// gateway puts the numeric code in the error message for some pages and in
+// the typed error for others, so both forms are checked.
+export function isPermissionDenied(error: unknown): boolean {
+  if (error && typeof error === 'object' && 'code' in error) {
+    const code = (error as { code?: unknown }).code;
+    if (code === 10036 || code === 10038) return true;
+  }
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /\b(10036|10038)\b/.test(message);
+}
+
 // ---- realm-scoped storage keys (feature-17 AD5) ----
 
 export function tokenKey(realm: Realm): string {

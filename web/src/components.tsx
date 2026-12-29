@@ -2,6 +2,7 @@
 
 import {
   Component,
+  useId,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -26,6 +27,56 @@ export function Dialog({
   children: ReactNode;
   testId?: string;
 }) {
+  const titleId = useId();
+  const ref = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  // Dialogs are modal: Escape closes them, focus moves inside on open,
+  // Tab cannot leave the dialog and focus returns to the control that opened
+  // it. This is the shared behaviour every confirmation and editor relies on.
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    const node = ref.current;
+    if (node) {
+      const focusable = node.querySelector<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      (focusable || node).focus();
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        closeRef.current();
+        return;
+      }
+      if (event.key !== 'Tab' || !ref.current) return;
+      const focusable = Array.from(
+        ref.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        ref.current.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      previous?.focus?.();
+    };
+  }, []);
+
   return (
     <div
       className="dialog-backdrop"
@@ -33,8 +84,16 @@ export function Dialog({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="dialog" data-testid={testId}>
-        <h2>{title}</h2>
+      <div
+        className="dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        ref={ref}
+        data-testid={testId}
+      >
+        <h2 id={titleId}>{title}</h2>
         {children}
       </div>
     </div>
@@ -399,6 +458,43 @@ export function ErrorBanner({ message }: { message: string }) {
   return (
     <div className="error-banner" data-testid="error-banner" role="alert">
       {message}
+    </div>
+  );
+}
+
+// PermissionDenied is the shared empty state for a platform role the current
+// session does not hold. It keeps the page heading and offers a way back so
+// the console never strands an operator on a blank screen.
+export function PermissionDenied({
+  title,
+  testId,
+  children,
+}: {
+  title: string;
+  testId?: string;
+  children?: ReactNode;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="page" data-testid={testId}>
+      <div className="page-header">
+        <div>
+          <h1>{title}</h1>
+        </div>
+      </div>
+      <div className="empty-state" data-testid={testId ? `${testId}-denied` : undefined}>
+        <p>{t('common.permissionDenied')}</p>
+        {children}
+        <a
+          href="/admin"
+          onClick={(e) => {
+            e.preventDefault();
+            navigate('/admin');
+          }}
+        >
+          {t('common.backToAdmin')}
+        </a>
+      </div>
     </div>
   );
 }

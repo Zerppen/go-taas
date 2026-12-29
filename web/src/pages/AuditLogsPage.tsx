@@ -8,9 +8,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useApi } from '../surface';
 import { useOrg } from '../org';
-import { formatTime, type OrganizationSummary, type PageMeta } from '../api';
+import { formatTime, isPermissionDenied, type OrganizationSummary, type PageMeta } from '../api';
 import { useI18n } from '../i18n';
-import { StateBadge, Pagination } from '../components';
+import { StateBadge, Pagination, PermissionDenied } from '../components';
+import { SavedViews } from '../components/SavedViews';
+import { offsetFromParam, useUrlState } from '../url-state';
 
 interface AuditEvent {
   auditEventId: string;
@@ -45,16 +47,19 @@ export default function AuditLogsPage() {
   const api = useApi();
   const { orgId } = useOrg();
   const { t, tOr } = useI18n();
+  const url = useUrlState();
+  const orgFilter = url.get('organizationId');
+  const resourceType = url.get('resourceType');
+  const action = url.get('action');
+  const result = url.get('result');
+  const offset = offsetFromParam(url.params.get('page.offset') || undefined, PAGE_SIZE);
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  // The API already paginates; the page keeps the offset and total so
-  // every audit row is reachable instead of showing only the newest page.
-  const [offset, setOffset] = useState(0);
+  const [permissionDenied, setPermissionDenied] = useState(false);
   const [total, setTotal] = useState(0);
   // The governance view spans every organization; the filter narrows it on
   // demand (an operator investigating one tenant's trail).
-  const [orgFilter, setOrgFilter] = useState('');
   const [orgList, setOrgList] = useState<OrganizationSummary[]>([]);
 
   useEffect(() => {
@@ -67,27 +72,50 @@ export default function AuditLogsPage() {
       .catch(() => setOrgList([]));
   }, [api, orgId]);
 
-  // Changing the organization filter starts a new result set.
   useEffect(() => {
-    setOffset(0);
-  }, [orgFilter]);
-
-  useEffect(() => {
-    const query = orgFilter ? `organizationId=${encodeURIComponent(orgFilter)}&` : '';
+    const query = new URLSearchParams();
+    if (orgFilter) query.set('organizationId', orgFilter);
+    if (resourceType) query.set('resourceType', resourceType);
+    if (action) query.set('action', action);
+    if (result) query.set('result', result);
+    query.set('page.offset', String(offset));
+    query.set('page.limit', String(PAGE_SIZE));
     setLoading(true);
     setError('');
     api
       .get<{ auditEvents?: AuditEvent[]; pageMeta?: PageMeta }>(
-        `/api/v1/admin/audit/events?${query}page.offset=${offset}&page.limit=${PAGE_SIZE}`,
+        `/api/v1/admin/audit/events?${query.toString()}`,
         orgId,
       )
       .then((data) => {
         setEvents(data.auditEvents || []);
         setTotal(parseInt(data.pageMeta?.total || '0', 10) || 0);
       })
-      .catch((e) => setError(e instanceof Error ? e.message : t('audit.loadFailed')))
+      .catch((e) => {
+        if (isPermissionDenied(e)) setPermissionDenied(true);
+        else setError(e instanceof Error ? e.message : t('audit.loadFailed'));
+      })
       .finally(() => setLoading(false));
-  }, [api, orgId, orgFilter, offset, t]);
+  }, [api, orgId, orgFilter, resourceType, action, result, offset, t]);
+
+  // Any filter change starts a new result set. The filters live in the URL
+  // so a review link copied from here opens the same slice.
+  const setFilter = (key: string, value: string) => {
+    url.update({ [key]: value || null, 'page.offset': null }, { replace: true });
+  };
+  const clearFilters = () => {
+    url.update(
+      {
+        organizationId: null,
+        resourceType: null,
+        action: null,
+        result: null,
+        'page.offset': null,
+      },
+      { replace: true },
+    );
+  };
+  const hasFilters = Boolean(orgFilter || resourceType || action || result);
 
   // Organization display names by id: the event carries one, and the
   // organization list backfills it for rows recorded before the backend
@@ -111,6 +139,10 @@ export default function AuditLogsPage() {
   const resourceTypeLabel = (resourceType: string): string =>
     tOr(`audit.resource.${resourceType}`, humanizeAction(resourceType));
 
+  if (permissionDenied) {
+    return <PermissionDenied title={t('audit.title')} testId="audit-logs-page" />;
+  }
+
   return (
     <div className="page">
       <h1>{t('audit.title')}</h1>
@@ -120,7 +152,7 @@ export default function AuditLogsPage() {
           <select
             data-testid="audit-org-filter"
             value={orgFilter}
-            onChange={(e) => setOrgFilter(e.target.value)}
+            onChange={(e) => setFilter('organizationId', e.target.value)}
           >
             <option value="">{t('audit.allOrganizations')}</option>
             {orgList.map((o) => (
@@ -130,6 +162,42 @@ export default function AuditLogsPage() {
             ))}
           </select>
         </label>
+        <label className="field">
+          <span>{t('audit.filterResourceType')}</span>
+          <input
+            data-testid="audit-resource-filter"
+            value={resourceType}
+            placeholder={t('audit.filterResourceTypePlaceholder')}
+            onChange={(e) => setFilter('resourceType', e.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span>{t('audit.filterAction')}</span>
+          <input
+            data-testid="audit-action-filter"
+            value={action}
+            placeholder={t('audit.filterActionPlaceholder')}
+            onChange={(e) => setFilter('action', e.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span>{t('audit.filterResult')}</span>
+          <select
+            data-testid="audit-result-filter"
+            value={result}
+            onChange={(e) => setFilter('result', e.target.value)}
+          >
+            <option value="">{t('audit.allResults')}</option>
+            <option value="AUDIT_RESULT_SUCCESS">{t('audit.result.success')}</option>
+            <option value="AUDIT_RESULT_FAILURE">{t('audit.result.failure')}</option>
+          </select>
+        </label>
+        {hasFilters && (
+          <button type="button" className="btn ghost" onClick={clearFilters}>
+            {t('audit.clearFilters')}
+          </button>
+        )}
+        <SavedViews storageKey="audit-logs" testId="audit-saved-views" />
       </div>
       {error && <div className="error">{error}</div>}
       {loading ? (
@@ -182,7 +250,7 @@ export default function AuditLogsPage() {
           offset={offset}
           limit={PAGE_SIZE}
           total={total}
-          onPageChange={setOffset}
+          onPageChange={url.setOffset}
         />
       )}
     </div>

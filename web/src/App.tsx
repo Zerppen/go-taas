@@ -98,6 +98,7 @@ import OptimizationPage from './pages/OptimizationPage';
 import VGPUPoolsPage from './pages/VGPUPoolsPage';
 import VGPUPoolDetailPage from './pages/VGPUPoolDetailPage';
 import FaultsPage from './pages/FaultsPage';
+import OpsOverviewPage from './pages/OpsOverviewPage';
 import FaultDetailPage from './pages/FaultDetailPage';
 import FaultPolicyPage from './pages/FaultPolicyPage';
 import SystemStatusPage from './pages/SystemStatusPage';
@@ -309,6 +310,7 @@ function AdminSurface() {
               <Route path="/admin/vgpu-pools" element={<VGPUPoolsPage />} />
               <Route path="/admin/vgpu-pools/:poolId" element={<VGPUPoolDetailPage />} />
               <Route path="/admin/faults" element={<FaultsPage />} />
+              <Route path="/admin/ops" element={<OpsOverviewPage />} />
               <Route path="/admin/faults/policy" element={<FaultPolicyPage />} />
               <Route path="/admin/faults/:incidentId" element={<FaultDetailPage />} />
               <Route path="/admin/status" element={<SystemStatusPage />} />
@@ -317,7 +319,7 @@ function AdminSurface() {
               <Route path="/admin/batch" element={<AdminBatchPage />} />
               <Route path="/admin/batch/:batchId" element={<AdminBatchDetailPage />} />
               <Route path="/admin/prompts" element={<AdminPromptsPage />} />
-              <Route path="*" element={<NotFoundPage homePath="/admin/models" homeLabel="Models" />} />
+              <Route path="*" element={<NotFoundPage homePath="/admin/ops" homeLabel="Ops" />} />
             </Routes>
           </AdminShell>
           )}

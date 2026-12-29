@@ -5,8 +5,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useApi } from '../surface';
 import { useOrg } from '../org';
-import { formatTime } from '../api';
-import { BackLink, ErrorBanner } from '../components';
+import { formatTime, isPermissionDenied } from '../api';
+import { BackLink, ErrorBanner, PermissionDenied } from '../components';
 import { useI18n } from '../i18n';
 
 interface AcceleratorGPU {
@@ -90,6 +90,7 @@ export default function AcceleratorNodeDetailPage() {
   const [node, setNode] = useState<AcceleratorNode | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [permissionDenied, setPermissionDenied] = useState(false);
   const [notFound, setNotFound] = useState(false);
 
   const load = useCallback(async () => {
@@ -106,6 +107,8 @@ export default function AcceleratorNodeDetailPage() {
       const code = (e as { code?: number }).code;
       if (code === 10208) {
         setNotFound(true);
+      } else if (isPermissionDenied(e)) {
+        setPermissionDenied(true);
       } else {
         setError(e instanceof Error ? e.message : t('accnode.loadFailed'));
       }
@@ -117,6 +120,10 @@ export default function AcceleratorNodeDetailPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  if (permissionDenied) {
+    return <PermissionDenied title={t('accelerators.title')} testId="accelerator-node-detail" />;
+  }
 
   if (loading) return <div className="loading">{t('common.loading')}</div>;
 

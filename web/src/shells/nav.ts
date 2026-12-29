@@ -57,6 +57,8 @@ export interface NavItem {
   labelKey: string;
   testid: string;
   icon: Icon;
+  /** Optional task group within the sidebar; consecutive items share a header. */
+  groupKey?: string;
 }
 
 export interface NavCategory {
@@ -68,7 +70,21 @@ export interface NavCategory {
   shortLabelKey: string;
   /** Icon for the top tab bar. */
   icon: Icon;
+  /** Landing path when the category tab is clicked; defaults to the first item. */
+  homePath?: string;
   items: NavItem[];
+}
+
+/** activeNavPath returns the longest matching nav item path, so a detail
+ * route (e.g. /admin/faults/policy) only highlights its own entry. */
+export function activeNavPath(items: NavItem[], path: string): string {
+  let best = '';
+  for (const item of items) {
+    if ((path === item.path || path.startsWith(`${item.path}/`)) && item.path.length > best.length) {
+      best = item.path;
+    }
+  }
+  return best;
 }
 
 /** Returns the category whose items contain the given path, or the first. */
@@ -135,16 +151,18 @@ export const ADMIN_NAV_CATEGORIES: NavCategory[] = [
     shortLabelKey: 'nav.cat.opsShort',
     icon: Wrench,
     items: [
-      { path: '/admin/autoscaling', labelKey: 'nav.autoscaling', testid: 'nav-autoscaling', icon: Gauge },
-      { path: '/admin/storage-backends', labelKey: 'nav.storageBackends', testid: 'nav-storage-backends', icon: Database },
-      { path: '/admin/model-warmup-node-groups', labelKey: 'nav.warmupNodeGroups', testid: 'nav-warmup-node-groups', icon: HardDrives },
+      { path: '/admin/ops', labelKey: 'nav.opsOverview', testid: 'nav-ops', icon: House, groupKey: 'nav.group.overview' },
+      { path: '/admin/faults', labelKey: 'nav.faults', testid: 'nav-faults', icon: Pulse, groupKey: 'nav.group.faults' },
+      { path: '/admin/faults/policy', labelKey: 'nav.faultPolicy', testid: 'nav-fault-policy', icon: ShieldCheck },
+      { path: '/admin/autoscaling', labelKey: 'nav.autoscaling', testid: 'nav-autoscaling', icon: Gauge, groupKey: 'nav.group.capacity' },
+      { path: '/admin/clusters', labelKey: 'nav.clusters', testid: 'nav-clusters', icon: Globe },
       { path: '/admin/accelerators', labelKey: 'nav.accelerators', testid: 'nav-accelerators', icon: Cpu },
       { path: '/admin/vgpu-pools', labelKey: 'nav.vgpuPools', testid: 'nav-vgpu-pools', icon: Cpu },
-      { path: '/admin/clusters', labelKey: 'nav.clusters', testid: 'nav-clusters', icon: Globe },
-      { path: '/admin/faults', labelKey: 'nav.faults', testid: 'nav-faults', icon: Gauge },
       { path: '/admin/compatibility', labelKey: 'nav.compatibility', testid: 'nav-compatibility', icon: PuzzlePiece },
-      { path: '/admin/load-tests', labelKey: 'nav.loadTests', testid: 'nav-load-tests', icon: Gauge },
-      { path: '/admin/routing-policies', labelKey: 'nav.routingPolicies', testid: 'nav-routing-policies', icon: ArrowsSplit },
+      { path: '/admin/storage-backends', labelKey: 'nav.storageBackends', testid: 'nav-storage-backends', icon: Database },
+      { path: '/admin/model-warmup-node-groups', labelKey: 'nav.warmupNodeGroups', testid: 'nav-warmup-node-groups', icon: HardDrives },
+      { path: '/admin/load-tests', labelKey: 'nav.loadTests', testid: 'nav-load-tests', icon: ChartBar, groupKey: 'nav.group.performance' },
+      { path: '/admin/routing-policies', labelKey: 'nav.routingPolicies', testid: 'nav-routing-policies', icon: ArrowsSplit, groupKey: 'nav.group.traffic' },
       { path: '/admin/routing-groups', labelKey: 'nav.routingGroups', testid: 'nav-routing-groups', icon: Shuffle },
     ],
   },

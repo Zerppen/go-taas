@@ -7,15 +7,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useApi } from '../surface';
 import { useOrg } from '../org';
-import { ApiError, formatPercent, formatRate, formatTime } from '../api';
-import { BackLink, ErrorBanner, usePolling } from '../components';
+import { ApiError, formatPercent, formatRate, formatTime, isPermissionDenied } from '../api';
+import { BackLink, ErrorBanner, PermissionDenied, usePolling } from '../components';
 import { navigate } from '../router';
 import { useI18n } from '../i18n';
+import { useUrlState } from '../url-state';
 
 interface LoadTestSummary {
   loadTestId: string;
   serviceId: string;
   serviceName: string;
+  modelId: string;
   modelName: string;
   concurrency: number;
   durationSeconds: number;
@@ -81,12 +83,17 @@ export default function LoadTestDetailPage() {
   const api = useApi();
   const { orgId } = useOrg();
   const { t } = useI18n();
+  const url = useUrlState();
   const id = window.location.pathname.split('/').pop() || '';
   const [data, setData] = useState<DetailResponse | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [stale, setStale] = useState(false);
+  const [permissionDenied, setPermissionDenied] = useState(false);
+  const [baselines, setBaselines] = useState<LoadTestSummary[]>([]);
+  const [baseline, setBaseline] = useState<DetailResponse | null>(null);
+  const [baselineLoading, setBaselineLoading] = useState(false);
 
   const load = useCallback(
     async (showLoading: boolean) => {
@@ -101,8 +108,11 @@ export default function LoadTestDetailPage() {
           setNotFound(true);
           return;
         }
-        setError(e instanceof Error ? e.message : t('loadtest.loadFailed'));
-        setStale(true);
+        if (isPermissionDenied(e)) setPermissionDenied(true);
+        else {
+          setError(e instanceof Error ? e.message : t('loadtest.loadFailed'));
+          setStale(true);
+        }
       } finally {
         setLoading(false);
       }
@@ -124,6 +134,53 @@ export default function LoadTestDetailPage() {
     active,
   );
 
+  // Completed runs of the same service are the candidate baselines. The
+  // current run is excluded from its own comparison.
+  useEffect(() => {
+    if (!data) return;
+    let cancelled = false;
+    api
+      .get<{ runs?: LoadTestSummary[] }>(
+        `/api/v1/admin/load-tests?service_id=${encodeURIComponent(data.summary.serviceId)}&status=completed&page.limit=50&page.offset=0`,
+        orgId,
+      )
+      .then((res) => {
+        if (cancelled) return;
+        setBaselines((res.runs || []).filter((r) => r.loadTestId !== id));
+      })
+      .catch(() => {
+        if (!cancelled) setBaselines([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, orgId, data, id]);
+
+  const baselineId = url.get('baseline') || baselines[0]?.loadTestId || '';
+
+  useEffect(() => {
+    if (!baselineId) {
+      setBaseline(null);
+      return;
+    }
+    let cancelled = false;
+    setBaselineLoading(true);
+    api
+      .get<DetailResponse>(`/api/v1/admin/load-tests/${baselineId}`, orgId)
+      .then((res) => {
+        if (!cancelled) setBaseline(res);
+      })
+      .catch(() => {
+        if (!cancelled) setBaseline(null);
+      })
+      .finally(() => {
+        if (!cancelled) setBaselineLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, orgId, baselineId]);
+
   const stop = async () => {
     try {
       await api.post(`/api/v1/admin/load-tests/${id}:stop`, orgId, {});
@@ -141,6 +198,10 @@ export default function LoadTestDetailPage() {
       setError(e instanceof Error ? e.message : t('loadtest.deleteFailed'));
     }
   };
+
+  if (permissionDenied) {
+    return <PermissionDenied title={t('loadtests.title')} testId="load-test-detail-page" />;
+  }
 
   if (loading) return <div className="loading">{t('common.loading')}</div>;
   if (notFound)
@@ -163,7 +224,17 @@ export default function LoadTestDetailPage() {
 
       <div className="page-header">
         <div>
-          <h1 data-testid="load-test-detail-service">{s.serviceName}</h1>
+          <h1 data-testid="load-test-detail-service">
+            <a
+              href={`/admin/inference-services/${encodeURIComponent(s.serviceId)}`}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate(`/admin/inference-services/${encodeURIComponent(s.serviceId)}`);
+              }}
+            >
+              {s.serviceName}
+            </a>
+          </h1>
           <div className="subtitle mono">{s.loadTestId}</div>
         </div>
         <div className="actions">
@@ -204,7 +275,21 @@ export default function LoadTestDetailPage() {
           </div>
           <div className="detail-item">
             <div className="label">{t('loadtest.model')}</div>
-            <div className="value">{s.modelName}</div>
+            <div className="value">
+              {s.modelId ? (
+                <a
+                  href={`/admin/models/${encodeURIComponent(s.modelId)}`}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigate(`/admin/models/${encodeURIComponent(s.modelId)}`);
+                  }}
+                >
+                  {s.modelName}
+                </a>
+              ) : (
+                s.modelName
+              )}
+            </div>
           </div>
           <div className="detail-item">
             <div className="label">{t('loadtest.concurrency')}</div>
@@ -344,6 +429,118 @@ export default function LoadTestDetailPage() {
           </table>
         </div>
       )}
+
+      {state === 'completed' && (
+        <div className="panel" style={{ marginTop: 16 }} data-testid="load-test-baseline">
+          <h3 style={{ marginTop: 0 }}>{t('loadtest.baselineTitle')}</h3>
+          {baselines.length === 0 ? (
+            <p className="muted" data-testid="load-test-baseline-empty">
+              {t('loadtest.baselineNone')}
+            </p>
+          ) : (
+            <>
+              <div className="toolbar">
+                <label>
+                  {t('loadtest.baselineSelect')}
+                  <select
+                    value={baselineId}
+                    data-testid="load-test-baseline-select"
+                    onChange={(e) => url.update({ baseline: e.target.value || null })}
+                  >
+                    {baselines.map((b) => (
+                      <option key={b.loadTestId} value={b.loadTestId}>
+                        {formatTime(b.startedAt || b.completedAt)} · {b.loadTestId}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              {baselineLoading && <div className="loading">{t('common.loading')}</div>}
+              {baseline?.result && result && (
+                <table className="data" data-testid="load-test-baseline-table">
+                  <thead>
+                    <tr>
+                      <th>{t('loadtest.baselineMetric')}</th>
+                      <th>{t('loadtest.baselineCurrent')}</th>
+                      <th>{t('loadtest.baselinePrevious')}</th>
+                      <th>{t('loadtest.baselineDelta')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[
+                      {
+                        key: 'throughput',
+                        label: t('loadtest.throughput'),
+                        current: result.throughputRps,
+                        previous: baseline.result.throughputRps,
+                        higher: true,
+                        unit: 'req/s',
+                      },
+                      {
+                        key: 'p95',
+                        label: t('loadtest.colP95'),
+                        current: result.latencyP95Ms,
+                        previous: baseline.result.latencyP95Ms,
+                        higher: false,
+                        unit: 'ms',
+                      },
+                      {
+                        key: 'tokens',
+                        label: t('loadtest.outputTokensSec'),
+                        current: result.outputTokensPerSec,
+                        previous: baseline.result.outputTokensPerSec,
+                        higher: true,
+                        unit: '',
+                      },
+                      {
+                        key: 'error',
+                        label: t('loadtest.errorRate'),
+                        current: result.errorRate,
+                        previous: baseline.result.errorRate,
+                        higher: false,
+                        unit: '',
+                      },
+                    ].map((row) => (
+                      <tr key={row.key} data-testid={`load-test-baseline-${row.key}`}>
+                        <td>{row.label}</td>
+                        <td>{formatRate(row.current)} {row.unit}</td>
+                        <td>{formatRate(row.previous)} {row.unit}</td>
+                        <td className={deltaClass(row.current, row.previous, row.higher)}>
+                          {formatDelta(row.current, row.previous)}
+                          {deltaLabel(row.current, row.previous, row.higher, t)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
+}
+
+function formatDelta(current: number, previous: number): string {
+  if (!previous) return current === previous ? '0%' : '—';
+  const pct = ((current - previous) / previous) * 100;
+  return `${pct > 0 ? '+' : ''}${pct.toFixed(1)}%`;
+}
+
+function deltaClass(current: number, previous: number, higherIsBetter: boolean): string {
+  if (current === previous) return 'muted';
+  const better = higherIsBetter ? current > previous : current < previous;
+  return better ? 'text-positive' : 'text-negative';
+}
+
+function deltaLabel(
+  current: number,
+  previous: number,
+  higherIsBetter: boolean,
+  t: (key: string) => string,
+): string {
+  if (current === previous) return ` · ${t('loadtest.baselineSame')}`;
+  const better = higherIsBetter ? current > previous : current < previous;
+  return ` · ${better ? t('loadtest.baselineBetter') : t('loadtest.baselineWorse')}`;
 }
