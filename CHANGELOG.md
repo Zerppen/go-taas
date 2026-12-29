@@ -1,3 +1,11 @@
+# [1.155.0](https://github.com/go-taas/go-taas/compare/v1.154.0...v1.155.0) (2026-12-29)
+
+
+### Features
+
+* **admin:** surface alert triage and scoped task navigation ([b5fa3bb](https://github.com/go-taas/go-taas/commit/b5fa3bbf63f828fffb84fb1cfae7d787be2feea1))
+* **fault:** add alert triage workflow ([c4aca33](https://github.com/go-taas/go-taas/commit/c4aca33b4bddfb0f81bb9a9e5c878d83c72d383a))
+
 # [1.154.0](https://github.com/go-taas/go-taas/compare/v1.153.1...v1.154.0) (2026-12-29)
 
 
