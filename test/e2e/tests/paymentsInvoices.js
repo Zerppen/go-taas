@@ -19,6 +19,31 @@
 // suites.
 
 const api = require('../page-objects/api.js');
+const { execSync } = require('child_process');
+const path = require('path');
+
+// Fixed model id used by the billing-reports seed.
+const MODEL_A = '11111111-1111-1111-1111-111111111111';
+
+// Seed charge records so invoice generation has a bill to derive from.
+function seedInvoiceCharges(browser, org) {
+  const repoRoot = path.resolve(__dirname, '..', '..', '..');
+  const cmd = [
+    'docker run --rm --network go-taas_default',
+    '-e GOPROXY=https://goproxy.cn,direct',
+    '-v go-taas-go-mod-cache:/go/pkg/mod',
+    '-v go-taas-go-build-cache:/root/.cache/go-build',
+    `-v "${repoRoot}":/app`,
+    '-w /app/test/e2e/seed/billingreports',
+    'golang:1.26-alpine',
+    `sh -c "go run seed_billingreports.go -dsn 'postgres://taas:taas@postgres:5432/taas?sslmode=disable' -org '${org}' -model '${MODEL_A}'"`,
+  ].join(' ');
+  try {
+    execSync(cmd, { stdio: 'pipe', timeout: 120000 });
+  } catch (e) {
+    browser.assert.fail(`seedInvoiceCharges failed: ${e.message}`);
+  }
+}
 
 module.exports = {
   '@tags': ['payments-invoices', 'feature-14'],
@@ -59,6 +84,33 @@ module.exports = {
     browser.execute(`localStorage.setItem('go-taas.org-id', '${browser.globals.orgA}')`);
     browser.url(browser.globals.baseUrl + '/admin/billing/invoices');
     browser.waitForElementPresent('[data-testid="invoices-table"], [data-testid="invoices-empty"]', 15000, 'AC8: invoices page renders');
+  },
+
+  'AC8: invoice dialog selects an organization and downloads without a blocking alert': function (browser) {
+    const org = browser.globals.orgA;
+    seedInvoiceCharges(browser, org);
+    browser.execute(`localStorage.setItem('go-taas.admin.org-id', '${org}')`);
+    browser.url(browser.globals.baseUrl + '/admin/billing/invoices');
+    browser.waitForElementPresent('[data-testid="invoice-generate-open"]', 15000, 'AC8: generate button');
+    browser.click('[data-testid="invoice-generate-open"]');
+    browser.waitForElementPresent('[data-testid="invoice-organization"]', 10000, 'AC8: organization select');
+    browser.assert.value('[data-testid="invoice-organization"]', org, 'AC8: active organization is selected');
+    browser.execute(function () {
+      const el = document.querySelector('[data-testid="invoice-generate-submit"]');
+      if (el) el.scrollIntoView();
+    });
+    browser.click('[data-testid="invoice-generate-submit"]');
+    browser.waitForElementPresent('[data-testid="invoices-toast"]', 15000, 'AC8: invoice generated');
+    browser.assert.containsText('[data-testid="invoices-toast"]', 'generated', 'AC8: generation notice text');
+
+    // The generated row carries the organization name and id, and its
+    // download produces a file plus a success notice rather than alert().
+    browser.waitForElementPresent('[data-testid^="invoice-row-"]', 10000, 'AC8: invoice row');
+    browser.assert.containsText('[data-testid^="invoice-row-"]', `e2e org ${org}`, 'AC8: row shows organization name');
+    browser.assert.containsText('[data-testid^="invoice-row-"]', org, 'AC8: row shows organization id');
+    browser.click('[data-testid^="invoice-download-"]');
+    browser.pause(500);
+    browser.assert.containsText('[data-testid="invoices-toast"]', 'downloaded', 'AC8: download notice text');
   },
 
   'AC14: a real Stripe payment channel can be registered': function (browser) {
