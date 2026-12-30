@@ -352,3 +352,7 @@ Helm chart 暴露 `harbor`（hostname、project、凭据或已有的 Secret）�
 「导入镜像」：从外部仓库拉取、推入本地 Harbor 项目、注册本地引用。只保留镜像名的
 最后一段，因此 `docker.io/library/a/b/hello:1.0.0` 会变成
 `<harbor>/<project>/hello:1.0.0`。`hostname` 为空时导入功能关闭。
+
+导入是异步任务：控制台轮询 `ListImportTasks` / `GetImportTask`。任务记录源镜像各
+压缩层字节之和作为总数，并通过伪终端读取 `skopeo copy` 的分层进度；一个传输中的
+任务显示已复制字节 / 总字节与确定进度条，只有总数尚未解析时才显示不确定进度条。

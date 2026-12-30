@@ -353,3 +353,15 @@ produces an unschedulable pod; a fleet that grows a vendor needs no console
 change. `cpu` is always offered: a CPU-only image (an embedding server, a small
 classifier, a tokenizer sidecar) runs on any node, and the reconciler then
 requests no accelerator resource at all.
+
+### Image import
+
+The Helm chart exposes `harbor` (hostname, project, credentials or an existing
+Secret), and the console offers "Import image": pull from an external registry,
+push into the internal Harbor project, and register the local reference. An
+import is asynchronous and the console polls `ListImportTasks` /
+`GetImportTask`. The task stores the sum of the source manifest's compressed
+layer sizes as its total and reads `skopeo copy`'s per-blob progress through a
+pseudo-terminal. A running task shows copied bytes / total bytes and a
+determinate bar; the bar is indeterminate only while the total is still
+unknown.

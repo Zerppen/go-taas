@@ -46,7 +46,9 @@ message PodScheduling {
 
 ## 3. 控制器写出的内容
 
-`podResources` 把事件转换成容器资源：按请求数量申请加速卡的扩展资源（`nvidia.com/gpu`、`iluvatar.ai/vgpu`、`metax-tech.com/gpu`），CPU 与内存非 0 时追加 request。`workerPods` 用 `gpu_per_pod` 切分多 Pod 角色，使 `podGroupSize` 仍然是「每台机器一个 Pod」，与会合命令的 `--nnodes` 一致。
+`podResources` 把事件转换成容器资源：按请求数量申请加速卡的扩展资源（`nvidia.com/gpu`、`iluvatar.ai/vgpu`、`metax-tech.com/gpu`、`enflame.com/drs-gcu`），CPU 与内存非 0 时追加 request。`workerPods` 用 `gpu_per_pod` 切分多 Pod 角色，使 `podGroupSize` 仍然是「每台机器一个 Pod」，与会合命令的 `--nnodes` 一致。
+
+燧原 GCushare 的资源单位是切片而不是整卡：整卡服务按节点 `enflame.com/gcu-drs-capacity` 注解申请一张卡的完整 DRS 切片数（S60 为 6），并由 HAMi 调度器放置，因为 GCushare 设备插件消费 HAMi 写入的分配注解；Pod 还携带 Enflame runtime class，以便运行时挂载 `/dev/gcuctl` 与已分配的 GCU 设备。因此燧原 Pod 不加入 Volcano PodGroup。
 
 一个服务的所有角色共享同一资源规格：PD 服务里的 prefill 与 decode Pod 差异在引擎参数，而不在被承诺的硬件上。按角色的引擎参数是另一维度（见拓扑文档）。
 

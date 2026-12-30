@@ -46,7 +46,9 @@ The console no longer asks for the shard width directly: tensor/pipeline paralle
 
 ## 3. What the controller writes
 
-`podResources` turns the event into the container's resource requirements: the accelerator's extended resource (`nvidia.com/gpu`, `iluvatar.ai/vgpu`, `metax-tech.com/gpu`) with the requested count, plus `cpu` and `memory` requests when non-zero. `workerPods` divides a multi-pod role by `gpu_per_pod`, so `podGroupSize` stays "one pod per machine" as the rendezvous command expects (`--nnodes`).
+`podResources` turns the event into the container's resource requirements: the accelerator's extended resource (`nvidia.com/gpu`, `iluvatar.ai/vgpu`, `metax-tech.com/gpu`, `enflame.com/drs-gcu`) with the requested count, plus `cpu` and `memory` requests when non-zero. `workerPods` divides a multi-pod role by `gpu_per_pod`, so `podGroupSize` stays "one pod per machine" as the rendezvous command expects (`--nnodes`).
+
+Enflame GCushare is a slice resource, not a whole-card resource: a whole-card service asks for the node's full-card DRS slice count (read from `enflame.com/gcu-drs-capacity`, 6 on S60) and runs on HAMi's scheduler, because the GCushare device plugin consumes HAMi's allocation annotations. Its pod also selects the Enflame runtime class so the runtime mounts `/dev/gcuctl` and the assigned GCU devices. Enflame pods therefore do not join a Volcano PodGroup.
 
 Every role of a service gets the same shape: a prefill and a decode pod of one PD service differ in engine arguments, not in the hardware they were promised. Per-role engine parameters are a separate axis (see the topology document).
 
