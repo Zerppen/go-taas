@@ -56,6 +56,8 @@ func TestEnflameWholeCardPod(t *testing.T) {
 	assert.Equal(t, "hami-scheduler", spec.SchedulerName)
 	assert.Equal(t, "true", spec.NodeSelector["enflame.com/gcu.present"])
 	assert.Equal(t, "S60", spec.NodeSelector["enflame.com/gcu.model"])
+	require.NotNil(t, spec.RuntimeClassName)
+	assert.Equal(t, "enflame", *spec.RuntimeClassName)
 	assert.True(t, r.usesHAMiScheduler(evt))
 }
 

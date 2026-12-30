@@ -1611,6 +1611,14 @@ func (r *k8sReconciler) buildPodTemplate(ctx context.Context, evt changeEvent, r
 			SupplementalGroups: []int64{weightsGroupID},
 		},
 	}
+	// Enflame's GCushare runtime mounts the assigned GCU devices into the
+	// container. Without the runtime class the pod gets the DRS annotations
+	// and environment variables but no /dev/gcuctl or device nodes, and the
+	// engine dies during GCU discovery.
+	if evt.Accelerator == "enflame" {
+		runtimeClass := "enflame"
+		spec.RuntimeClassName = &runtimeClass
+	}
 	if r.mooncake.Enabled && isSGLangNativePD(evt) {
 		roleArgs, _ := args.argsForRole(role.Name)
 		if strings.TrimSpace(roleArgs["hicache-storage-backend"]) == "mooncake" {
