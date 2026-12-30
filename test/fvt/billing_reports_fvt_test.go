@@ -25,7 +25,9 @@ import (
 	"github.com/go-taas/go-taas/pkg/grpcmiddleware"
 	"github.com/go-taas/go-taas/pkg/server"
 	billingv1 "github.com/go-taas/go-taas/proto/taas/billing/v1"
+	"github.com/go-taas/go-taas/services/auth"
 	"github.com/go-taas/go-taas/services/billing"
+	"github.com/go-taas/go-taas/services/model"
 	"github.com/go-taas/go-taas/services/tenancy"
 )
 
@@ -54,6 +56,9 @@ func newBillingReportsEnv(t *testing.T) *billingReportsEnv {
 	require.NoError(t, err)
 	require.NoError(t, billing.MigrateSchemaForFVT(db))
 	require.NoError(t, tenancy.MigrateSchemaForFVT(db))
+	// Report name resolution reads the model and API-key catalogs.
+	require.NoError(t, model.MigrateSchemaForFVT(db))
+	require.NoError(t, auth.MigrateSchemaForFVT(db))
 	for _, orgID := range []string{"org-fvt", "org-a", "org-b"} {
 		require.NoError(t, db.Create(&tenancy.Organization{
 			ID: orgID, DisplayName: orgID, State: tenancy.StateActive,
