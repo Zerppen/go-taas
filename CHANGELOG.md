@@ -1,3 +1,13 @@
+## [1.158.1](https://github.com/go-taas/go-taas/compare/v1.158.0...v1.158.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **billing:** bucket reports by report timezone ([31d3e32](https://github.com/go-taas/go-taas/commit/31d3e3206362fc9d8d8e564ad2362addc23a4f5c))
+* **billing:** resolve report names and apply timezone ([fdbc427](https://github.com/go-taas/go-taas/commit/fdbc427c7d1fbcd0f48ce55c68b114c1f816fd9d))
+* **web:** expose bills in the platform billing navigation ([8924fba](https://github.com/go-taas/go-taas/commit/8924fba4917d5b491a95a757d1109ad3f953d34d))
+* **web:** improve invoice organization selection and download ([2bdf456](https://github.com/go-taas/go-taas/commit/2bdf45625c39034e648c085af8a3df62ae501f53))
+
 # [1.158.0](https://github.com/go-taas/go-taas/compare/v1.157.0...v1.158.0) (2026-12-30)
 
 
