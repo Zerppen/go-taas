@@ -181,6 +181,7 @@ export default function UserBillingReportsPage() {
   const [scheduleFrequency, setScheduleFrequency] = useState('weekly');
   const [scheduleTimezone, setScheduleTimezone] = useState('UTC');
   const [creatingSchedule, setCreatingSchedule] = useState(false);
+  const [editingScheduleId, setEditingScheduleId] = useState<string | null>(null);
 
   const [runsSchedule, setRunsSchedule] = useState<ReportSchedule | null>(null);
   const [runs, setRuns] = useState<Report[]>([]);
@@ -295,7 +296,7 @@ export default function UserBillingReportsPage() {
     }
   };
 
-  const createSchedule = async () => {
+  const submitSchedule = async () => {
     if (!scheduleName.trim()) {
       setSchedulesError(t('reports.nameRequired'));
       return;
@@ -311,14 +312,34 @@ export default function UserBillingReportsPage() {
         frequency: `REPORT_FREQUENCY_${scheduleFrequency.toUpperCase()}`,
         timezone: scheduleTimezone,
       };
-      await api.post<CreateScheduleResponse>('/api/v1/billing/reports/schedules', orgId, body);
+      if (editingScheduleId) {
+        await api.patch(`/api/v1/billing/reports/schedules/${editingScheduleId}`, orgId, {
+          name: body.name,
+          frequency: body.frequency,
+          relativeRange: body.relativeRange,
+        });
+        setEditingScheduleId(null);
+      } else {
+        await api.post<CreateScheduleResponse>('/api/v1/billing/reports/schedules', orgId, body);
+      }
       setScheduleName('');
       void loadSchedules(0);
     } catch (e) {
-      setSchedulesError(e instanceof Error ? e.message : t('reports.scheduleCreateFailed'));
+      setSchedulesError(
+        e instanceof Error
+          ? e.message
+          : t(editingScheduleId ? 'reports.scheduleUpdateFailed' : 'reports.scheduleCreateFailed'),
+      );
     } finally {
       setCreatingSchedule(false);
     }
+  };
+
+  const cancelScheduleEdit = () => {
+    setEditingScheduleId(null);
+    setScheduleName('');
+    setScheduleRelativeRange('last_7_days');
+    setScheduleFrequency('weekly');
   };
 
   const openRuns = async (schedule: ReportSchedule) => {
@@ -356,11 +377,12 @@ export default function UserBillingReportsPage() {
 
   const editSchedule = (schedule: ReportSchedule) => {
     setScheduleName(schedule.name);
-    setScheduleDimension(schedule.dimension);
-    setScheduleRelativeRange(schedule.relativeRange);
-    setScheduleGranularity(schedule.granularity);
-    setScheduleFrequency(schedule.frequency);
+    setScheduleDimension(normalizeReportEnum(schedule.dimension, 'REPORT_DIMENSION'));
+    setScheduleRelativeRange(normalizeReportEnum(schedule.relativeRange, 'RELATIVE_RANGE'));
+    setScheduleGranularity(normalizeReportEnum(schedule.granularity, 'REPORT_GRANULARITY'));
+    setScheduleFrequency(normalizeReportEnum(schedule.frequency, 'REPORT_FREQUENCY'));
     setScheduleTimezone(schedule.timezone);
+    setEditingScheduleId(schedule.scheduleId);
     setTab('schedules');
   };
 
@@ -587,7 +609,12 @@ export default function UserBillingReportsPage() {
       {tab === 'schedules' && (
         <>
           <div className="panel" data-testid="schedule-builder">
-            <h3>{t('reports.scheduleBuilderTitle')}</h3>
+            <h3>{t(editingScheduleId ? 'reports.editScheduleTitle' : 'reports.scheduleBuilderTitle')}</h3>
+            {editingScheduleId && (
+              <div className="muted small" data-testid="schedule-edit-hint">
+                {t('reports.editScheduleHint')}
+              </div>
+            )}
             <div className="form-row">
               <label>{t('reports.fieldName')}</label>
               <input
@@ -607,6 +634,7 @@ export default function UserBillingReportsPage() {
                       name="schedule-dimension"
                       data-testid={`schedule-dimension-${d.id}`}
                       checked={scheduleDimension === d.id}
+                      disabled={editingScheduleId !== null}
                       onChange={() => setScheduleDimension(d.id)}
                     />
                     {t(d.labelKey)}
@@ -638,6 +666,7 @@ export default function UserBillingReportsPage() {
                       name="schedule-granularity"
                       data-testid={`schedule-granularity-${g.id}`}
                       checked={scheduleGranularity === g.id}
+                      disabled={editingScheduleId !== null}
                       onChange={() => setScheduleGranularity(g.id)}
                     />
                     {t(g.labelKey)}
@@ -667,6 +696,7 @@ export default function UserBillingReportsPage() {
               <select
                 data-testid="schedule-timezone"
                 value={scheduleTimezone}
+                disabled={editingScheduleId !== null}
                 onChange={(e) => setScheduleTimezone(e.target.value)}
               >
                 {TIMEZONES.map((tz) => (
@@ -681,10 +711,22 @@ export default function UserBillingReportsPage() {
                 className="primary"
                 data-testid="create-schedule"
                 disabled={creatingSchedule}
-                onClick={() => void createSchedule()}
+                onClick={() => void submitSchedule()}
               >
-                {creatingSchedule ? t('reports.creatingSchedule') : t('reports.createSchedule')}
+                {creatingSchedule
+                  ? t(editingScheduleId ? 'reports.savingSchedule' : 'reports.creatingSchedule')
+                  : t(editingScheduleId ? 'reports.saveSchedule' : 'reports.createSchedule')}
               </button>
+              {editingScheduleId && (
+                <button
+                  className="secondary"
+                  data-testid="cancel-schedule-edit"
+                  disabled={creatingSchedule}
+                  onClick={cancelScheduleEdit}
+                >
+                  {t('reports.cancel')}
+                </button>
+              )}
             </div>
           </div>
 

@@ -218,6 +218,7 @@ export default function BillingReportsPage() {
   const [scheduleFrequency, setScheduleFrequency] = useState('weekly');
   const [scheduleTimezone, setScheduleTimezone] = useState('UTC');
   const [creatingSchedule, setCreatingSchedule] = useState(false);
+  const [editingScheduleId, setEditingScheduleId] = useState<string | null>(null);
 
   // Runs drawer state.
   const [runsSchedule, setRunsSchedule] = useState<ReportSchedule | null>(null);
@@ -339,7 +340,7 @@ export default function BillingReportsPage() {
     }
   };
 
-  const createSchedule = async () => {
+  const submitSchedule = async () => {
     if (!scheduleName.trim()) {
       setSchedulesError(t('reports.nameRequired'));
       return;
@@ -357,15 +358,37 @@ export default function BillingReportsPage() {
         timezone: scheduleTimezone,
       };
       if (scheduleOrg) body.organizationId = scheduleOrg;
-      await api.post<CreateScheduleResponse>('/api/v1/admin/billing/reports/schedules', orgId, body);
+      if (editingScheduleId) {
+        // FR3.3: only name, frequency and relative range are mutable.
+        await api.patch(`/api/v1/admin/billing/reports/schedules/${editingScheduleId}`, orgId, {
+          name,
+          frequency: body.frequency,
+          relativeRange: body.relativeRange,
+        });
+        setNotice(t('reports.scheduleUpdateSuccess', { name }));
+        setEditingScheduleId(null);
+      } else {
+        await api.post<CreateScheduleResponse>('/api/v1/admin/billing/reports/schedules', orgId, body);
+        setNotice(t('reports.scheduleCreateSuccess', { name }));
+      }
       setScheduleName('');
-      setNotice(t('reports.scheduleCreateSuccess', { name }));
       void loadSchedules(0);
     } catch (e) {
-      setSchedulesError(e instanceof Error ? e.message : t('reports.scheduleCreateFailed'));
+      setSchedulesError(
+        e instanceof Error
+          ? e.message
+          : t(editingScheduleId ? 'reports.scheduleUpdateFailed' : 'reports.scheduleCreateFailed'),
+      );
     } finally {
       setCreatingSchedule(false);
     }
+  };
+
+  const cancelScheduleEdit = () => {
+    setEditingScheduleId(null);
+    setScheduleName('');
+    setScheduleRelativeRange('last_7_days');
+    setScheduleFrequency('weekly');
   };
 
   const openRuns = async (schedule: ReportSchedule) => {
@@ -403,12 +426,15 @@ export default function BillingReportsPage() {
   };
 
   const editSchedule = (schedule: ReportSchedule) => {
+    // The API serializes proto enums by name (REPORT_DIMENSION_MODEL); the
+    // builder's radios hold the canonical short values.
     setScheduleName(schedule.name);
-    setScheduleDimension(schedule.dimension);
-    setScheduleRelativeRange(schedule.relativeRange);
-    setScheduleGranularity(schedule.granularity);
-    setScheduleFrequency(schedule.frequency);
+    setScheduleDimension(normalizeReportEnum(schedule.dimension, 'REPORT_DIMENSION'));
+    setScheduleRelativeRange(normalizeReportEnum(schedule.relativeRange, 'RELATIVE_RANGE'));
+    setScheduleGranularity(normalizeReportEnum(schedule.granularity, 'REPORT_GRANULARITY'));
+    setScheduleFrequency(normalizeReportEnum(schedule.frequency, 'REPORT_FREQUENCY'));
     setScheduleTimezone(schedule.timezone);
+    setEditingScheduleId(schedule.scheduleId);
     setTab('schedules');
   };
 
@@ -670,8 +696,15 @@ export default function BillingReportsPage() {
         <>
           <div className="panel" data-testid="schedule-builder">
             <div className="panel-header">
-              <h2>{t('reports.scheduleBuilderTitle')}</h2>
+              <h2>
+                {t(editingScheduleId ? 'reports.editScheduleTitle' : 'reports.scheduleBuilderTitle')}
+              </h2>
             </div>
+            {editingScheduleId && (
+              <div className="muted small" data-testid="schedule-edit-hint">
+                {t('reports.editScheduleHint')}
+              </div>
+            )}
             <div className="form-row">
               <label>{t('reports.fieldName')}</label>
               <input
@@ -691,6 +724,7 @@ export default function BillingReportsPage() {
                       name="schedule-dimension"
                       data-testid={`schedule-dimension-${d.id}`}
                       checked={scheduleDimension === d.id}
+                      disabled={editingScheduleId !== null}
                       onChange={() => setScheduleDimension(d.id)}
                     />
                     {t(d.labelKey)}
@@ -703,6 +737,7 @@ export default function BillingReportsPage() {
               <select
                 data-testid="schedule-org"
                 value={scheduleOrg}
+                disabled={editingScheduleId !== null}
                 onChange={(e) => setScheduleOrg(e.target.value)}
               >
                 <option value="">{t('reports.allOrganizations')}</option>
@@ -737,6 +772,7 @@ export default function BillingReportsPage() {
                       name="schedule-granularity"
                       data-testid={`schedule-granularity-${g.id}`}
                       checked={scheduleGranularity === g.id}
+                      disabled={editingScheduleId !== null}
                       onChange={() => setScheduleGranularity(g.id)}
                     />
                     {t(g.labelKey)}
@@ -766,6 +802,7 @@ export default function BillingReportsPage() {
               <select
                 data-testid="schedule-timezone"
                 value={scheduleTimezone}
+                disabled={editingScheduleId !== null}
                 onChange={(e) => setScheduleTimezone(e.target.value)}
               >
                 {TIMEZONES.map((tz) => (
@@ -780,10 +817,22 @@ export default function BillingReportsPage() {
                 className="primary"
                 data-testid="create-schedule"
                 disabled={creatingSchedule}
-                onClick={() => void createSchedule()}
+                onClick={() => void submitSchedule()}
               >
-                {creatingSchedule ? t('reports.creatingSchedule') : t('reports.createSchedule')}
+                {creatingSchedule
+                  ? t(editingScheduleId ? 'reports.savingSchedule' : 'reports.creatingSchedule')
+                  : t(editingScheduleId ? 'reports.saveSchedule' : 'reports.createSchedule')}
               </button>
+              {editingScheduleId && (
+                <button
+                  className="secondary"
+                  data-testid="cancel-schedule-edit"
+                  disabled={creatingSchedule}
+                  onClick={cancelScheduleEdit}
+                >
+                  {t('reports.cancel')}
+                </button>
+              )}
             </div>
           </div>
 

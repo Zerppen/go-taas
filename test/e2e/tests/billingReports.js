@@ -518,6 +518,22 @@ module.exports = {
       browser.globals.ac10ScheduleId = scheduleId;
     });
 
+    // Edit the schedule from its row action: the builder must hydrate the
+    // enum-backed radios and save through PATCH instead of creating a copy.
+    browser.click(`[data-testid="schedule-actions-${browser.globals.ac10ScheduleId}"]`);
+    browser.click(`[data-testid="schedule-edit-${browser.globals.ac10ScheduleId}"]`);
+    browser.waitForElementPresent('[data-testid="schedule-edit-hint"]', 10000, 'AC10: edit hint');
+    browser.clearValue('[data-testid="schedule-name"]');
+    browser.setValue('[data-testid="schedule-name"]', 'E2E Schedule Edited');
+    browser.click('[data-testid="schedule-frequency-daily"]');
+    browser.click('[data-testid="create-schedule"]');
+    browser.waitForElementNotPresent('[data-testid="schedule-edit-hint"]', 10000, 'AC10: schedule edit saved');
+    browser.assert.containsText(
+      `[data-testid="schedule-row-${browser.globals.ac10ScheduleId}"]`,
+      'E2E Schedule Edited',
+      'AC10: edited schedule name appears in row'
+    );
+
     // View runs opens the drawer (the schedule's actions live in its row
     // overflow menu).
     browser.click(`[data-testid="schedule-actions-${browser.globals.ac10ScheduleId}"]`);
@@ -599,6 +615,35 @@ module.exports = {
     browser.click('[data-testid="schedules-tab"]');
     browser.waitForElementPresent('[data-testid="schedule-builder"]', 10000, 'AC11: schedule builder');
     browser.assert.not.elementPresent('[data-testid="schedule-org"]', 'AC11: no schedule org dropdown');
+
+    // Editing a tenant schedule hydrates the enum radios and saves by PATCH.
+    browser.setValue('[data-testid="schedule-name"]', 'AC11 Schedule');
+    browser.click('[data-testid="create-schedule"]');
+    browser.waitForElementPresent('[data-testid^="schedule-row-"]', 15000, 'AC11: schedule row appears');
+    browser.getAttribute('[data-testid^="schedule-row-"]', 'data-testid', (result) => {
+      browser.globals.ac11ScheduleId = result.value.replace('schedule-row-', '');
+    });
+    browser.click(`[data-testid="schedule-actions-${browser.globals.ac11ScheduleId}"]`);
+    browser.click(`[data-testid="schedule-edit-${browser.globals.ac11ScheduleId}"]`);
+    browser.waitForElementPresent('[data-testid="schedule-edit-hint"]', 10000, 'AC11: edit hint');
+    browser.clearValue('[data-testid="schedule-name"]');
+    browser.setValue('[data-testid="schedule-name"]', 'AC11 Schedule Edited');
+    browser.click('[data-testid="create-schedule"]');
+    browser.waitForElementNotPresent('[data-testid="schedule-edit-hint"]', 10000, 'AC11: schedule edit saved');
+    browser.assert.containsText(
+      `[data-testid="schedule-row-${browser.globals.ac11ScheduleId}"]`,
+      'AC11 Schedule Edited',
+      'AC11: edited schedule name appears in row'
+    );
+    browser.click(`[data-testid="schedule-actions-${browser.globals.ac11ScheduleId}"]`);
+    browser.click('[data-testid^="schedule-delete-"]');
+    browser.waitForElementPresent('[data-testid="delete-schedule-dialog"]', 10000, 'AC11: delete dialog');
+    browser.click('[data-testid="confirm-delete-schedule"]');
+    browser.waitForElementNotPresent(
+      `[data-testid="schedule-row-${browser.globals.ac11ScheduleId}"]`,
+      15000,
+      'AC11: schedule removed'
+    );
   },
 
   // ---- Console pages: permission denied (AC14) ----
