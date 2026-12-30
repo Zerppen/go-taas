@@ -13,8 +13,8 @@ import { SavedViews } from '../components/SavedViews';
 import { useI18n } from '../i18n';
 import { offsetFromParam, useDebouncedValue, useUrlState } from '../url-state';
 
-// vgpuSlicing marks a HAMi-sliced node: its capacity is measured in vGPU
-// slices and the physical cards come from HAMi's card register.
+// vgpuSlicing marks a vGPU-sliced node (HAMi or Enflame GCushare): its capacity is measured in vGPU
+// slices and the physical cards come from the vendor register/capacity annotations.
 interface AcceleratorNodeSummary {
   nodeId: string;
   name: string;

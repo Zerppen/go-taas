@@ -754,7 +754,7 @@ export const en: Record<string, string> = {
   'accnode.modeWholeCard': 'Whole card',
   'accnode.modeVGPU': 'vGPU slicing',
   'accnode.vgpuUsage': 'vGPU slices (allocated / total)',
-  'accnode.vgpuBanner': 'This node is carved by HAMi: {cards} physical cards, and capacity is measured in vGPU slices. The physical card count is context only.',
+  'accnode.vgpuBanner': 'This node has vGPU slicing enabled: {cards} physical cards, and capacity is measured in slices. The physical card count is context only.',
   'accnode.colMemory': 'Memory (MiB)',
   'accnode.colSlots': 'Slices',
   'accnode.colSlicingMode': 'Slicing mode',
@@ -1664,7 +1664,7 @@ export const en: Record<string, string> = {
   'accelerators.colLastUpdated': 'Last updated',
   'accelerators.wholeCardTitle': 'Whole-card capacity',
   'accelerators.vgpuTitle': 'vGPU slicing capacity',
-  'accelerators.vgpuNote': 'These nodes are carved by HAMi: capacity is measured in vGPU slices and the physical card count is context only. Isolation between shared GPUs is best-effort.',
+  'accelerators.vgpuNote': 'These nodes have vGPU slicing enabled (HAMi or vendor GCushare): capacity is measured in slices and the physical card count is context only. Isolation between shared GPUs is best-effort.',
   'accelerators.slicesUnit': 'slices',
   'accelerators.cardsUnit': 'cards',
   'accelerators.physicalCards': 'Physical cards',
@@ -3348,7 +3348,7 @@ export const en: Record<string, string> = {
 
   // ---- vGPU slicing pool (feature #52) ----
   'vgpu.title': 'vGPU Pools',
-  'vgpu.subtitle': 'HAMI-based vGPU slicing pools — share physical GPUs across small inference jobs',
+  'vgpu.subtitle': 'vGPU slicing pools — share physical GPUs across small inference jobs',
   'vgpu.create': 'New pool',
   'vgpu.sectionPool': 'Pool',
   'vgpu.sectionPoolHint': 'Which nodes the pool covers.',

@@ -750,7 +750,7 @@ export const zh: Record<string, string> = {
   'accnode.modeWholeCard': '整卡',
   'accnode.modeVGPU': 'vGPU 切分',
   'accnode.vgpuUsage': 'vGPU 切片（已分配/总计）',
-  'accnode.vgpuBanner': '该节点由 HAMi 切分，共 {cards} 张物理卡；容量以 vGPU 切片计，物理卡数仅作参考。',
+  'accnode.vgpuBanner': '该节点已启用 vGPU 切分，共 {cards} 张物理卡；容量以切片计，物理卡数仅作参考。',
   'accnode.colMemory': '显存（MiB）',
   'accnode.colSlots': '切片数',
   'accnode.colSlicingMode': '切分模式',
@@ -1656,7 +1656,7 @@ export const zh: Record<string, string> = {
   'accelerators.colLastUpdated': '最后更新',
   'accelerators.wholeCardTitle': '整卡容量',
   'accelerators.vgpuTitle': 'vGPU 切分容量',
-  'accelerators.vgpuNote': '这些节点由 HAMi 切分：容量以 vGPU 切片计，物理卡数仅作参考。共享 GPU 的隔离是尽力而为。',
+  'accelerators.vgpuNote': '这些节点已启用 vGPU 切分（HAMi 或厂商 GCushare）：容量以切片计，物理卡数仅作参考。共享 GPU 的隔离是尽力而为。',
   'accelerators.slicesUnit': '切片',
   'accelerators.cardsUnit': '卡',
   'accelerators.physicalCards': '物理卡',
@@ -3313,7 +3313,7 @@ export const zh: Record<string, string> = {
 
   // ---- vGPU 切片资源池（功能 #52）----
   'vgpu.title': 'vGPU 资源池',
-  'vgpu.subtitle': '基于 HAMI 的 vGPU 切片资源池——在小型推理任务间共享物理 GPU',
+  'vgpu.subtitle': 'vGPU 切片资源池——在小型推理任务间共享物理 GPU',
   'vgpu.create': '新建资源池',
   'vgpu.sectionPool': '资源池',
   'vgpu.sectionPoolHint': '该池覆盖哪些节点',
