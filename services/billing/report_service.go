@@ -26,26 +26,13 @@ func (s *Service) reportRepository() (*ReportRepository, error) {
 
 // resolveReportOrg resolves the organization context for a report RPC
 // (feature-25 AD6). On the admin surface the requested organization_id
-// filter (or the session/header org) scopes a fleet report; on the user
-// surface the caller's org is authoritative and any requested
-// organization_id filter is ignored.
+// is the only scope: an explicit value selects one tenant and an empty
+// value is the fleet-wide report (FR1.4), even when the administrator
+// belongs to an active organization. On the user surface the caller's
+// org is authoritative and any requested organization_id is ignored.
 func (s *Service) resolveReportOrg(ctx context.Context, requestedOrg string) (string, error) {
 	if isAdminSurface(ctx) {
-		// Admin surface: an explicit organization_id filter wins; else
-		// fall back to the session/header org. A fleet-wide report has
-		// no org, so an absent org context is tolerated (empty org).
-		if requestedOrg != "" {
-			return requestedOrg, nil
-		}
-		org, err := s.resolveOrg(ctx)
-		if err != nil {
-			// No session and no header: fleet-wide (empty org).
-			if apierrors.CodeOf(err) == apierrors.CodeUnauthorized {
-				return "", nil
-			}
-			return "", err
-		}
-		return org, nil
+		return strings.TrimSpace(requestedOrg), nil
 	}
 	// User surface: the caller's org is authoritative.
 	return s.resolveOrg(ctx)
