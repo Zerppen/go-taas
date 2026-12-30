@@ -52,6 +52,10 @@ export default function BillsPage() {
     setError('');
     try {
       const params = new URLSearchParams({
+        // The backend defaults to the current month; the page is the
+        // history of monthly bills, so request the last twelve months.
+        since: String(Math.floor(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 11, 1) / 1000)),
+        until: String(Math.floor(Date.now() / 1000)),
         'page.offset': String(offset),
         'page.limit': String(PAGE_SIZE),
       });

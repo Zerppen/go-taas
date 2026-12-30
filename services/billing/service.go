@@ -42,7 +42,6 @@ const (
 	listDefaultLimit  = 20
 	listMaxLimit      = 100
 	maxRangeSeconds   = 366 * 24 * 3600 // 366 days
-	defaultRangeHours = 24
 )
 
 // Field length limits (architecture Section 4.3 validation matrix).
@@ -606,9 +605,10 @@ func clampInt32(v int) int32 {
 }
 
 // validateBillingRange checks and defaults the since/until pair: until
-// defaults to now, since to until-24h; a negative since, since > until,
-// an until in the future, or a range > 366 days returns 10508 (FR5.3,
-// AC12).
+// defaults to now, since to the start of the current UTC month (design
+// pricing.md FR5: the default view is the current billing month); a
+// negative since, since > until, an until in the future, or a range > 366
+// days returns 10508 (FR5.3, AC12).
 func validateBillingRange(since, until int64) (int64, int64, error) {
 	if since < 0 {
 		return 0, 0, apierrors.New(apierrors.CodeBillingRangeInvalid)
@@ -621,7 +621,8 @@ func validateBillingRange(since, until int64) (int64, int64, error) {
 		return 0, 0, apierrors.New(apierrors.CodeBillingRangeInvalid)
 	}
 	if since <= 0 {
-		since = until - defaultRangeHours*3600
+		now := time.Now().UTC()
+		since = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).Unix()
 	}
 	if since > until {
 		return 0, 0, apierrors.New(apierrors.CodeBillingRangeInvalid)
