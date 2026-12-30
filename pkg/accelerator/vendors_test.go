@@ -548,3 +548,11 @@ func TestSlicingResourcesAreNotCards(t *testing.T) {
 		assert.False(t, SlicingResource(corev1.ResourceName(name)), name)
 	}
 }
+
+func TestRequiresPartitionMode(t *testing.T) {
+	assert.True(t, RequiresPartitionMode("enflame", "S60"))
+	assert.True(t, RequiresPartitionMode("enflame", ""))
+	assert.True(t, RequiresPartitionMode("", "S60"))
+	assert.False(t, RequiresPartitionMode("nvidia", "NVIDIA-GeForce-RTX-4090"))
+	assert.False(t, RequiresPartitionMode("cpu", ""))
+}

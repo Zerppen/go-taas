@@ -250,3 +250,32 @@ func TestSharedGpuAutoscalingUpdateGuard(t *testing.T) {
 	})
 	require.NoError(t, err)
 }
+
+// TestCreateInferenceServiceRequiresSharedModeForEnflame pins the S60
+// deployment policy: Enflame S60 is a GCushare partition and a whole-card
+// request is rejected; the same image deploys once a pool and slice template
+// are supplied.
+func TestCreateInferenceServiceRequiresSharedModeForEnflame(t *testing.T) {
+	seedImageRegistry(t)
+	svc, _, db := newInferTestService(t)
+	modelID := seedModel(t, db, "qwen-1.5b", "v1")
+
+	whole := &inferv1.CreateInferenceServiceRequest{
+		Name: "enflame-whole", ModelId: modelID, ModelVersion: "v1",
+		ImageId: "img-vllm-enflame", Replicas: 1,
+		Accelerator: "enflame", AcceleratorType: "S60",
+	}
+	_, err := svc.CreateInferenceService(orgContext("org-1"), whole)
+	require.Error(t, err)
+	assert.EqualValues(t, apierrors.CodeInferSharedGPUConstraint, apierrors.CodeOf(err))
+	assert.Contains(t, err.Error(), "shared-GPU")
+
+	svc.SetSliceValidator(fakeSliceValidator{info: SliceTemplateInfo{MemoryGiB: 1, ComputePct: 10}})
+	shared := sharedCreateRequest(modelID)
+	shared.Name = "enflame-shared"
+	shared.ImageId = "img-vllm-enflame"
+	shared.Accelerator = "enflame"
+	shared.AcceleratorType = "S60"
+	_, err = svc.CreateInferenceService(orgContext("org-1"), shared)
+	require.NoError(t, err)
+}

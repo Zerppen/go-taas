@@ -2424,6 +2424,7 @@ export const en: Record<string, string> = {
   'deploy.rdmaSharedHint': 'A shared-GPU service cannot request RDMA devices.',
   'deploy.autoscalingSharedHint': 'A shared-GPU service cannot autoscale.',
   'deploy.sharedGpuSlice': 'Shared GPU (vGPU slice)',
+  'deploy.errorEnflameRequiresShared': 'S60 supports only partitioned mode: enable Shared GPU (vGPU slice) and choose a vGPU pool and slice template.',
   'deploy.selectPool': 'Select a pool',
   'deploy.sliceTemplate': 'Slice template',
   'deploy.compute': 'compute',

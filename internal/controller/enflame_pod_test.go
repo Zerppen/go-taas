@@ -35,30 +35,22 @@ func enflameTestReconciler() *k8sReconciler {
 	return r
 }
 
-// TestEnflameWholeCardPod pins the GCushare whole-card contract: the pod
-// requests the full DRS profile of its card (6 slices on S60, from the node
-// capacity annotation), and uses HAMi's scheduler because the GCushare device
-// plugin consumes the allocation annotations only HAMi writes.
-func TestEnflameWholeCardPod(t *testing.T) {
+// TestValidateAcceleratorPartition rejects a whole-card Enflame event but
+// accepts the same accelerator in shared-GPU mode. The API rejects this at
+// creation; the controller keeps the guard for pre-existing or hand-published
+// events.
+func TestValidateAcceleratorPartition(t *testing.T) {
 	evt := testChangeEvent("upsert", "demo")
 	evt.Accelerator = "enflame"
 	evt.AcceleratorType = "S60"
-	r := enflameTestReconciler()
+	require.Error(t, validateAcceleratorPartition(evt))
 
-	ctx := context.Background()
-	spec, _ := r.buildPodTemplate(ctx, evt, serveRole{Name: serveRoleWorker, PodGroupSize: 1})
-	require.Len(t, spec.Containers, 1)
-	res := spec.Containers[0].Resources
-	req := res.Requests[corev1.ResourceName("enflame.com/drs-gcu")]
-	lim := res.Limits[corev1.ResourceName("enflame.com/drs-gcu")]
-	assert.Equal(t, int64(6), req.Value())
-	assert.Equal(t, int64(6), lim.Value())
-	assert.Equal(t, "hami-scheduler", spec.SchedulerName)
-	assert.Equal(t, "true", spec.NodeSelector["enflame.com/gcu.present"])
-	assert.Equal(t, "S60", spec.NodeSelector["enflame.com/gcu.model"])
-	require.NotNil(t, spec.RuntimeClassName)
-	assert.Equal(t, "enflame", *spec.RuntimeClassName)
-	assert.True(t, r.usesHAMiScheduler(evt))
+	evt.PoolID = "pool-a"
+	evt.SliceTemplateID = "small"
+	require.NoError(t, validateAcceleratorPartition(evt))
+
+	evt = testChangeEvent("upsert", "demo")
+	require.NoError(t, validateAcceleratorPartition(evt))
 }
 
 // TestEnflameSlicePodRequestsOneDRSUnit keeps a shared Enflame pool request
@@ -79,4 +71,7 @@ func TestEnflameSlicePodRequestsOneDRSUnit(t *testing.T) {
 	req := res.Requests[corev1.ResourceName("enflame.com/drs-gcu")]
 	assert.Equal(t, int64(1), req.Value())
 	assert.Equal(t, "hami-scheduler", spec.SchedulerName)
+	require.NotNil(t, spec.RuntimeClassName)
+	assert.Equal(t, "enflame", *spec.RuntimeClassName)
+	assert.True(t, r.usesHAMiScheduler(evt))
 }

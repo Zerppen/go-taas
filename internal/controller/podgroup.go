@@ -121,9 +121,9 @@ func normalizePriority(priority string) string {
 // accounting and for the preemption decision, so an understated value would
 // make the gang look cheaper than it is and let it be scheduled onto a node
 // set that cannot hold it.
-func (r *k8sReconciler) buildPodGroup(ctx context.Context, evt changeEvent) *unstructured.Unstructured {
+func (r *k8sReconciler) buildPodGroup(evt changeEvent) *unstructured.Unstructured {
 	minMember := podsPerReplica(evt)
-	resources := r.podResources(ctx, evt)
+	resources := r.podResources(evt)
 	// Requests are what the gang reserves; limits are the accelerator
 	// devices, which are also requests on every real cluster.
 	requested := resources.Requests

@@ -354,6 +354,10 @@ change. `cpu` is always offered: a CPU-only image (an embedding server, a small
 classifier, a tokenizer sidecar) runs on any node, and the reconciler then
 requests no accelerator resource at all.
 
+Enflame S60 is a GCushare partition: the deploy form requires Shared GPU mode
+(a vGPU pool and slice template), and a whole-card request is rejected by the
+service with 10325.
+
 ### Image import
 
 The Helm chart exposes `harbor` (hostname, project, credentials or an existing

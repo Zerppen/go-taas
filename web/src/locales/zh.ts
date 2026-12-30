@@ -2389,6 +2389,7 @@ export const zh: Record<string, string> = {
   'deploy.rdmaSharedHint': '共享 GPU 服务不支持 RDMA 设备',
   'deploy.autoscalingSharedHint': '共享 GPU 服务不支持自动扩缩容',
   'deploy.sharedGpuSlice': '共享 GPU（vGPU 切片）',
+  'deploy.errorEnflameRequiresShared': 'S60 仅支持切分模式：请开启“共享 GPU（vGPU 切片）”并选择资源池与切片模板',
   'deploy.selectPool': '选择资源池',
   'deploy.sliceTemplate': '切片模板',
   'deploy.compute': '算力',

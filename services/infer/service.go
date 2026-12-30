@@ -21,6 +21,7 @@ import (
 	inferv1 "github.com/go-taas/go-taas/proto/taas/infer/v1"
 	routingv1 "github.com/go-taas/go-taas/proto/taas/routing/v1"
 
+	acceleratorpkg "github.com/go-taas/go-taas/pkg/accelerator"
 	"github.com/go-taas/go-taas/pkg/authctx"
 	apierrors "github.com/go-taas/go-taas/pkg/errors"
 	"github.com/go-taas/go-taas/pkg/logger"
@@ -1024,6 +1025,16 @@ func (s *Service) CreateInferenceService(ctx context.Context, req *inferv1.Creat
 	var sliceInfo SliceTemplateInfo
 	if (poolID == "") != (sliceTemplateID == "") {
 		return nil, apierrors.New(apierrors.CodeVGPUSliceUnavailable)
+	}
+	// Enflame S60 is a GCushare partition, not a whole-card resource. A
+	// whole-card request would have no usable device resource, so reject it
+	// before any desired-state write. Shared-GPU mode carries the pool and
+	// slice template.
+	if acceleratorpkg.RequiresPartitionMode(accelerator, cardType) && poolID == "" {
+		target := strings.TrimSpace(strings.Join([]string{accelerator, cardType}, " "))
+		return nil, sharedGpuViolation(
+			"infer: %s inference services must use shared-GPU mode (a vGPU pool and slice template); whole-card deployment is not supported",
+			target)
 	}
 	if poolID != "" {
 		if s.sliceValidator == nil {
