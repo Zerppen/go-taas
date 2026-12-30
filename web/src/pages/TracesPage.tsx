@@ -251,6 +251,7 @@ export default function TracesPage() {
                         className="link"
                         data-testid={`traces-request-log-${tr.traceId}`}
                         onClick={() => navigate(opsLink('/admin/request-logs', range, {
+                          request_id: tr.traceId,
                           model_id: tr.modelId,
                           api_key_id: tr.apiKeyId,
                         }))}
