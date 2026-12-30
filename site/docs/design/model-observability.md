@@ -246,7 +246,38 @@ Error codes (observability block 10801–10899, `pkg/errors/codes.go`):
 | Anomaly detection / threshold alerts | Feature #26 consumes observability events in-console — out of scope here |
 | Saved custom views / dashboards | Future refinement |
 | Comparing models side-by-side in a chart | Future refinement — v1 shows a per-model table and a single-model chart |
-| TTFT/TPOT split | Future refinement — v1 reports end-to-end latency percentiles and tokens/sec |
+| TTFT/TPOT split | The summary TTFT p50/p95 is now included from `traces`; full per-trace TTFT/TPOT breakdown remains in the request-tracing design |
 | Tenant visibility of operator orchestration internals (service ids, replica counts) | Deliberately absent (D7) |
 | Any change to the inference, metering, or billing pipelines | Deliberately absent — read-only feature (D9) |
 | New audit events for observability access | Deliberately absent — nothing to mutate (D9) |
+
+## 9. Observability Investigation Additions (P0–P2)
+
+These increments turn the dashboard into a shareable investigation workspace without adding a new backend resource. They extend the existing observability module, the existing admin list APIs, and the console.
+
+### 9.1 Decisions
+
+| # | Decision | Rationale |
+| --- | --- | --- |
+| D10 | **Tail latency and TTFT summaries**: cards, model rows, series points and key rows carry `p99_latency_ms`; cards carry `ttft_p50_ms` / `ttft_p95_ms`. Request-level p95/p99 are computed from raw `request_logs.latency_ms`, not from bucket averages. TTFT p50/p95 is read from the existing `traces` table, filtered by organization, model and non-zero `ttft_ms` | Operators need SLO-relevant tail latency and prefill latency; raw-lifecycle computation avoids averaging away the tail. No new table or producer is added |
+| D11 | **URL-backed investigation state**: time range, model / API key / status filters, metric, sort, pagination and baseline comparison live in the query string; the shared range control accepts both unix-second links and datetime-local input | Refresh, share, back/forward and cross-page navigation preserve the same evidence window |
+| D12 | **Cross-page drill-downs carry the window and filters**: overview ↔ model ↔ request logs ↔ traces ↔ errors ↔ fault incidents ↔ notifications. The admin `/admin/request-logs` page is a first-class navigation entry, and `ListRequestLogs` accepts `request_id` so a trace/error deep link filters server-side | Investigation should not require re-entering filters on every page; a request-id link must not filter only the current page |
+| D13 | **Investigation panels are derived client-side**: baseline comparison, SLO targets, capacity summary, key → model → service topology and recent incident history read existing observability/list APIs. SLO targets are per-browser `localStorage` values; capacity figures are estimates, not autoscaling decisions | No backend resources are invented; the panels make existing evidence actionable while keeping SLO policy out of the control plane in this increment |
+| D14 | **Service association and event history on the model page**: the model drill-down lists serving inference services, links to service detail/logs/metrics, and shows recent incidents whose target search matches those services. Notification deep links for deployment/autoscaling/scale-to-zero events target the concrete inference service when the payload carries `service_id` | Operators can move from a model symptom to the serving workload and its incident record; notifications land on the affected service rather than a generic list |
+
+### 9.2 Requirements
+
+- **FR5.1** Observability cards, model rows, series and API-key rows expose P99; cards expose TTFT p50/p95. Empty TTFT responses (no traces, no positive samples) render a neutral value.
+- **FR5.2** `/admin/observability`, `/admin/observability/models/:modelId`, `/admin/request-logs`, `/admin/traces`, `/admin/errors`, `/admin/errors/:code` and `/admin/traces/:traceId` restore time range, filters, sort and pagination from the URL; saved views capture the current query without page offset.
+- **FR5.3** The request-logs admin page is reachable from the navigation and supports model/API-key options fetched from the complete server-side lists, status filters, a detail dialog, trace drill-down and `request_id` filtering.
+- **FR5.4** The overview and model pages offer a baseline comparison against the immediately preceding equal-length window, SLO targets for p95/p99/error rate with met/breached status, a capacity summary, and (on the model page) topology and recent event history.
+- **FR5.5** Error analysis filters by real model IDs and links to request logs, traces and observability with the active range and model; the error detail page preserves the range and model context.
+- **FR5.6** Notification deep links for deployment, autoscaling and scale-to-zero events resolve to `/admin/inference-services/<serviceId>` when `service_id` is present, and keep the previous generic link otherwise.
+- **FR5.7** Every new panel has explicit loading, empty and error-aware states and exposes stable `data-testid` selectors for end-to-end tests.
+
+### 9.3 Verification
+
+- Unit/FVT: P99 from raw latencies, TTFT filtering and zero handling, `request_id` request-log filtering, notification link resolution.
+- Static: `cd web && npm run check:locales && npm run build`.
+- Repository gates: `make lint ut fvt`.
+- Real deployment: build and deploy the server and console images, then verify the API fields and the console flows in a browser.

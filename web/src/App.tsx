@@ -83,6 +83,7 @@ import UserNotificationsPage from './pages/user/UserNotificationsPage';
 import UserModelObservabilityPage from './pages/user/UserModelObservabilityPage';
 import ActivityPage from './pages/user/ActivityPage';
 import ObservabilityPage from './pages/ObservabilityPage';
+import RequestLogsPage from './pages/RequestLogsPage';
 import ModelObservabilityPage from './pages/ModelObservabilityPage';
 import TracesPage from './pages/TracesPage';
 import TraceDetailPage from './pages/TraceDetailPage';
@@ -298,6 +299,7 @@ function AdminSurface() {
               <Route path="/admin/notifications" element={<AdminNotificationsPage />} />
               <Route path="/admin/observability" element={<ObservabilityPage />} />
               <Route path="/admin/observability/models/:modelId" element={<ModelObservabilityPage />} />
+              <Route path="/admin/request-logs" element={<RequestLogsPage />} />
               <Route path="/admin/traces" element={<TracesPage />} />
               <Route path="/admin/traces/:traceId" element={<TraceDetailPage />} />
               <Route path="/admin/forecast" element={<ForecastPage />} />

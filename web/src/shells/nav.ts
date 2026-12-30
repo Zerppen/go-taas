@@ -143,9 +143,10 @@ export const ADMIN_NAV_CATEGORIES: NavCategory[] = [
     shortLabelKey: 'nav.cat.observeShort',
     icon: ChartLine,
     items: [
-      { path: '/admin/observability', labelKey: 'nav.observability', testid: 'nav-observability', icon: ChartLine },
-      { path: '/admin/traces', labelKey: 'nav.traces', testid: 'nav-traces', icon: ChartLine },
-      { path: '/admin/errors', labelKey: 'nav.errors', testid: 'nav-errors', icon: ChartLine },
+      { path: '/admin/observability', labelKey: 'nav.observability', testid: 'nav-observability', icon: ChartLine, groupKey: 'nav.group.performance' },
+      { path: '/admin/request-logs', labelKey: 'nav.requestLogs', testid: 'nav-request-logs', icon: ListMagnifyingGlass },
+      { path: '/admin/traces', labelKey: 'nav.traces', testid: 'nav-traces', icon: ChartLineUp },
+      { path: '/admin/errors', labelKey: 'nav.errors', testid: 'nav-errors', icon: Pulse },
       { path: '/admin/notifications', labelKey: 'nav.notifications', testid: 'nav-notifications', icon: Bell, groupKey: 'nav.group.signals' },
       { path: '/admin/webhooks', labelKey: 'nav.webhooks', testid: 'nav-webhooks', icon: LinkSimple },
       { path: '/admin/status', labelKey: 'nav.status', testid: 'nav-status', icon: Gauge },

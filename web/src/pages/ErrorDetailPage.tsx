@@ -3,53 +3,28 @@
 // switcher. Admin surface: route /admin/errors/:errorCode, API
 // /api/v1/admin/errors/{error_code}.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useApi } from '../surface';
 import { useOrg } from '../org';
 import { useI18n } from '../i18n';
 import { BackLink, ErrorBanner } from '../components';
+import OpsRangeControls from '../components/OpsRangeControls';
 import ErrorChart, { type ErrorMetric } from '../components/ErrorChart';
 import ErrorCards from '../components/ErrorCards';
+import { useOpsRange } from '../ops';
 import { type GetErrorAnalysisResponse } from '../api';
-
-const RANGE_PRESETS = [
-  { id: '24h', labelKey: 'errors.range24h', hours: 24 },
-  { id: '7d', labelKey: 'errors.range7d', hours: 7 * 24 },
-  { id: '30d', labelKey: 'errors.range30d', hours: 30 * 24 },
-  { id: 'custom', labelKey: 'errors.customRange', hours: 0 },
-];
-
-function rangeFor(preset: string, customSince: string, customUntil: string): { since: number; until: number } {
-  const now = Math.floor(Date.now() / 1000);
-  if (preset === 'custom') {
-    const until = customUntil ? Math.floor(new Date(customUntil).getTime() / 1000) : now;
-    const since = customSince
-      ? Math.floor(new Date(customSince).getTime() / 1000)
-      : until - 24 * 3600;
-    return { since, until };
-  }
-  const hours = RANGE_PRESETS.find((p) => p.id === preset)?.hours || 24;
-  return { since: now - hours * 3600, until: now };
-}
 
 export default function ErrorDetailPage() {
   const api = useApi();
   const { orgId } = useOrg();
   const { t } = useI18n();
   const errorCode = window.location.pathname.split('/').pop() || '';
-  const [preset, setPreset] = useState('24h');
-  const [customSince, setCustomSince] = useState('');
-  const [customUntil, setCustomUntil] = useState('');
+  const { preset, since, until, range, setPreset, setCustom } = useOpsRange();
   const [metric, setMetric] = useState<ErrorMetric>('errorCount');
   const [data, setData] = useState<GetErrorAnalysisResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notFound, setNotFound] = useState(false);
-
-  const range = useMemo(
-    () => rangeFor(preset, customSince, customUntil),
-    [preset, customSince, customUntil],
-  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -121,34 +96,16 @@ export default function ErrorDetailPage() {
         </div>
       )}
 
-      <div className="toolbar" style={{ marginBottom: 14 }} data-testid="error-detail-filter-range">
-        {RANGE_PRESETS.map((p) => (
-          <button
-            key={p.id}
-            className={preset === p.id ? '' : 'secondary'}
-            data-testid={`error-detail-range-${p.id}`}
-            onClick={() => setPreset(p.id)}
-          >
-            {t(p.labelKey)}
-          </button>
-        ))}
-        {preset === 'custom' && (
-          <>
-            <input
-              type="datetime-local"
-              data-testid="error-detail-custom-since"
-              value={customSince}
-              onChange={(e) => setCustomSince(e.target.value)}
-            />
-            <input
-              type="datetime-local"
-              data-testid="error-detail-custom-until"
-              value={customUntil}
-              onChange={(e) => setCustomUntil(e.target.value)}
-            />
-          </>
-        )}
-      </div>
+      <OpsRangeControls
+        preset={preset}
+        since={since}
+        until={until}
+        labelPrefix="errors"
+        testIdPrefix="error-detail"
+        testId="error-detail-filter-range"
+        onPreset={setPreset}
+        onCustom={setCustom}
+      />
 
       {cards && <ErrorCards cards={cards} />}
 

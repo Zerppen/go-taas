@@ -814,6 +814,9 @@ export interface ObservabilityCard {
   errorCount: string;
   avgLatencyMs: string;
   p95LatencyMs: string;
+  p99LatencyMs: string;
+  ttftP50Ms: string;
+  ttftP95Ms: string;
   outputTokensPerSec: string;
   inputTokensPerSec: string;
   dataThrough: string;
@@ -826,6 +829,7 @@ export interface ModelObservabilityRow {
   errorCount: string;
   avgLatencyMs: string;
   p95LatencyMs: string;
+  p99LatencyMs: string;
   outputTokensPerSec: string;
   dataThrough: string;
 }
@@ -836,6 +840,7 @@ export interface ObservabilitySeriesPoint {
   errorCount: string;
   avgLatencyMs: string;
   p95LatencyMs: string;
+  p99LatencyMs: string;
   outputTokensPerSec: string;
   inputTokensPerSec: string;
 }
@@ -847,6 +852,7 @@ export interface ObservabilityKeyRow {
   errorCount: string;
   avgLatencyMs: string;
   p95LatencyMs: string;
+  p99LatencyMs: string;
   outputTokensPerSec: string;
 }
 
@@ -1183,6 +1189,25 @@ export interface ListRequestLogsResponse {
   response: { code: number; message: string };
   requestLogs: RequestLog[];
   pageMeta?: PageMeta;
+}
+
+/**
+ * requestLogStatusParam maps the console's URL-friendly status value to the
+ * proto enum name the gateway accepts in ListRequestLogsRequest.status.
+ * The wire field is an enum, so "status=error" is rejected; the selector
+ * keeps human-readable values while the request carries the enum identity.
+ */
+export function requestLogStatusParam(status: string | null | undefined): string {
+  switch ((status || '').trim().toLowerCase()) {
+    case 'success':
+      return 'REQUEST_LOG_STATUS_SUCCESS';
+    case 'error':
+      return 'REQUEST_LOG_STATUS_ERROR';
+    case 'streaming':
+      return 'REQUEST_LOG_STATUS_STREAMING';
+    default:
+      return '';
+  }
 }
 
 // ---- playground (feature #12) ----
