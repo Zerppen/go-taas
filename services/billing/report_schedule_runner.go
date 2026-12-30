@@ -51,7 +51,11 @@ func (r *ScheduleRunner) RunOnce(ctx context.Context) error {
 	}
 	now := time.Now().UTC()
 	for _, sc := range schedules {
-		since, until := materializeRelativeRange(sc.RelativeRange, now)
+		location, err := time.LoadLocation(sc.Timezone)
+		if err != nil || sc.Timezone == "" {
+			location = time.UTC
+		}
+		since, until := materializeRelativeRange(sc.RelativeRange, now, location)
 		report := &Report{
 			OrganizationID: sc.OrganizationID,
 			Name:           sc.Name,
@@ -75,8 +79,10 @@ func (r *ScheduleRunner) RunOnce(ctx context.Context) error {
 }
 
 // materializeRelativeRange converts a relative range into a since/until
-// pair (unix seconds) relative to now.
-func materializeRelativeRange(relativeRange string, now time.Time) (int64, int64) {
+// pair (unix seconds) relative to now. The previous calendar month is
+// computed in the schedule timezone so month boundaries follow the local
+// calendar rather than UTC.
+func materializeRelativeRange(relativeRange string, now time.Time, location *time.Location) (int64, int64) {
 	until := now.Unix()
 	switch relativeRange {
 	case RelativeRangeLast7Days:
@@ -85,9 +91,10 @@ func materializeRelativeRange(relativeRange string, now time.Time) (int64, int64
 		return until - 30*24*3600, until
 	case RelativeRangeLastMonth:
 		// The previous calendar month.
-		firstOfThisMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
+		local := now.In(location)
+		firstOfThisMonth := time.Date(local.Year(), local.Month(), 1, 0, 0, 0, 0, location)
 		lastMonthEnd := firstOfThisMonth.Add(-time.Second)
-		firstOfLastMonth := time.Date(lastMonthEnd.Year(), lastMonthEnd.Month(), 1, 0, 0, 0, 0, now.Location())
+		firstOfLastMonth := time.Date(lastMonthEnd.Year(), lastMonthEnd.Month(), 1, 0, 0, 0, 0, location)
 		return firstOfLastMonth.Unix(), lastMonthEnd.Unix()
 	}
 	return until - 7*24*3600, until

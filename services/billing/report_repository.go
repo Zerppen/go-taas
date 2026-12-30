@@ -225,15 +225,66 @@ func (r *ReportRepository) ListScheduleRuns(ctx context.Context, scheduleID stri
 	return rows, total, nil
 }
 
-// DueSchedules returns the active schedules whose next run is due (v1:
-// all active schedules, since the schedule runner materializes each
-// relative range on every tick and the frequency is advisory).
+// DueSchedules returns the active schedules whose next run is due now.
 func (r *ReportRepository) DueSchedules(ctx context.Context) ([]*ReportSchedule, error) {
+	return r.DueSchedulesAt(ctx, time.Now().UTC())
+}
+
+// DueSchedulesAt returns active schedules whose next run is due at now.
+// A schedule that has never run is due immediately; afterwards the cadence
+// is evaluated in the schedule's IANA timezone (daily at local midnight,
+// weekly on Monday local midnight, monthly on the first local day of the
+// month).
+func (r *ReportRepository) DueSchedulesAt(ctx context.Context, now time.Time) ([]*ReportSchedule, error) {
 	var rows []*ReportSchedule
 	if err := r.DB(ctx).Where("status = ?", ScheduleStatusActive).Find(&rows).Error; err != nil {
 		return nil, apierrors.Wrap(apierrors.CodeInternal, err, "billing: due schedules lookup failed")
 	}
-	return rows, nil
+	due := rows[:0]
+	for _, row := range rows {
+		if scheduleDue(row, now) {
+			due = append(due, row)
+		}
+	}
+	return due, nil
+}
+
+// scheduleDue reports whether a schedule's next run is at or before now.
+func scheduleDue(sc *ReportSchedule, now time.Time) bool {
+	if sc.LastRunAt == nil {
+		return true
+	}
+	location, err := time.LoadLocation(sc.Timezone)
+	if err != nil || sc.Timezone == "" {
+		location = time.UTC
+	}
+	next := nextScheduleRun(sc.LastRunAt.In(location), sc.Frequency, location)
+	return !now.Before(next)
+}
+
+// nextScheduleRun computes the first cadence boundary strictly after the
+// previous run. The boundary is local midnight of the schedule timezone:
+// daily advances one day, weekly advances to the next Monday, and monthly
+// advances to the first day of the following month. AddDate keeps the
+// local wall-clock midnight across DST changes.
+func nextScheduleRun(last time.Time, frequency string, location *time.Location) time.Time {
+	local := last.In(location)
+	day := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, location)
+	switch frequency {
+	case ReportFrequencyDaily:
+		return day.AddDate(0, 0, 1)
+	case ReportFrequencyWeekly:
+		daysUntilMonday := (int(time.Monday) - int(local.Weekday()) + 7) % 7
+		if daysUntilMonday == 0 {
+			daysUntilMonday = 7
+		}
+		return day.AddDate(0, 0, daysUntilMonday)
+	case ReportFrequencyMonthly:
+		return time.Date(local.Year(), local.Month()+1, 1, 0, 0, 0, 0, location)
+	}
+	// Unknown legacy frequencies keep the pre-frequency behavior: due on
+	// every pass instead of never running.
+	return time.Time{}
 }
 
 // MarkScheduleRun updates a schedule's last_run_at after a run is

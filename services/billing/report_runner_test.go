@@ -113,6 +113,14 @@ func TestScheduleRunnerRunOnce(t *testing.T) {
 	updated, err := repo.FindScheduleByID(ctx, sched.ID)
 	require.NoError(t, err)
 	require.NotNil(t, updated.LastRunAt)
+
+	// The next tick before the next weekly boundary must not create a
+	// second run; this is the regression that made monthly schedules run
+	// every minute.
+	require.NoError(t, runner.RunOnce(ctx))
+	_, total, err = repo.ListScheduleRuns(ctx, sched.ID, 0, 20)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), total, "a schedule runs once per cadence, not every tick")
 }
 
 // Run returns when the context is cancelled (the ticker loop exits).
@@ -170,16 +178,16 @@ func TestMaterializeRelativeRange(t *testing.T) {
 	until := now.Unix()
 
 	// last_7_days.
-	since, u := materializeRelativeRange(RelativeRangeLast7Days, now)
+	since, u := materializeRelativeRange(RelativeRangeLast7Days, now, time.UTC)
 	assert.Equal(t, until-7*24*3600, since)
 	assert.Equal(t, until, u)
 
 	// last_30_days.
-	since, _ = materializeRelativeRange(RelativeRangeLast30Days, now)
+	since, _ = materializeRelativeRange(RelativeRangeLast30Days, now, time.UTC)
 	assert.Equal(t, until-30*24*3600, since)
 
 	// last_month: the previous calendar month (August 2026).
-	since, u = materializeRelativeRange(RelativeRangeLastMonth, now)
+	since, u = materializeRelativeRange(RelativeRangeLastMonth, now, time.UTC)
 	augStart := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC).Unix()
 	augEnd := time.Date(2026, 8, 31, 23, 59, 59, 0, time.UTC).Unix()
 	assert.Equal(t, augStart, since)
