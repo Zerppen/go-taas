@@ -91,6 +91,13 @@ message ObservabilityCard {
   // data_through is the start of the last complete bucket covered by
   // request logs (AD8); buckets past it are pending.
   int64 data_through = 7;
+  // p99_latency_ms is the nearest-rank p99 over the range's request
+  // latencies. It complements p95 for tail-latency SLOs.
+  int64 p99_latency_ms = 8;
+  // ttft_p50_ms / ttft_p95_ms are the time-to-first-token percentiles
+  // over the range's traces. They are 0 when no trace covers the range.
+  int64 ttft_p50_ms = 9;
+  int64 ttft_p95_ms = 10;
 }
 
 // ModelObservabilityRow is one model's aggregate in the fleet table.
@@ -104,6 +111,7 @@ message ModelObservabilityRow {
   int64 output_tokens_per_sec = 7;
   // data_through is the model's last complete bucket (AD8).
   int64 data_through = 8;
+  int64 p99_latency_ms = 9;
 }
 
 // ObservabilitySeriesPoint is one time bucket of the series.
@@ -117,6 +125,7 @@ message ObservabilitySeriesPoint {
   int64 p95_latency_ms = 5;
   int64 output_tokens_per_sec = 6;
   int64 input_tokens_per_sec = 7;
+  int64 p99_latency_ms = 8;
 }
 
 // ObservabilityKeyRow is one API key's aggregate in the per-key table.
@@ -128,6 +137,7 @@ message ObservabilityKeyRow {
   int64 avg_latency_ms = 5;
   int64 p95_latency_ms = 6;
   int64 output_tokens_per_sec = 7;
+  int64 p99_latency_ms = 8;
 }
 
 // ---- System health & status (feature #30) ----

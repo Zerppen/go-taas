@@ -1,8 +1,10 @@
 package billing
 
 import (
+	"encoding/csv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -36,6 +38,45 @@ func TestRenderCSV(t *testing.T) {
 	assert.Contains(t, lines[2], "model-b")
 	// Cost rendered as decimal.
 	assert.Contains(t, lines[1], "1.25")
+}
+
+// FR2.4/AD3/AD5: the bucket is rendered in the report timezone, only the
+// selected dimension's id/name columns are populated, and names flow
+// through from the aggregation row.
+func TestRenderCSVAppliesTimezoneAndDimensionColumns(t *testing.T) {
+	report := &Report{
+		Dimension:   ReportDimensionModel,
+		Granularity: ReportGranularityHourly,
+		Timezone:    "Asia/Shanghai",
+	}
+	rows := []ReportBucketRow{{
+		Bucket:         time.Date(2026, 12, 4, 7, 0, 0, 0, time.UTC).Unix(),
+		OrganizationID: "org-a", OrganizationName: "Org A",
+		APIKeyID: "key-1", APIKeyName: "Key One",
+		ModelID: "model-a", ModelName: "Model A",
+		RequestCount: 1, Currency: "USD",
+	}}
+	csvText, err := renderCSV(report, rows)
+	require.NoError(t, err)
+
+	// Strip the BOM before parsing and assert by column name.
+	reader := csv.NewReader(strings.NewReader(strings.TrimPrefix(csvText, "\xEF\xBB\xBF")))
+	records, err := reader.ReadAll()
+	require.NoError(t, err)
+	require.Len(t, records, 2)
+	col := make(map[string]int, len(records[0]))
+	for i, name := range records[0] {
+		col[name] = i
+	}
+	row := records[1]
+	assert.Equal(t, "2026-12-04 15:00", row[col["bucket"]])
+	assert.Equal(t, "Asia/Shanghai", row[col["timezone"]])
+	assert.Equal(t, "model-a", row[col["model_id"]])
+	assert.Equal(t, "Model A", row[col["model_name"]])
+	assert.Empty(t, row[col["organization_id"]])
+	assert.Empty(t, row[col["organization_name"]])
+	assert.Empty(t, row[col["api_key_id"]])
+	assert.Empty(t, row[col["api_key_name"]])
 }
 
 // Section 10: the CSV-injection guard prefixes formula-leading cells.

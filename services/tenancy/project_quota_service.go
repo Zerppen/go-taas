@@ -17,7 +17,7 @@ const quotaMax = 1_000_000
 // org admin/owner.
 func (s *Service) GetProjectQuota(ctx context.Context, req *tenancyv1.GetProjectQuotaRequest) (*tenancyv1.GetProjectQuotaResponse, error) {
 	projectID := req.GetProjectId()
-	if err := s.requireProjectAdmin(ctx, projectID); err != nil {
+	if err := s.ensureProjectAdmin(ctx, projectID); err != nil {
 		return nil, err
 	}
 	repo, err := s.repository()
@@ -40,7 +40,7 @@ func (s *Service) GetProjectQuota(ctx context.Context, req *tenancyv1.GetProject
 // or org admin/owner. A nil field is left unchanged.
 func (s *Service) UpdateProjectQuota(ctx context.Context, req *tenancyv1.UpdateProjectQuotaRequest) (*tenancyv1.UpdateProjectQuotaResponse, error) {
 	projectID := req.GetProjectId()
-	if err := s.requireProjectAdmin(ctx, projectID); err != nil {
+	if err := s.ensureProjectAdmin(ctx, projectID); err != nil {
 		return nil, err
 	}
 	repo, err := s.repository()

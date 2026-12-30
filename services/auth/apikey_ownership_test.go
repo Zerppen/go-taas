@@ -52,8 +52,12 @@ type fakeQuotaResolver struct {
 }
 
 func (f *fakeQuotaResolver) EffectiveQuota(context.Context, string, string, string) (tenancy.EffectiveQuota, error) {
-	f.calls++
 	return f.quota, f.err
+}
+
+func (f *fakeQuotaResolver) ScopedQuota(context.Context, string, string, string) (tenancy.ScopedQuota, error) {
+	f.calls++
+	return tenancy.ScopedQuota{Organization: f.quota}, f.err
 }
 
 func TestKeyAccessManages(t *testing.T) {
@@ -193,18 +197,17 @@ func TestVerifyAPIKeyUsesEffectiveQuota(t *testing.T) {
 	assert.EqualValues(t, 1, resolver.calls)
 }
 
-func TestVerifyAPIKeyQuotaFailureDegrades(t *testing.T) {
+func TestVerifyAPIKeyQuotaFailureFailsClosed(t *testing.T) {
 	env := newTestService(t)
 	ctx := orgCtx("org-a")
 	created, err := env.svc.CreateAPIKey(ctx, &authv1.CreateAPIKeyRequest{Name: "k"})
 	require.NoError(t, err)
 
 	env.svc.SetQuotaResolver(&fakeQuotaResolver{err: assert.AnError})
-	resp, err := env.svc.VerifyAPIKey(context.Background(), &authv1.VerifyAPIKeyRequest{
+	_, err = env.svc.VerifyAPIKey(context.Background(), &authv1.VerifyAPIKeyRequest{
 		KeyDigest: KeyDigest(created.GetApiKey()),
 	})
-	require.NoError(t, err, "a quota read failure must not block inference")
-	assert.EqualValues(t, 0, resp.GetMaxConcurrentRequests(), "degrades to unlimited")
+	require.Error(t, err, "a quota read failure must not silently become unlimited")
 }
 
 func TestUpdateAPIKeyOwnershipTransfersWithinOrganization(t *testing.T) {
@@ -240,6 +243,28 @@ func TestUpdateAPIKeyOwnershipTransfersWithinOrganization(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, resp.GetKey().GetShared())
 	assert.Empty(t, resp.GetKey().GetOwnerUserId())
+}
+
+func TestValidateActiveAPIKeyAndModelScope(t *testing.T) {
+	env := newTestService(t)
+	ctx := orgCtx("org-a")
+	created, err := env.svc.CreateAPIKey(ctx, &authv1.CreateAPIKeyRequest{Name: "k"})
+	require.NoError(t, err)
+
+	require.NoError(t, env.svc.ValidateActiveAPIKey(ctx, "org-a", created.GetKeyId()))
+	require.Error(t, env.svc.ValidateActiveAPIKey(ctx, "org-b", created.GetKeyId()),
+		"another organization must not validate the key")
+	require.Error(t, env.svc.ValidateActiveAPIKey(ctx, "org-a", "missing"))
+
+	models, err := env.svc.APIKeyModels(ctx, created.GetKeyId())
+	require.NoError(t, err)
+	assert.Empty(t, models)
+	models, err = env.svc.APIKeyModels(ctx, "")
+	require.NoError(t, err)
+	assert.Nil(t, models)
+	models, err = env.svc.APIKeyModels(ctx, "missing")
+	require.NoError(t, err)
+	assert.Nil(t, models)
 }
 
 func TestListAPIKeysScopeFilters(t *testing.T) {

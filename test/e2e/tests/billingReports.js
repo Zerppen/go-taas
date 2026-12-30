@@ -166,7 +166,8 @@ module.exports = {
       body: {
         name: 'Monthly',
         dimension: 'REPORT_DIMENSION_MODEL',
-        granularity: 'REPORT_GRANULARITY_DAILY',
+        granularity: 'REPORT_GRANULARITY_HOURLY',
+        timezone: 'Asia/Shanghai',
         since: now - 7 * 24 * 3600,
         until: now
       }
@@ -206,6 +207,11 @@ module.exports = {
               browser.assert.ok(d.csv.indexOf('\uFEFF') === 0, 'AC3: CSV has UTF-8 BOM');
               browser.assert.ok(d.csv.indexOf('bucket') !== -1, 'AC3: CSV has header row');
               browser.assert.ok(d.csv.indexOf(MODEL_A) !== -1, 'AC3: CSV contains the model');
+              browser.assert.ok(d.csv.indexOf('e2e-billing-report-model') !== -1, 'AC3: CSV resolves the model name');
+              browser.assert.ok(d.csv.indexOf('Asia/Shanghai') !== -1, 'AC3: CSV carries the report timezone');
+              // The seed stores buckets at 00:00 UTC; in Asia/Shanghai the
+              // hourly row must display as 08:00.
+              browser.assert.ok(d.csv.indexOf(' 08:00') !== -1, 'AC3: CSV bucket is rendered in the report timezone');
             });
           } else if (attempts > 0) {
             browser.pause(3000);
@@ -477,6 +483,18 @@ module.exports = {
     // The generator runner (5s tick) marks the report ready; wait for the
     // download button to become enabled (not disabled).
     browser.waitForElementPresent('[data-testid^="report-download-"]:not([disabled])', 30000, 'AC8: download enabled when ready');
+
+    // View opens the detail drawer and refreshes the report via GetReport.
+    browser.getAttribute('[data-testid^="report-row-"]', 'data-testid', (result) => {
+      browser.globals.ac8ReportId = result.value.replace('report-row-', '');
+    });
+    browser.click(`[data-testid="report-actions-${browser.globals.ac8ReportId}"]`);
+    browser.click(`[data-testid="report-view-${browser.globals.ac8ReportId}"]`);
+    browser.waitForElementPresent('[data-testid="report-detail-dialog"]', 10000, 'AC8: detail dialog');
+    browser.assert.containsText('[data-testid="report-detail-name"]', 'E2E Report', 'AC8: detail name');
+    browser.waitForElementPresent('[data-testid="report-detail-timezone"]', 10000, 'AC8: detail body');
+    browser.click('[data-testid="report-detail-close"]');
+    browser.waitForElementNotPresent('[data-testid="report-detail-dialog"]', 10000, 'AC8: detail closed');
   },
 
   'AC9: empty states render for a fresh org': function (browser) {
@@ -517,6 +535,22 @@ module.exports = {
       const scheduleId = rowTestId.replace('schedule-row-', '');
       browser.globals.ac10ScheduleId = scheduleId;
     });
+
+    // Edit the schedule from its row action: the builder must hydrate the
+    // enum-backed radios and save through PATCH instead of creating a copy.
+    browser.click(`[data-testid="schedule-actions-${browser.globals.ac10ScheduleId}"]`);
+    browser.click(`[data-testid="schedule-edit-${browser.globals.ac10ScheduleId}"]`);
+    browser.waitForElementPresent('[data-testid="schedule-edit-hint"]', 10000, 'AC10: edit hint');
+    browser.clearValue('[data-testid="schedule-name"]');
+    browser.setValue('[data-testid="schedule-name"]', 'E2E Schedule Edited');
+    browser.click('[data-testid="schedule-frequency-daily"]');
+    browser.click('[data-testid="create-schedule"]');
+    browser.waitForElementNotPresent('[data-testid="schedule-edit-hint"]', 10000, 'AC10: schedule edit saved');
+    browser.assert.containsText(
+      `[data-testid="schedule-row-${browser.globals.ac10ScheduleId}"]`,
+      'E2E Schedule Edited',
+      'AC10: edited schedule name appears in row'
+    );
 
     // View runs opens the drawer (the schedule's actions live in its row
     // overflow menu).
@@ -595,10 +629,46 @@ module.exports = {
     browser.assert.not.elementPresent('[data-testid="report-org"]', 'AC11: no org dropdown');
     browser.waitForElementPresent('[data-testid="reports-table"]', 10000, 'AC11: reports table');
 
+    // View opens the detail drawer on the end-user surface too.
+    browser.click('[data-testid^="report-view-"]');
+    browser.waitForElementPresent('[data-testid="report-detail-dialog"]', 10000, 'AC11: detail dialog');
+    browser.assert.containsText('[data-testid="report-detail-name"]', 'AC11 report', 'AC11: detail name');
+    browser.click('[data-testid="report-detail-close"]');
+    browser.waitForElementNotPresent('[data-testid="report-detail-dialog"]', 10000, 'AC11: detail closed');
+
     // Switch to Schedules; no org dropdown there either.
     browser.click('[data-testid="schedules-tab"]');
     browser.waitForElementPresent('[data-testid="schedule-builder"]', 10000, 'AC11: schedule builder');
     browser.assert.not.elementPresent('[data-testid="schedule-org"]', 'AC11: no schedule org dropdown');
+
+    // Editing a tenant schedule hydrates the enum radios and saves by PATCH.
+    browser.setValue('[data-testid="schedule-name"]', 'AC11 Schedule');
+    browser.click('[data-testid="create-schedule"]');
+    browser.waitForElementPresent('[data-testid^="schedule-row-"]', 15000, 'AC11: schedule row appears');
+    browser.getAttribute('[data-testid^="schedule-row-"]', 'data-testid', (result) => {
+      browser.globals.ac11ScheduleId = result.value.replace('schedule-row-', '');
+    });
+    browser.click(`[data-testid="schedule-actions-${browser.globals.ac11ScheduleId}"]`);
+    browser.click(`[data-testid="schedule-edit-${browser.globals.ac11ScheduleId}"]`);
+    browser.waitForElementPresent('[data-testid="schedule-edit-hint"]', 10000, 'AC11: edit hint');
+    browser.clearValue('[data-testid="schedule-name"]');
+    browser.setValue('[data-testid="schedule-name"]', 'AC11 Schedule Edited');
+    browser.click('[data-testid="create-schedule"]');
+    browser.waitForElementNotPresent('[data-testid="schedule-edit-hint"]', 10000, 'AC11: schedule edit saved');
+    browser.assert.containsText(
+      `[data-testid="schedule-row-${browser.globals.ac11ScheduleId}"]`,
+      'AC11 Schedule Edited',
+      'AC11: edited schedule name appears in row'
+    );
+    browser.click(`[data-testid="schedule-actions-${browser.globals.ac11ScheduleId}"]`);
+    browser.click('[data-testid^="schedule-delete-"]');
+    browser.waitForElementPresent('[data-testid="delete-schedule-dialog"]', 10000, 'AC11: delete dialog');
+    browser.click('[data-testid="confirm-delete-schedule"]');
+    browser.waitForElementNotPresent(
+      `[data-testid="schedule-row-${browser.globals.ac11ScheduleId}"]`,
+      15000,
+      'AC11: schedule removed'
+    );
   },
 
   // ---- Console pages: permission denied (AC14) ----

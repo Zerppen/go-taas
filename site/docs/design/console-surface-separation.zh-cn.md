@@ -54,8 +54,8 @@ go-taas 目前只有**一个** Web 控制台。`web/src/App.tsx` 把所有路由
 | D8 | **每个页面的 API 调用可按前缀审计。** 用户页面不得包含 `/api/v1/admin/` 字符串，管理页面不得包含 `/api/v1/*` 字符串 | 这条检查让分离可以被测试强制，而不是靠评审 |
 | D9 | **用户控制台的主页是 `/usage`**，`/` 重定向到那里 | 租户最关心的问题是自己的调用花了多少钱、是否还在流动；该页上的余额/配额挂件同时回答了「我的智能体为什么停了」 |
 | D10 | **管理控制台的主页仍是 `/admin/models`**，`/admin` 重定向到那里 | 与拆分前行为一致 —— 运维的第一件事是模型目录 |
-| D11 | **三个页面离开管理导航**（API Key、请求日志、Playground —— 它们是租户自助能力），管理控制台不新增任何导航项；用量与计费账户在两个面都保留，而按组织维度的账单页从平台治理面隐藏 | 一个页面一个面：同时服务两类受众的能力就做成两个页面（面规则）；用量、计费账户与定价属运维关注点，而账单归属单一组织，因此平台隐藏该入口，由组织控制台保留 |
-| D12 | **被迁移的页面保留旧管理 URL 作为客户端重定向**（`/admin/api-keys` → `/api-keys`、`/admin/request-logs` → `/request-logs`、`/admin/playground` → `/playground`）。重定向不传递任何令牌 | 书签、运维手册与既有 e2e 套件继续可用；又因为目标页面强制自己的 realm，重定向永远不可能把凭证搬过面 |
+| D11 | **API Key 与 Playground 离开管理导航**（它们是租户自助能力）；请求日志保留租户自助页面 `/request-logs`，同时新增管理员排查页面 `/admin/request-logs`，用于跨组织排查（model-observability D12）。用量、计费账户与账单在两个面都保留为组织维度变体；管理侧账单页在计费导航分类中对平台管理员可见（带组织列与过滤器），组织控制台则保留自己的账单页 | 一个页面一个面：同时服务两类受众的能力就做成两个页面（面规则）；请求日志现在有租户自助与运维排查两类受众，因此做成两个页面；用量、计费账户与定价属运维关注点，账单也可跨组织查看，因此管理侧变体保持可见，而组织控制台保留租户作用域的页面 |
+| D12 | **被迁移的页面保留旧管理 URL 作为客户端重定向**（`/admin/api-keys` → `/api-keys`、`/admin/playground` → `/playground`）。重定向不传递任何令牌。`/admin/request-logs` 不是迁移页面的重定向：它是 model-observability D12 定义的管理员排查页 | 书签、运维手册与既有 e2e 套件继续可用；又因为目标页面强制自己的 realm，重定向永远不可能把凭证搬过面 |
 | D13 | **API Key 不引入新的角色门。** 写操作不按角色禁用，因为今天根本不存在 Key 级别的角色规则（特性 #10 只对成员与邀请 API 设门） | 一条 API 并不强制的纯前端角色门是虚假安全。本设计规定的权限拒绝状态都是后端真实会产出的：10036（角色）、10105（模型未授权）、10017（组织已禁用）、10005（组织不存在）、10038/10027（realm/会话）。Key 管理的角色门记录为待定问题 |
 | D14 | **用户控制台的 Playground 以模型为维度** —— 租户选择*模型*，永远看不到推理服务：`POST /api/v1/models/{model_id}:playground`（新增）。运维侧以服务为维度的 Playground 保留在管理前缀上，但不再有控制台页面 | 推理服务属于运维内部的编排产物（副本数、镜像、卡型）。租户是通过 OpenAI 兼容端点消费模型的，因此租户 Playground 必须建模同一个契约 |
 | D15 | **用户前缀绑定不是简单的改前缀** —— 用户面的模型列表是**掩码投影**（不含 `weight_path`，不含镜像或服务标识） | 把一个携带运维字段的响应改个前缀，等于一边宣称面分离、一边泄漏集群内部结构 |
@@ -75,7 +75,7 @@ go-taas 目前只有**一个** Web 控制台。`web/src/App.tsx` 把所有路由
 | **租户开发者**（用智能体消费模型） | 用户 | 在 `/login` 登录 → 在 `/api-keys` 创建 API Key 并复制一次性密钥 → 在 `/playground` 用自己的 Key 试模型 → 在 `/usage` 观察 token 与成本 → 在 `/request-logs` 排查失败调用 |
 | **租户计费负责人**（为用量付费） | 用户 | 登录 → `/usage` 显示预付费余额或后付费已用额度与配额 → `/billing` 显示本月账单及其扣费明细 |
 | **租户管理员**（加人、管理项目） | 管理 | 在 `/admin/login` 登录 → `/admin/members` 与 `/admin/invitations` 管理人员 → `/admin/organizations` 与 `/admin/projects` 管理资源。模型、镜像与推理服务是平台资产：为组织授予模型、维护镜像目录与部署服务都只属于平台管理员 |
-| **平台运维** | 管理 | 目录与部署（`/admin/models`、`/admin/images`、`/admin/inference-services`）→ 联邦（`/admin/sso`、`/admin/identity-bindings`）→ 钱（`/admin/pricing`、`/admin/billing/accounts`）→ 组织维度用量 `/admin/usage` |
+| **平台运维** | 管理 | 目录与部署（`/admin/models`、`/admin/images`、`/admin/inference-services`）→ 联邦（`/admin/sso`、`/admin/identity-bindings`）→ 钱（`/admin/pricing`、`/admin/billing/accounts`、`/admin/billing`）→ 组织维度用量 `/admin/usage` |
 | **智能体 / SDK** | 两者皆非 | 用 API Key 调用推理端点，不触碰任何控制面页面。它产生两个控制台都展示的用量、日志与成本 |
 | **支持工程师** | 用户 | 通过请租户自读 `/request-logs` 与 `/usage` 来复现租户视角 —— 这正是这两个页面属于租户面的原因 |
 
@@ -108,7 +108,7 @@ go-taas 目前只有**一个** Web 控制台。`web/src/App.tsx` 把所有路由
 - **FR1.1** 路由表包含两棵互不重叠的树：用户路由位于 `/`、`/login`、`/usage`、`/api-keys`、`/request-logs`、`/playground`、`/billing`；管理路由位于 `/admin` 与 `/admin/*`，与第 6 节完全一致。`/` 重定向到 `/usage`（D9），`/admin` 重定向到 `/admin/models`（D10）。
 - **FR1.2** 用户路由在 `UserShell` 内渲染，管理路由在 `AdminShell` 内渲染（D2）。外壳各自持有导航数组、组织选择器与退出控件；页面不得在外壳之外渲染。
 - **FR1.3** `UserShell` 导航恰好包含：用量（`/usage`）、API Key（`/api-keys`）、请求日志（`/request-logs`）、API Playground（`/playground`）、账单（`/billing`）—— 五项，且不含任何 `/admin` 链接（D2、AC4）。
-- **FR1.4** `AdminShell` 导航恰好包含：组织、项目、成员、邀请、SSO Providers、身份绑定、模型、推理服务、镜像、用量、账单、账户 —— 十三项。API Key、请求日志、Playground 被**移除**（D11）。
+- **FR1.4** `AdminShell` 导航包含组织、模型、推理、镜像、用量、账单与账户等既有目的地，以及 model-observability 中的观测排查入口。API Key 与 Playground 被**移除**（D11）；请求日志是 `/admin/request-logs` 的管理员排查页（D12）。
 
 ### FR2 — 会话、realm 与隔离
 
@@ -155,7 +155,7 @@ go-taas 目前只有**一个** Web 控制台。`web/src/App.tsx` 把所有路由
 | --- | --- | --- | --- | --- | --- |
 | 1 | `AccountsPage` | **管理** | `/admin/billing/accounts` | `/api/v1/admin/billing/*` | 计费账户（预付费/配额模式、消费上限、充值、退款、交易流水）是面向全部租户的资金操作。自助支付属于特性 #14，因此充值是运维动作 |
 | 2 | `ApiKeysPage` | **用户** | `/api-keys` | `/api/v1/auth/api-keys*` | Key 是租户自己给智能体用的凭证。运维不代租户签发密钥。运维依然可在 `/admin/organizations` 看到按组织的 Key **数量** |
-| 3 | `BillsPage` | **两者**（两个页面） | 用户 `/billing`，管理 `/admin/billing` | 用户 `/api/v1/billing/*`，管理 `/api/v1/admin/billing/*` | 租户读自己的月账单与扣费明细。管理路由保留（组织列 + 过滤器，FR5.4），但平台治理面隐藏该入口：账单按组织维度，属于组织控制台 |
+| 3 | `BillsPage` | **两者**（两个页面） | 用户 `/billing`，管理 `/admin/billing` | 用户 `/api/v1/billing/*`，管理 `/api/v1/admin/billing/*` | 租户读自己的月账单与扣费明细。管理侧变体在计费导航分类中对平台管理员可见，并带组织列与过滤器（FR5.4），使运维能跨组织检查账单 |
 | 4 | `IdentityBindingsPage` | **管理** | `/admin/identity-bindings` | `/api/v1/admin/auth/identity-bindings*` | 预先把外部身份绑定到平台账号属于联邦管理 |
 | 5 | `ImageDetailPage` | **管理** | `/admin/images/:id` | `/api/v1/admin/images/*` | 仓库 digest、占用中的服务与节点级预拉取结果都是集群运维 |
 | 6 | `ImagesPage` | **管理** | `/admin/images` | `/api/v1/admin/images*` | 推理镜像仓库与预拉取映射 —— 哪个二进制跑在哪个节点由运维决定 |
@@ -169,13 +169,13 @@ go-taas 目前只有**一个** Web 控制台。`web/src/App.tsx` 把所有路由
 | 14 | `PlaygroundPage` | **用户** | `/playground` | `/api/v1/models`、`/api/v1/auth/api-keys`、`/api/v1/models/{model_id}:playground` | 集成之前用自己的 Key 试模型是租户的工作流。租户选择模型，永远不选择服务（D14） |
 | 15 | `PricingPage` | **管理** | `/admin/pricing` | `/api/v1/admin/billing/prices` | 价格矩阵、阶梯与生效日期属于商务策略 |
 | 16 | `ProjectsPage` | **管理** | `/admin/projects` | `/api/v1/admin/tenancy/projects*` | 项目是运维在组织内的隔离单元 |
-| 17 | `RequestLogsPage` | **用户** | `/request-logs` | `/api/v1/metering/request-logs` | 租户用自己的 Key 排查自己的失败或慢调用。面向运维的请求日志视图刻意不在本特性范围内（见待定问题） |
+| 17 | `RequestLogsPage` | **用户** | `/request-logs` | `/api/v1/metering/request-logs` | 租户用自己的 Key 排查自己的失败或慢调用；面向运维的排查视图由 model-observability D12 单独提供于 `/admin/request-logs` |
 | 18 | `SSOProvidersPage` | **管理** | `/admin/sso` | `/api/v1/admin/auth/sso/providers*` | IdP 配置携带密钥、issuer 与默认组织策略 —— 纯运维字段 |
 | 19 | `ServiceDetailPage` | **管理** | `/admin/inference-services/:id` | `/api/v1/admin/inference-services/{service_id}` | 服务内部（镜像、副本、端点）属于编排 |
 | 20 | `UsagePage` | **两者**（两个页面） | 用户 `/usage`，管理 `/admin/usage` | 用户 `/api/v1/metering/*` + `/api/v1/billing/balance`，管理 `/api/v1/admin/metering/*` + `/api/v1/admin/billing/balance` | 租户关注自己的花费与余额/配额；运维关注跨组织的用量（组织过滤器与 `organization` group-by，FR5.4） |
 | 21 | `NotFoundPage` | **外壳级**（自身无面） | 任意未匹配路径 | **无**（不发起任何 API 调用） | 唯一没有面的页面：它在拥有该前缀的外壳内渲染（D17），因此用户永远看不到管理侧外壳。它是「一个页面一个面」的唯一、已记录的例外 |
 
-**运维关注点 → 管理控制台**：组织、项目、成员、邀请、SSO Providers、身份绑定、定价、镜像仓库、模型目录、推理服务编排与计费账户。账单按组织维度，因此平台治理面隐藏账单入口；路由保留给组织控制台。
+**运维关注点 → 管理控制台**：组织、项目、成员、邀请、SSO Providers、身份绑定、定价、镜像仓库、模型目录、推理服务编排、计费账户与账单。管理侧账单页在计费导航分类中保持可见，并带组织列与过滤器；组织控制台保留自己的账单页。
 
 **租户自助关注点 → 用户控制台**：自己的 API Key、自己的用量、自己的请求日志、Playground、自己的账单、自己的余额/配额快照。
 
@@ -381,7 +381,7 @@ sequenceDiagram
 ## 9. 管理控制台变更
 
 - **路由**：除三个被迁移页面外不变，被迁移页面保留重定向（第 10 节）。`/admin` 仍重定向到 `/admin/models`（D10）。
-- **导航**：十三项（FR1.4）。**移除**：API Key、请求日志、Playground —— 管理控制台不再暴露租户的凭证或租户自身的流量；需要查看某个 Key 的运维应使用 API，或请租户查看 `/request-logs`。**保留并原地升级**：用量与账单作为组织维度变体（见下表）。本特性**不新增**任何导航项。
+- **导航**：见 FR1.4。**移除**：API Key、Playground —— 管理控制台不再暴露租户的凭证或租户的 Playground；需要查看某个 Key 的运维应使用 API，或请租户查看 `/request-logs`。请求日志以管理员排查页 `/admin/request-logs` 保留（D12）。**保留并原地升级**：用量与账单作为组织维度变体（见下表）。
 - **登录**：`/admin/login` 渲染与 `/login` 相同的卡片，但文案为管理侧（「平台与组织管理。」），且只调用管理前缀：`GET /api/v1/admin/auth/sso/providers`（既有）、`GET /api/v1/admin/auth/sso/{provider_id}/authorize, callback`（新增）、`GET /api/v1/admin/auth/session`（新增）、`POST /api/v1/admin/auth/logout`（新增）。LDAP 内联表单在此同样取代 `window.prompt`（FR3.2）。
 - **守卫**：`AdminShell` 校验 `go-taas.admin.session-token`（FR4.1–FR4.3）；过渡提示为 `admin-console-transitional-banner`。
 - **组织上下文**：侧边栏组织选择器保留其职责（组织范围管理页面的工作组织），但改为读写 `go-taas.admin.org-id`，并从管理会话的可访问组织列出（过渡模式下回落到 tenancy 列表，与今天一致）。
@@ -404,7 +404,7 @@ sequenceDiagram
 | `/admin` | 重定向到 `/admin/models` | 不变 |
 | `/admin/login` | 管理 realm 登录 | 同一 URL，会话 realm 为 `admin`，LDAP 表单取代 `window.prompt` |
 | `/admin/api-keys` | 重定向到 `/api-keys` | 书签/运维手册兼容（D12） |
-| `/admin/request-logs` | 重定向到 `/request-logs` | 同上 |
+| `/admin/request-logs` | 管理员排查页面 | 由 model-observability D12 重新引入；租户页面仍为 `/request-logs` |
 | `/admin/playground` | 重定向到 `/playground` | 同上；该页现在以模型为维度（D14） |
 | `/admin/usage`、`/admin/billing`、`/admin/billing/accounts` | 路径不变，用量/账单升级为组织维度变体 | 管理导航保留三者 |
 | 其它全部 `/admin/...` | 不变 | 组织、项目、成员、邀请、SSO、身份绑定、模型、镜像、服务、定价 |
@@ -505,8 +505,8 @@ sequenceDiagram
 | # | 标准 | 验证方式 |
 | --- | --- | --- |
 | AC1 | **两个入口点** —— 给定无会话浏览器，当打开 `/`，则落在 `UserShell` 内的 `/usage`（路径不含 `/admin`）；当打开 `/admin`，则落在 `AdminShell` 内的 `/admin/models` | E2E |
-| AC2 | **外壳与导航清单** —— 给定各面，当渲染时，则 `UserShell` 恰好显示五个 `user-nav-*` 项（usage、api-keys、request-logs、playground、billing），`AdminShell` 恰好显示十三个 `nav-*` 项，且管理面不存在 `nav-api-keys`、`nav-request-logs`、`nav-playground` | E2E |
-| AC3 | **管理控制台失去租户页面** —— 给定管理控制台，当导航渲染时，则不出现指向 API Key、请求日志、Playground 页面的链接，且这些页面不在管理路由树中 | E2E |
+| AC2 | **外壳与导航清单** —— 给定各面，当渲染时，则 `UserShell` 恰好显示五个 `user-nav-*` 项（usage、api-keys、request-logs、playground、billing），管理面不存在 `nav-api-keys` 与 `nav-playground`；管理面的 `nav-request-logs` 打开管理员排查页（D12） | E2E |
+| AC3 | **管理控制台失去租户页面** —— 给定管理控制台，当导航渲染时，则不出现指向租户 API Key、Playground 页面的链接，且这些租户页面不在管理路由树中；`/admin/request-logs` 渲染独立的管理员排查页 | E2E |
 | AC4 | **用户控制台无法抵达管理面** —— 给定任一用户控制台页面，当检查 DOM 时，则没有任何锚点、按钮或表单目标解析为以 `/admin` 开头的路径（无例外 —— AC16 的重定向目标不是链接） | E2E |
 | AC5 | **前缀合规（运行时）** —— 给定在导航前已插桩 `window.fetch` 的用户页面，当用户遍历五个用户页面，则没有任何请求 URL 包含 `/api/v1/admin/`；同样的插桩在管理页面上不记录任何非 `/api/v1/admin/` 的 `/api/v1/` 请求 URL | E2E |
 | AC6 | **前缀合规（静态）** —— 给定仓库，当把 `grep -r "/api/v1/admin/" web/src` 限定到用户页面/外壳源码，则无结果；管理侧源码中不含任何非管理前缀的 `/api/v1/` 路由字符串 | static |
@@ -519,7 +519,7 @@ sequenceDiagram
 | AC13 | **LDAP 登录表单** —— 给定已启用 LDAP provider，当用户选中它，则渲染含 `ldap-username` 与 `ldap-password` 的内联表单，两字段非空前提交控件禁用，提交错误凭证显示「用户名或密码不正确。」，且不调用 `window.prompt`（用会令测试失败的 spy 替换 `window.prompt`） | E2E |
 | AC14 | **守卫带返回路径重定向** —— 给定用户面且服务端以 10027 拒绝的令牌，当打开 `/usage`，则浏览器落在 `/login?next=%2Fusage&reason=expired`，提示 `signin-notice` 说明过期，且只清除了 `go-taas.user.session-token`（若预置了管理令牌则保持原样） | E2E |
 | AC15 | **过渡期兼容** —— 给定无会话浏览器，当打开 `/usage` 与 `/api-keys`，则两者都渲染并显示 `user-console-transitional-banner`，并通过过渡头路径展示该组织的数据；旧管理 URL `/admin/api-keys` 重定向到 `/api-keys` 且仍渲染 `api-keys-table` 或 `api-keys-empty` | E2E |
-| AC16 | **迁移页面重定向** —— 给定浏览器，当打开 `/admin/api-keys`、`/admin/request-logs`、`/admin/playground`，则地址栏分别显示 `/api-keys`、`/request-logs`、`/playground`，页面在 `UserShell` 内渲染，且重定向不写入任何令牌 | E2E |
+| AC16 | **迁移页面重定向** —— 给定浏览器，当打开 `/admin/api-keys` 与 `/admin/playground`，则地址栏分别显示 `/api-keys` 与 `/playground`，页面在 `UserShell` 内渲染，且重定向不写入任何令牌 | E2E |
 | AC17 | **用户页面状态** —— 给定空组织的五个用户页面，当加载时，则加载片段先于空状态出现（`usage-empty`、`api-keys-empty`、`request-logs-empty`、`playground-no-models`/`playground-no-keys`、`bills-empty`）；当强制 API 失败，则 `ErrorBanner` 显示映射文案且「重试」可用 | E2E + FVT |
 | AC18 | **用户面 API Key 是会话范围的** —— 给定活动组织为 A 的用户 realm 会话，当以 `X-Organization-Id: B` 调用 `GET /api/v1/auth/api-keys`，则响应列出 A 的 Key（该头被忽略）；且经用户绑定为 A 创建的 Key，只能被管理绑定按 A 检索到 | FVT |
 | AC19 | **以模型为维度的 Playground 被计量并记录** —— 给定已授权且服务就绪的模型与有效 Key，当 Playground 通过 `POST /api/v1/models/{model_id}:playground` 发送提示词，则响应携带补全文本与 token 数，且该调用随后出现在同一组织与 Key 的 `GET /api/v1/metering/request-logs` 与用量看板中 | E2E + FVT |
@@ -534,7 +534,7 @@ sequenceDiagram
 - **FVT 中的会话**：`Service.CreateSessionForTest`（已为 FVT 导出）直接向 Redis 会话存储写入会话 —— 分别创建一个 `realm = user` 与一个 `realm = admin` 的会话，然后经真实网关断言 AC9/AC10/AC18/AC24。
 - **E2E 中的会话**：compose 栈不附带任何身份提供方，因此 Nightwatch 无法完成真实的 IdP 登录。E2E 因此覆盖隔离中**与会话无关**的那一半：存储键分离（AC7）、预置令牌的守卫重定向（AC8/AC14）、重定向与过渡模式（AC15/AC16）、前缀合规（AC5）与 UI 状态（AC2–AC4、AC17、AC21、AC22）。跨 realm 拒绝本身由 FVT 验证（AC9–AC11）。这一分工是刻意的：它让每条标准都能用现有基础设施验证。
 - **fetch 插桩**：在页面上下文里替换 `window.fetch`，通过路由做客户端导航（`history.pushState` 加一个 `popstate` 事件，控制台路由本就监听它）以避免重新加载页面，然后读取记录的 URL。`test/e2e/page-objects/api.js` 已经展示了在页面内执行代码的模式。
-- **受影响的套件**：`rateLimitsSpendLimits.js` 与 `requestLogsPlayground.js` 会访问 `/admin/api-keys`、`/admin/request-logs`、`/admin/playground`。它们经由重定向继续通过（AC23），其 API 层断言不受双绑定影响。把它们的 UI 导航改为正式用户路由是建议动作，但不是任何标准的必要条件。
+- **受影响的套件**：`rateLimitsSpendLimits.js` 会访问 `/admin/api-keys` 与 `/admin/playground`，经由重定向继续通过。`requestLogsPlayground.js` 使用正式用户路由 `/request-logs`，不受影响。其他套件可能仍访问 `/admin/api-keys` 或 `/admin/playground`，继续经由重定向通过（AC23）。
 - **新增套件**：`test/e2e/tests/consoleSurfaces.js`，tag 为 `console-surfaces`，脚本为 `test:console-surfaces`，覆盖 AC1–AC5、AC7、AC8、AC12–AC17、AC21–AC23。
 
 ## 16. 待定问题
@@ -547,5 +547,5 @@ sequenceDiagram
 | 退役租户自助 RPC 的弃用管理前缀绑定 | 待 `test/e2e`、FVT 与 CLI 迁到用户前缀后的后续行（D7） |
 | 为 API Key 管理引入角色门（viewer 只读） | 后续行：API 尚无 Key 级角色规则，纯前端门是虚假安全（D13） |
 | 面向租户的模型目录与价格页（特性 #2 与 #5 的用户面变体） | 未来行：租户目前从用量与账单了解价格；一个只读目录页是最自然的下一项租户能力 |
-| 面向运维的请求日志视图（用于支持） | 未来行：本特性刻意不放进管理导航，因为请求日志是租户自己的调试面，运维视图需要先有可审计的模拟登录（impersonation）方案 |
+| 面向运维的请求日志视图（用于支持） | 现已作为管理员排查页 `/admin/request-logs` 提供（model-observability D12）；可审计的模拟登录（impersonation）仍是后续事项 |
 | 为同时是运维的用户提供「切换到管理控制台」链接 | 保持不提供（D2、AC4）：两个面由入口点分离，而不是由切换器分离 |

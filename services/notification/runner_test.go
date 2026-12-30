@@ -2,6 +2,7 @@ package notification
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -109,10 +110,12 @@ func TestEventHelpers(t *testing.T) {
 	assert.Equal(t, SeverityWarning, severityForEvent("billing.spend_limit_breached"))
 	assert.Equal(t, SeverityInfo, severityForEvent("billing.invoice_created"))
 
-	assert.Equal(t, "/admin/inference-services", linkForEvent("deployment.status_changed"))
-	assert.Equal(t, "/admin/autoscaling", linkForEvent("autoscaling.scaled"))
-	assert.Equal(t, "/billing", linkForEvent("billing.balance_low"))
-	assert.Equal(t, "", linkForEvent("unknown.event"))
+	assert.Equal(t, "/admin/inference-services", linkForEvent("deployment.status_changed", nil))
+	assert.Equal(t, "/admin/inference-services/svc-1", linkForEvent("deployment.status_changed", json.RawMessage(`{"service_id":"svc-1"}`)))
+	assert.Equal(t, "/admin/autoscaling", linkForEvent("autoscaling.scaled", nil))
+	assert.Equal(t, "/admin/inference-services/svc-1", linkForEvent("autoscaling.scaled", json.RawMessage(`{"service_id":"svc-1"}`)))
+	assert.Equal(t, "/billing", linkForEvent("billing.balance_low", nil))
+	assert.Equal(t, "", linkForEvent("unknown.event", nil))
 }
 
 // metricValueForEvent extracts the metric from the payload.

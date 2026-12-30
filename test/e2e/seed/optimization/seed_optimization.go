@@ -38,6 +38,13 @@ func main() {
 	org := flag.String("org", "org-default", "organization that owns the data")
 	flag.Parse()
 
+	// Attribution for the project/user-scoped console views. The user id
+	// matches the seeded user-realm session; the project is owned by the
+	// same organization and administered by the seeded admin session.
+	projectID := "proj-opt-" + *org
+	userID := "22222222-2222-2222-2222-222222222222"
+	adminID := "11111111-1111-1111-1111-111111111111"
+
 	db, err := sql.Open("pgx", *dsn)
 	if err != nil {
 		log.Fatalf("open: %v", err)
@@ -47,7 +54,27 @@ func main() {
 		log.Fatalf("ping: %v", err)
 	}
 
-	// Three catalog models: model-a (expensive), model-b (cheap, the
+	// The project that scopes the project-console view.
+	if _, err := db.Exec(`
+		INSERT INTO projects (id, organization_id, display_name, description, state, created_at, updated_at)
+		VALUES ($1, $2, 'Optimization project', 'e2e optimization project', 'active', now(), now())
+		ON CONFLICT (id) DO UPDATE SET organization_id = $2, display_name = 'Optimization project', state = 'active'`, projectID, *org); err != nil {
+		log.Fatalf("seed project: %v", err)
+	}
+	if _, err := db.Exec(`
+		INSERT INTO project_members (project_id, user_id, role, joined_at, created_at, updated_at)
+		VALUES ($1, $2, 'admin', now(), now(), now())
+		ON CONFLICT (project_id, user_id) DO UPDATE SET role = 'admin'`, projectID, adminID); err != nil {
+		log.Fatalf("seed project admin: %v", err)
+	}
+	if _, err := db.Exec(`
+		INSERT INTO project_members (project_id, user_id, role, joined_at, created_at, updated_at)
+		VALUES ($1, $2, 'member', now(), now(), now())
+		ON CONFLICT (project_id, user_id) DO UPDATE SET role = 'member'`, projectID, userID); err != nil {
+		log.Fatalf("seed project member: %v", err)
+	}
+
+	// Three catalog models: model-a (expensive), model-b (cheap), model-c (mid-priced, the R1 runner-up).
 	// best R1 candidate), model-c (mid-priced, the R1 runner-up).
 	models := []struct {
 		id   string
@@ -100,10 +127,10 @@ func main() {
 	// requests; R4: 1M prompt tokens).
 	hour := now - 3600
 	if _, err := db.Exec(`
-		INSERT INTO charge_records (id, organization_id, api_key_id, model_id, accelerator_type, period_start, period_end, prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, request_count, amount, currency, price_id, tier_index, priced, month_to_date_tokens, charged_at)
-		VALUES (gen_random_uuid(), $1, 'key-1', $2, 'default', $3, $4, 10000000, 5000000, 0, 0, 1000, 5000, 'CNY', NULL, -1, true, 0, now())
-		ON CONFLICT (api_key_id, model_id, accelerator_type, period_start) DO UPDATE SET request_count = 1000, prompt_tokens = 10000000, completion_tokens = 5000000, amount = 5000`,
-		*org, models[0].id, hour, hour+3600); err != nil {
+		INSERT INTO charge_records (id, organization_id, api_key_id, owner_user_id, project_id, model_id, accelerator_type, period_start, period_end, prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, request_count, amount, currency, price_id, tier_index, priced, month_to_date_tokens, charged_at)
+		VALUES (gen_random_uuid(), $1, 'key-1', $2, $3, $4, 'default', $5, $6, 10000000, 5000000, 0, 0, 1000, 5000, 'CNY', NULL, -1, true, 0, now())
+		ON CONFLICT (api_key_id, model_id, accelerator_type, period_start) DO UPDATE SET request_count = 1000, prompt_tokens = 10000000, completion_tokens = 5000000, amount = 5000, owner_user_id = $2, project_id = $3`,
+		*org, userID, projectID, models[0].id, hour, hour+3600); err != nil {
 		log.Fatalf("seed charge: %v", err)
 	}
 

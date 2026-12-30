@@ -19,15 +19,15 @@ func TestRepositoryIngestRequestLogIdempotent(t *testing.T) {
 	ctx := context.Background()
 
 	log := &RequestLog{
-		RequestID:      "req-1",
-		OrganizationID: "org-1",
-		APIKeyID:       "key-1",
-		ModelID:        "model-a",
-		PromptTokens:   100,
+		RequestID:        "req-1",
+		OrganizationID:   "org-1",
+		APIKeyID:         "key-1",
+		ModelID:          "model-a",
+		PromptTokens:     100,
 		CompletionTokens: 50,
-		LatencyMs:      120,
-		Status:         "success",
-		CreatedAt:      time.Now().UTC(),
+		LatencyMs:        120,
+		Status:           "success",
+		CreatedAt:        time.Now().UTC(),
 	}
 	require.NoError(t, repo.IngestRequestLog(ctx, log))
 
@@ -92,6 +92,14 @@ func TestRepositoryListRequestLogs(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), total)
 	assert.Equal(t, "model-b", rows[0].ModelID)
+
+	// Filter by request id (deep link from a trace/error).
+	rows, total, err = repo.ListRequestLogs(ctx, RequestLogFilter{
+		OrganizationID: "org-1", RequestID: "req-b", Offset: 0, Limit: 20,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), total)
+	assert.Equal(t, "req-b", rows[0].RequestID)
 
 	// All rows for org-1.
 	rows, total, err = repo.ListRequestLogs(ctx, RequestLogFilter{

@@ -25,7 +25,7 @@
 | AD1 | **`GetUsageDashboard` 位于 `MeteringService`**（拥有凭证/usage_records），并**经共享数据库直接读取 `billing` 的 `charge_records`** — 无跨服务 RPC | 两个模块解析同一个 `server.Components` PostgreSQL 句柄（`s.components.DB().GormDB()`），因此直接 SQL 读取是既定模式；跨服务 RPC 会为只读聚合增加延迟、新的 gRPC 表面与耦合。设计文档「与 #5 建立的跨模块只读定价反向呼应」得到兑现：模块共享一个 PostgreSQL，并只读地读取彼此的只读表 |
 | AD2 | **聚合是对 `charge_records` LEFT JOIN `usage_records` 的 SQL `GROUP BY`**，按请求计算；`data_through` 是计费水位 | 单一数据源回答全部三种分组与两个指标族（D4）；对 `usage_records` 的对账把已结算但未计费的小时呈现为待结算而非静默缺失。既有 `idx_charge_records_org_period (organization_id, period_start)` 索引服务于组织范围的范围扫描 — **无需新索引** |
 | AD3 | **按请求成本在读取时计算，绝不存储在凭证上** — `estimated_cost_cents` 镜像 pricing 的 `computeAmount`（D2 公式），针对 `completed_at` 时的生效日期价格，带 `(model, default)` 回退 | 凭证保持不可变的审计原子（metering D1）；生效日期价格让固定费率重算精确，并在价格修正时回溯正确；在结算时存储成本会把凭证耦合到定价，并在价格修正时冻结错误值（D2） |
-| AD4 | **预估镜像已上线的 `computeAmount` 完全一致** — `prompt×in + completion×out + cached×cache`，÷ 1M，四舍五入到 2 位小数 — **该公式省略了推理 token** | 设计文档的 FR2.2 列出 `reasoning×out`，但已上线的 `services/billing/pricing.go` `computeAmount` 没有推理项。镜像已上线代码让按请求预估与实际计费记录逐字节一致；加入推理项会让预估与计费产生偏差 |
+| AD4 | **预估镜像已上线的 `computeAmount` 完全一致** — `(prompt−cached)×in + (completion+reasoning)×out + cached×cache`，÷ 1M，四舍五入到 2 位小数 — 且 `cached` 不超过 `prompt` | 已上线的 `services/billing/pricing.go` `computeAmount` 将 completion 与 reasoning 都按输出费率计费；镜像它让按请求预估与实际计费记录逐字节一致。其他位置展示的总 token 为 `prompt + completion + reasoning`，缓存是 prompt 的子集不重复相加 |
 | AD5 | **阶梯请求被标注为预估** — 当组织在 `(model, card)` 上的月至今量跨入某个阶梯时，按请求固定费率成本与实际计费产生偏差（阶梯费率存在于计费记录上）；控制台在所有位置把该列标注为「预估成本」 | 按请求的阶梯拆分至多是按比例分摊；诚实优于虚假精度（D3） |
 | AD6 | **`group_by` 在服务端**（`api_key` 默认 \| `model` \| `accelerator_type`）；**指标切换（成本 / token / 请求）在客户端**，因为每个分桶都携带全部三个指标 | 载荷保持单一分组宽度；切换感觉即时（D5） |
 | AD7 | **每日 UTC 分桶，范围内每天一个**（安静日为空），范围上限 **92 天**；校验复用 **10404** | 每日粒度匹配所有调研过的仪表盘，并让载荷 ≤ 92 个点；上限与代码复用让 metering 范围契约保持统一（D6） |
@@ -82,7 +82,7 @@ flowchart TD
 | | `cost_attribution.go` | `CostAttributor` — 按凭证预估成本：加速器解析（事件字段 → `service_id` 查找 → `default`）、`completed_at` 时的生效价格查找带 `(model, default)` 回退、`computeAmount` 镜像公式、按页批量缓存（FR2.4） |
 | | `metering_repository.go` | `ListVouchers`/`FindByID` 不变；服务层在页面取回后附加成本归因 |
 | | `service.go` | `ListVouchers`/`GetVoucher` 扩展为每页调用 `CostAttributor`；`summarizeVoucher` 新增两个增量字段 |
-| `services/billing` | `pricing.go` | **不变** — `computeAmount` 是 metering `CostAttributor` 镜像的公式（AD4）；无代码变更 |
+| `services/billing` | `pricing.go` | 本特性无代码变更 — 其 `computeAmount`（输入/缓存，加上按输出费率计的 completion **与 reasoning**）是 metering `CostAttributor` 镜像的公式（AD4） |
 | `web/src` | `pages/UsagePage.tsx` | 仪表盘升级：卡片行、内联 SVG 图表、指标切换、分组下拉、成本列、CSV 导出、余额/配额组件、待结算/未定价徽标 |
 | | `api.ts` | `GetUsageDashboard` 类型（`DashboardCard`、`DailyBucket`、`DashboardGroup`），`VoucherSummary` 新增 `estimatedCostCents`/`priced`，`GetBalance` 类型 |
 | | `components/` | 新增 `UsageChart.tsx`（内联 SVG 堆叠柱）与 `BalanceWidget.tsx`（复用 `GetBalance`） |

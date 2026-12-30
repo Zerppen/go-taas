@@ -19,13 +19,13 @@ import (
 // usage record commits (architecture Section 4.5.2). No amounts —
 // pricing is feature #5's contract (D6).
 type settlementEvent struct {
-	UsageRecordID    string `json:"usage_record_id"`
-	APIKeyID         string `json:"api_key_id"`
-	OrganizationID   string `json:"organization_id"`
+	UsageRecordID  string `json:"usage_record_id"`
+	APIKeyID       string `json:"api_key_id"`
+	OrganizationID string `json:"organization_id"`
 	// OwnerUserID and ProjectID carry the key's attribution snapshot to
 	// billing so a charge is attributed without a control-plane lookup.
-	OwnerUserID string `json:"owner_user_id"`
-	ProjectID   string `json:"project_id"`
+	OwnerUserID      string `json:"owner_user_id"`
+	ProjectID        string `json:"project_id"`
 	PeriodStart      int64  `json:"period_start"`
 	PeriodEnd        int64  `json:"period_end"`
 	PromptTokens     int64  `json:"prompt_tokens"`

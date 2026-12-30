@@ -18,6 +18,8 @@ import (
 	"context"
 	"strings"
 
+	"github.com/google/uuid"
+
 	authv1 "github.com/go-taas/go-taas/proto/taas/auth/v1"
 
 	apierrors "github.com/go-taas/go-taas/pkg/errors"
@@ -48,12 +50,11 @@ func (s *Service) VerifyGatewayKey(ctx context.Context, req *server.GatewayVerif
 		return rejectWith(apierrors.CodeAPIKeyInvalid), nil
 	}
 
-	// The request identity only exists on this path: the public
-	// VerifyAPIKey contract has no field for it. Attaching it lets the
-	// funds gate reserve this request's cost and lets metering release the
-	// reservation when the usage arrives.
-	ctx = WithFundsHint(ctx, req.RequestID, req.MaxTokens)
-	verdict, err := s.VerifyAPIKey(ctx, &authv1.VerifyAPIKeyRequest{
+	// The platform issues the identity used by admission, the funds hold and
+	// usage settlement. The caller-controlled id is only a correlation value:
+	// reusing it must not collapse two concurrency leases or two vouchers.
+	admissionID := uuid.NewString()
+	verdict, err := s.loadAPIKeyVerdict(ctx, &authv1.VerifyAPIKeyRequest{
 		KeyDigest: req.KeyDigest,
 		Model:     req.Model,
 		SourceIp:  req.SourceIP,
@@ -73,57 +74,110 @@ func (s *Service) VerifyGatewayKey(ctx context.Context, req *server.GatewayVerif
 			"code", code, "model", req.Model, "err", err)
 		return nil, err
 	}
+	// Size both the TPM reservation and the funds hold from the output the
+	// request may actually produce, which is the platform cap when the
+	// caller asked for more (or omitted the field entirely).
+	maxOutput := req.MaxTokens
+	if cap := verdict.MaxOutputTokensPerRequest; cap > 0 && (maxOutput <= 0 || maxOutput > cap) {
+		maxOutput = cap
+	}
+	// The request identity only exists on this path: the public
+	// VerifyAPIKey contract has no field for it. Attaching it lets the
+	// funds gate reserve this request's cost and lets metering release the
+	// reservation when the usage arrives.
+	ctx = WithFundsHint(ctx, admissionID, maxOutput)
 	// Admission: the cross-request budgets (concurrency, tokens per minute,
 	// prompt size) are enforced here in Redis, after the key and model checks
 	// and before the request is released to the engine. The funds gate may
 	// fail open by design (AD4); a quota cap may not, so a limiter error is
 	// returned as an error and the gateway fails closed.
 	admission := admissionRequest{
-		RequestID:    req.RequestID,
-		Organization: verdict.GetOrganizationId(),
-		Project:      verdict.GetProjectId(),
-		User:         verdict.GetOwnerUserId(),
-		Key:          verdict.GetKeyId(),
-		KeyTPM:       verdict.GetRateLimitTpm(),
+		RequestID:    admissionID,
+		Organization: verdict.OrganizationID,
+		Project:      verdict.ProjectID,
+		User:         verdict.OwnerUserID,
+		Key:          verdict.KeyID,
+		KeyTPM:       verdict.RateLimitTPM,
 		InputTokens:  req.InputTokens,
-		MaxOutput:    req.MaxTokens,
+		MaxOutput:    maxOutput,
+		Scopes:       verdict.ScopedLimits,
 		Limits: dataPlaneLimits{
-			MaxConcurrentRequests: verdict.GetMaxConcurrentRequests(),
-			MaxTokensPerMinute:    verdict.GetMaxTokensPerMinute(),
-			MaxInputTokens:        verdict.GetMaxInputTokens(),
+			MaxInputTokens: verdict.MaxInputTokens,
 		},
 	}
 	reserved := s.fundsGate != nil && s.fundsGate.ReservationActive()
+	admitted := false
 	if admission.desired() {
-		decision, err := s.adjudicate(ctx, admission)
-		if err != nil {
-			return nil, err
-		}
-		if !decision.Allowed {
+		if decision, denied := admission.inputDenied(); denied {
 			return &server.GatewayVerifyResponse{
 				Allowed: false,
 				Code:    int(decision.Code),
 				Message: decision.Message,
 			}, nil
 		}
+		if admission.needsRedis() {
+			decision, err := s.adjudicate(ctx, admission)
+			if err != nil {
+				return nil, err
+			}
+			if !decision.Allowed {
+				return &server.GatewayVerifyResponse{
+					Allowed:    false,
+					Code:       int(decision.Code),
+					Message:    decision.Message,
+					RetryAfter: decision.RetryAfter,
+				}, nil
+			}
+			admitted = true
+		}
 		// A reserved admission is per-request: tell the plugin so it does
 		// not answer the next request from its local cache (which would skip
 		// both the funds reservation and the quota lease).
 		reserved = true
 	}
+	// Funds gate. A denial is a caller-attributable verdict (402 at the
+	// gateway), while a billing failure is deliberately allowed through by
+	// checkInferenceFunds. It runs after admission so a quota-rejected
+	// request never takes (and leaks) a funds hold.
+	if err := s.checkInferenceFunds(ctx, verdict, req.Model); err != nil {
+		// The request will not run, so the admission lease and token
+		// reservation must be returned immediately instead of waiting for
+		// the lease TTL.
+		if admitted {
+			s.settleUsage(ctx, verdict.OrganizationID, admissionID, 0)
+		}
+		code := apierrors.CodeOf(err)
+		if isVerdictCode(code) {
+			return rejectWith(code), nil
+		}
+		logger.S().Warnw("auth: gateway funds check failed",
+			"code", code, "model", req.Model, "err", err)
+		return nil, err
+	}
 	return &server.GatewayVerifyResponse{
 		Allowed:                   true,
-		OrganizationID:            verdict.GetOrganizationId(),
-		KeyID:                     verdict.GetKeyId(),
-		Role:                      verdict.GetRole(),
-		RateLimitRPM:              verdict.GetRateLimitRpm(),
-		RateLimitTPM:              verdict.GetRateLimitTpm(),
-		MaxConcurrentRequests:     verdict.GetMaxConcurrentRequests(),
-		MaxOutputTokensPerRequest: verdict.GetMaxOutputTokensPerRequest(),
-		OwnerUserID:               verdict.GetOwnerUserId(),
-		ProjectID:                 verdict.GetProjectId(),
+		OrganizationID:            verdict.OrganizationID,
+		KeyID:                     verdict.KeyID,
+		Role:                      verdict.Role,
+		RateLimitRPM:              verdict.RateLimitRPM,
+		RateLimitTPM:              verdict.RateLimitTPM,
+		MaxConcurrentRequests:     verdict.MaxConcurrentRequests,
+		MaxOutputTokensPerRequest: verdict.MaxOutputTokensPerRequest,
+		OwnerUserID:               verdict.OwnerUserID,
+		ProjectID:                 verdict.ProjectID,
+		AdmissionID:               admissionIDForResponse(reserved, admissionID),
 		Reserve:                   reserved,
 	}, nil
+}
+
+// admissionIDForResponse only mints a per-request identity when the verdict
+// is not cacheable. A reusable verdict cannot carry a request id, or the next
+// request would reuse the previous request's lease and voucher.
+func admissionIDForResponse(reserved bool, admissionID string) string {
+	if !reserved {
+		return ""
+	}
+	return admissionID
 }
 
 // SettleGatewayUsage implements server.GatewayUsageSettler: the usage event
@@ -135,7 +189,7 @@ func (s *Service) SettleGatewayUsage(ctx context.Context, req *server.GatewayUsa
 		return nil
 	}
 	tokens := req.Usage.PromptTokens + req.Usage.CompletionTokens
-	s.settleUsage(ctx, req.RequestID, tokens)
+	s.settleUsage(ctx, req.OrganizationID, req.RequestID, tokens)
 	return nil
 }
 

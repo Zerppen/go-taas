@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useApi } from '../../surface';
 import { useOrg } from '../../org';
 import { useI18n } from '../../i18n';
-import { formatTime, type RequestLog } from '../../api';
+import { formatTime, requestLogStatusParam, type RequestLog } from '../../api';
 import { ErrorBanner } from '../../components';
 
 interface ListResponse {
@@ -37,7 +37,8 @@ export default function RequestLogsPage() {
       until: String(until),
       'page.limit': '100',
     });
-    if (status) params.set('status', status);
+    const statusParam = requestLogStatusParam(status);
+    if (statusParam) params.set('status', statusParam);
     if (keyId.trim()) params.set('api_key_id', keyId.trim());
     if (modelId.trim()) params.set('model_id', modelId.trim());
     try {

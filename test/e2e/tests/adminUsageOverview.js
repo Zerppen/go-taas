@@ -32,7 +32,7 @@ function seedUsage(browser, org, otherOrg) {
     `-v "${repoRoot}":/app`,
     '-w /app/test/e2e/seed/costanalytics',
     'golang:1.26-alpine',
-    `sh -c "go run seed_costanalytics.go -dsn 'postgres://taas:taas@postgres:5432/taas?sslmode=disable' -org '${org}' -model '${MODEL_A}' -other-org '${otherOrg}'"`
+    `sh -c "go run seed_costanalytics.go -dsn 'postgres://taas:taas@postgres:5432/taas?sslmode=disable' -org '${org}' -model '${MODEL_A}' -other-org '${otherOrg}' -extra-models 25"`
   ].join(' ');
   try {
     execSync(cmd, {stdio: 'pipe', timeout: 120000});
@@ -149,6 +149,22 @@ module.exports = {
     browser.waitForElementPresent('[data-testid="usage-trend-chart"]', 10000, 'AC3: trend chart');
     browser.waitForElementPresent('[data-testid="usage-top-panel"]', 10000, 'AC3: top distribution');
     browser.waitForElementPresent('[data-testid="usage-breakdown-table"]', 10000, 'AC3: breakdown table');
+    // The dimension control moved beside the time range, and the metric
+    // switcher uses the same segmented-pill style.
+    browser.waitForElementPresent(
+      '[data-testid="usage-range-bar"] [data-testid="usage-dimension-organization"]',
+      10000,
+      'AC3: dimension control beside the time range',
+    );
+    browser.execute(function () {
+      const el = document.querySelector('[data-testid="usage-metric-cost"]');
+      return el ? el.className : '';
+    }, [], (result) => {
+      browser.assert.ok(
+        String(result.value || '').split(' ').includes('usage-range-pill'),
+        'AC3: metric switches use the range-pill style',
+      );
+    });
     // The old per-key usage page is gone from the admin nav.
     browser.assert.not.elementPresent('[data-testid="nav-usage-keys"]', 'AC3: 用量密钥 page removed');
   },
@@ -180,6 +196,14 @@ module.exports = {
       browser.pause(300);
       browser.waitForElementPresent('[data-testid="usage-trend-chart"]', 10000, `AC4: ${metric} metric chart`);
     }
+
+    // The model dimension has more than one page of rows in the seed.
+    browser.click('[data-testid="usage-dimension-model"]');
+    browser.waitForElementPresent('[data-testid="pagination"]', 10000, 'AC4: breakdown pagination');
+    browser.waitForElementPresent('[data-testid="next-page"]', 5000, 'AC4: next page control');
+    browser.click('[data-testid="next-page"]');
+    browser.pause(400);
+    browser.waitForElementPresent('[data-testid="usage-breakdown-table"]', 10000, 'AC4: second page renders');
 
     browser.click('[data-testid="usage-range-custom"]');
     browser.waitForElementPresent('[data-testid="usage-custom-since"]', 10000, 'AC4: custom start input');

@@ -28,6 +28,7 @@ type fakeFundsGate struct {
 	lastRequestID string
 	lastModel     string
 	lastMaxTokens int64
+	requestIDs    []string
 	// reserving mirrors the gate's ReservationActive answer.
 	reserving bool
 }
@@ -39,6 +40,7 @@ func (f *fakeFundsGate) CheckInferenceAllowed(_ context.Context, orgID, ownerID,
 	f.calls++
 	f.lastOrg, f.lastOwn, f.lastPrj = orgID, ownerID, projectID
 	f.lastRequestID, f.lastModel, f.lastMaxTokens = requestID, model, maxOutputTokens
+	f.requestIDs = append(f.requestIDs, requestID)
 	return f.allowed, f.reason, f.err
 }
 
@@ -179,6 +181,15 @@ func TestFundsGateBypassesTheCacheForReservedRequests(t *testing.T) {
 	assert.Equal(t, "model-a", gate.lastModel)
 	assert.Equal(t, int64(512), gate.lastMaxTokens)
 	assert.NotEmpty(t, gate.lastRequestID)
+	assert.Len(t, gate.requestIDs, 3)
+	seen := map[string]bool{}
+	for i, id := range gate.requestIDs {
+		assert.NotEqual(t, "req-"+string(rune('a'+i)), id,
+			"the caller id must not be the funds hold key")
+		assert.NotEmpty(t, id)
+		assert.False(t, seen[id], "each request needs a fresh admission id")
+		seen[id] = true
+	}
 }
 
 // Without reservation the cached verdict stays reusable, so a burst still
@@ -227,4 +238,83 @@ func TestFundsGateReservesTheClampedOutputSize(t *testing.T) {
 	require.True(t, resp.Allowed)
 	assert.Equal(t, int64(1024), gate.lastMaxTokens,
 		"the hold covers the clamped output, not what the caller asked for")
+}
+
+// A quota rejection must happen before any money is reserved: the request
+// never runs, so a hold would be a leak with no usage event to release it.
+func TestAdmissionDenialDoesNotTakeAFundsHold(t *testing.T) {
+	env := newTestService(t)
+	env.svc.SetQuotaResolver(fakeLimitsResolver{scopes: tenancy.ScopedQuota{
+		Organization: tenancy.QuotaLimits{MaxConcurrentRequests: 1},
+	}})
+	limiter := &fakeLimiter{decision: admissionDecision{
+		Allowed: false, Code: apierrors.CodeQuotaConcurrencyExceeded, Message: "too many",
+	}}
+	env.svc.SetDataPlaneLimiter(limiter)
+	gate := &fakeFundsGate{allowed: true, reserving: true}
+	env.svc.SetFundsGate(gate)
+	created, err := env.svc.CreateAPIKey(orgCtx("org-a"), &authv1.CreateAPIKeyRequest{Name: "gw"})
+	require.NoError(t, err)
+
+	resp, err := env.svc.VerifyGatewayKey(context.Background(), &server.GatewayVerifyRequest{
+		KeyDigest: KeyDigest(created.GetApiKey()),
+	})
+	require.NoError(t, err)
+	assert.False(t, resp.Allowed)
+	assert.Equal(t, 0, gate.calls, "admission denial must not reach the funds gate")
+}
+
+// A funds denial after admission returns the quota lease immediately.
+func TestFundsDenialReleasesTheAdmission(t *testing.T) {
+	env := newTestService(t)
+	env.svc.SetQuotaResolver(fakeLimitsResolver{scopes: tenancy.ScopedQuota{
+		Organization: tenancy.QuotaLimits{MaxConcurrentRequests: 1},
+	}})
+	limiter := &fakeLimiter{decision: admissionDecision{Allowed: true}}
+	env.svc.SetDataPlaneLimiter(limiter)
+	env.svc.SetFundsGate(&fakeFundsGate{allowed: false, reason: "insufficient_funds"})
+	created, err := env.svc.CreateAPIKey(orgCtx("org-a"), &authv1.CreateAPIKeyRequest{Name: "gw"})
+	require.NoError(t, err)
+
+	resp, err := env.svc.VerifyGatewayKey(context.Background(), &server.GatewayVerifyRequest{
+		KeyDigest: KeyDigest(created.GetApiKey()),
+	})
+	require.NoError(t, err)
+	assert.False(t, resp.Allowed)
+	assert.Equal(t, int(apierrors.CodeInsufficientFunds), resp.Code)
+	require.Len(t, limiter.requests, 1)
+	assert.Equal(t, []string{limiter.requests[0].RequestID}, limiter.settled,
+		"the admitted request must be settled before returning the funds denial")
+}
+
+// The TPM reservation and the funds hold must use the same effective output
+// size: the caller's value when within the cap, otherwise the cap (including
+// when the caller omitted max_tokens).
+func TestAdmissionAndFundsSizeFromTheEffectiveOutputCap(t *testing.T) {
+	for _, requested := range []int64{100000, 0} {
+		env := newTestService(t)
+		env.svc.SetQuotaResolver(fakeLimitsResolver{scopes: tenancy.ScopedQuota{
+			Organization: tenancy.QuotaLimits{
+				MaxTokensPerMinute:        100000,
+				MaxOutputTokensPerRequest: 1024,
+			},
+		}})
+		limiter := &fakeLimiter{decision: admissionDecision{Allowed: true}}
+		env.svc.SetDataPlaneLimiter(limiter)
+		gate := &fakeFundsGate{allowed: true, reserving: true}
+		env.svc.SetFundsGate(gate)
+		created, err := env.svc.CreateAPIKey(orgCtx("org-a"), &authv1.CreateAPIKeyRequest{Name: "gw"})
+		require.NoError(t, err)
+
+		_, err = env.svc.VerifyGatewayKey(context.Background(), &server.GatewayVerifyRequest{
+			KeyDigest: KeyDigest(created.GetApiKey()),
+			MaxTokens: requested,
+		})
+		require.NoError(t, err)
+		require.Len(t, limiter.requests, 1)
+		assert.EqualValues(t, 1024, limiter.requests[0].MaxOutput,
+			"requested=%d", requested)
+		assert.Equal(t, int64(1024), gate.lastMaxTokens,
+			"requested=%d", requested)
+	}
 }

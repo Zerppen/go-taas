@@ -136,6 +136,58 @@ func (s *Service) DownloadInvoice(ctx context.Context, req *billingv1.DownloadIn
 	}, nil
 }
 
+// MarkInvoicePaid settles an issued invoice (feature-14 FR2). It is
+// idempotent: replaying a paid invoice returns it without re-emitting the
+// billing.invoice_paid event; a void invoice cannot be paid.
+func (s *Service) MarkInvoicePaid(ctx context.Context, req *billingv1.MarkInvoicePaidRequest) (*billingv1.MarkInvoicePaidResponse, error) {
+	invRepo, err := s.invoiceRepository()
+	if err != nil {
+		return nil, err
+	}
+	inv, changed, err := invRepo.MarkPaid(ctx, req.GetInvoiceId())
+	if err != nil {
+		return nil, err
+	}
+	if inv == nil {
+		return nil, apierrors.New(apierrors.CodeInvoiceNotFound)
+	}
+	if !changed && inv.Status != "paid" {
+		return nil, apierrors.New(apierrors.CodeInvoiceInvalid)
+	}
+	if changed {
+		payload := map[string]any{
+			"invoice_id":      inv.ID,
+			"organization_id": inv.OrganizationID,
+			"amount_cents":    inv.TotalCents,
+			"currency":        inv.Currency,
+			"period_start":    inv.PeriodStart,
+		}
+		s.publishWebhookEvent(ctx, inv.OrganizationID, webhook.EventInvoicePaid, "inv-paid-"+inv.ID, payload)
+		s.publishNotificationEvent(ctx, inv.OrganizationID, webhook.EventInvoicePaid, "inv-paid-"+inv.ID, payload)
+	}
+	return &billingv1.MarkInvoicePaidResponse{Response: okResponse(), Invoice: summarizeInvoice(inv)}, nil
+}
+
+// VoidInvoice cancels an issued invoice. It is idempotent; a paid invoice
+// cannot be voided.
+func (s *Service) VoidInvoice(ctx context.Context, req *billingv1.VoidInvoiceRequest) (*billingv1.VoidInvoiceResponse, error) {
+	invRepo, err := s.invoiceRepository()
+	if err != nil {
+		return nil, err
+	}
+	inv, changed, err := invRepo.Void(ctx, req.GetInvoiceId())
+	if err != nil {
+		return nil, err
+	}
+	if inv == nil {
+		return nil, apierrors.New(apierrors.CodeInvoiceNotFound)
+	}
+	if !changed && inv.Status != "void" {
+		return nil, apierrors.New(apierrors.CodeInvoiceInvalid)
+	}
+	return &billingv1.VoidInvoiceResponse{Response: okResponse(), Invoice: summarizeInvoice(inv)}, nil
+}
+
 // summarizeInvoice maps an invoice row to the proto summary.
 func summarizeInvoice(inv *Invoice) *billingv1.Invoice {
 	paidAt := int64(0)

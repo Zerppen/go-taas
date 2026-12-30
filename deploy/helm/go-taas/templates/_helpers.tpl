@@ -225,6 +225,16 @@ Call with (dict "root" $ "key" "postgresql-password").
 {{- end -}}
 {{- end -}}
 
+{{/* Payment channel credential master key: configured, or generated. */}}
+{{- define "go-taas.paymentEncryptionKey" -}}
+{{- $key := .Values.secrets.paymentSecretEncryptionKey -}}
+{{- if $key -}}
+{{- $key -}}
+{{- else -}}
+{{- include "go-taas.generatedSecret" (dict "root" . "key" "payment-secret-encryption-key") -}}
+{{- end -}}
+{{- end -}}
+
 {{/*
 The cluster name the Wasm filter dispatches to.
 

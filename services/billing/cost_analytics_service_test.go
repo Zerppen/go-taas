@@ -77,6 +77,51 @@ func TestGetCostAnalyticsAdmin(t *testing.T) {
 	assert.Equal(t, int64(150), resp.Cards.TotalCostCents)
 }
 
+func TestGetCostAnalyticsHistoricalValueWithEmptyWindow(t *testing.T) {
+	svc := newBillingTestService(t)
+	db := svc.repo.db.DB(context.Background())
+	now := time.Now().Unix()
+	// Data exists historically, but not inside the requested recent window.
+	seedCostCharge(t, db, "org-a", "k1", "m1", now-10*24*3600, 1.5, 10, 20)
+
+	resp, err := svc.GetCostAnalytics(costAdminCtx(), &billingv1.GetCostAnalyticsRequest{
+		Dimension: "model",
+		Value:     "m1",
+		Since:     now - 3600,
+		Until:     now,
+	})
+	require.NoError(t, err, "a known dimension value with no rows in this window is an empty result, not not-found")
+	assert.Equal(t, int64(0), resp.Cards.TotalCostMicros)
+	assert.Empty(t, resp.Series)
+
+	// A value with no history at all is still unknown.
+	_, err = svc.GetCostAnalytics(costAdminCtx(), &billingv1.GetCostAnalyticsRequest{
+		Dimension: "model",
+		Value:     "never-seen",
+		Since:     now - 3600,
+		Until:     now,
+	})
+	require.Error(t, err)
+	assert.Equal(t, 11302, int(apierrors.CodeOf(err)))
+}
+
+func TestGetCostAnalyticsUserCannotProbeAnotherOrgHistoricalValue(t *testing.T) {
+	svc := newBillingTestService(t)
+	svc.SetSessionOrgResolver(fakeSessionOrgResolver{org: "org-a"})
+	db := svc.repo.db.DB(context.Background())
+	now := time.Now().Unix()
+	seedCostCharge(t, db, "org-b", "k2", "m2", now-10*24*3600, 2.5, 5, 10)
+
+	_, err := svc.GetCostAnalytics(costUserCtx(), &billingv1.GetCostAnalyticsRequest{
+		Dimension: "model",
+		Value:     "m2",
+		Since:     now - 3600,
+		Until:     now,
+	})
+	require.Error(t, err)
+	assert.Equal(t, 11302, int(apierrors.CodeOf(err)))
+}
+
 func TestGetCostAnalyticsInvalidDimension(t *testing.T) {
 	svc := newBillingTestService(t)
 	now := time.Now().Unix()

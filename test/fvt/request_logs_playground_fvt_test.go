@@ -105,4 +105,20 @@ func TestFVTRequestLogsFilter(t *testing.T) {
 	log, _ := logs[0].(map[string]any)
 	assert.Equal(t, "req-err", log["requestId"])
 	assert.Equal(t, "model timeout", log["error"])
+
+	// An omitted status lists every status (UNSPECIFIED means all).
+	code, body = env.call(t, http.MethodGet,
+		"/api/v1/admin/metering/request-logs", nil, "org-fvt")
+	require.Equal(t, http.StatusOK, code, "body: %v", body)
+	logs, _ = body["requestLogs"].([]any)
+	assert.Len(t, logs, 2)
+
+	// Filter by request_id (deep link from a trace or error).
+	code, body = env.call(t, http.MethodGet,
+		"/api/v1/admin/metering/request-logs?request_id=req-ok", nil, "org-fvt")
+	require.Equal(t, http.StatusOK, code, "body: %v", body)
+	logs, _ = body["requestLogs"].([]any)
+	require.Len(t, logs, 1)
+	log, _ = logs[0].(map[string]any)
+	assert.Equal(t, "req-ok", log["requestId"])
 }

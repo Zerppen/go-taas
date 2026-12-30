@@ -13,6 +13,8 @@
 >
 > **推理服务数已移除：** `max_inference_services` 已从所有配额投影与检查中删除。
 > 推理服务属于平台资产，只有平台管理员可以创建，因此不再由租户配额限制其数量。
+>
+> **准入执行更新：** 跨请求准入由 `auth` 在 Redis 按组织、项目、个人、项目成员执行：并发是租约，TPM 是每个作用域自己的滚动令牌桶（Redis 服务器时间、60 秒补满、按实际用量结算），输入上限在 `auth` 本地用 prompt 估算判断。网关只保留按 Key RPM 的 Wasm 本地近似令牌桶。`auth` 为需要预留的请求生成平台级 admission id（不使用调用方 `x-request-id`）。当前顺序是 `auth` 先执行跨请求准入、再做资金预占，按 Key RPM 在验证返回后由网关 Wasm 本地检查。Redis 准入失败 fail-closed；配额读取失败先使用 5 分钟内的上次有效值，没有则失败关闭——此条取代 AD12 原先的 fail-open 取舍。输出上限对 `max_tokens` 与 `max_completion_tokens` 都按钳制执行，缺失 `max_tokens` 时注入上限。旧文中的网关本地在途计数、MQ 中继、固定分钟窗口和 rate → quota → funds 顺序描述以本节与当前实现为准。 当前 `pkg/redisx` 仍是单端点客户端（standalone/主从），本轮未引入 Redis Cluster 客户端；准入与配额键已带组织 hash tag，同一 Lua 中的所有键位于同一 slot，便于后续接入 Cluster。
 
 ---
 
@@ -59,7 +61,7 @@ AD1–AD10 将 UI/UX 设计的决策（D1–D10）重述为实现级规则。**A
 | AD9 | **所有配额变更均审计**（`quota.updated`，逐维度 old → new 与操作运营者），管理页面展示组织分页变更历史 | 设计 D9。配额变更是有公平性影响的集群保护决策；历史回答「谁在何时收紧的」 |
 | AD10 | **领域与面绑定**：管理仅限 admin（`/admin/quotas` + `/api/v1/admin/quotas/*`）；租户视图是 end-user（`/quotas` + `/api/v1/quotas/*`）。用户领域会话访问管理路由得到 **10038**；无平台管理员角色的会话得到 **10036** | 设计 D10。与控制台双面分离一致；配额内部信息（全集群对比）是运营者知识，组织自己的配额是租户的 |
 | AD11 | **对设计 D2/FR1.1 的细化 — 配额状态是 `organizations` 上的五个增量列，无新表。** `max_concurrent_requests`、`max_batch_jobs_per_day`、`max_output_tokens_per_request`（int64，NOT NULL，DEFAULT 0 = 不限制），外加为管理表格 Updated / Updated by 列反规范化的 `quota_updated_by`（string(64)，DEFAULT ''）与 `quota_updated_at`（timestamp，NULL）。用量计数只计算、绝不存储（第 4.2 节） | 设计已钉死「配额字段在组织行上（增量 AutoMigrate 列）」，且执行不需要逐维度历史表 — 审计轨迹本身就是历史（AD16）。现有表上的五列是满足 FR1.1 投影（含 `updated_at`/`updated_by`）的最小 schema，零回填：现有行读作全部不限制，即 feature 前行为。`max_inference_services` 已在服务数配额退役时移除 |
-| AD12 | **对设计 D3/FR2.1 的细化 — 判定扩展机制。** `keyVerdict`（auth 服务缓存的判定结构体）增加 `MaxConcurrentRequests`（`json:"max_concurrent_requests"`）与 `MaxOutputTokensPerRequest`（`json:"max_output_tokens_per_request"`）；`VerifyAPIKeyResponse` 增加 proto 字段 **7 与 8**（字段 1–6 已占用）。缓存未命中路径（判定构造经 `OrgQuotaReader` 接缝读取组织配额）与缓存命中路径（字段从缓存 JSON 反序列化）都携带它们。升级前缓存的判定反序列化时缺少这两个键 → 零 → 不限制：向后兼容，且任何变更的传播窗口受缓存 TTL（≤ 30 秒）界定。判定构造期间的配额读取错误记录警告并降级为不限制（绝不让 `VerifyAPIKey` 本身失败 — 配额展示故障演变为鉴权中断会停掉全部推理） | 设计规定了判定字段与 TTL 界定但未规定缓存机制；此处钉死。读取错误时 fail-open 的取舍是刻意接受的：窗口受 TTL 界定，而替代方案（判定失败）会把配额表故障变成全集群鉴权中断 |
+| AD12 | **对设计 D3/FR2.1 的细化 — 判定扩展机制。** `keyVerdict`（auth 服务缓存的判定结构体）增加 `MaxConcurrentRequests`（`json:"max_concurrent_requests"`）与 `MaxOutputTokensPerRequest`（`json:"max_output_tokens_per_request"`）；`VerifyAPIKeyResponse` 增加 proto 字段 **7 与 8**（字段 1–6 已占用）。缓存未命中路径（判定构造经 `OrgQuotaReader` 接缝读取组织配额）与缓存命中路径（字段从缓存 JSON 反序列化）都携带它们；当前判定还携带每个作用域独立的并发/TPM 限额（`scoped_limits`），用于按作用域准入。升级前缓存的判定反序列化时缺少这两个键 → 零 → 不限制：向后兼容，且任何变更的传播窗口受缓存 TTL（≤ 30 秒）界定。判定构造期间的配额读取错误先使用 5 分钟内的上次有效值，没有则失败关闭（不再静默降级为不限制；数据库或 Redis 故障期间不会把已配置的配额当作无限） | 设计规定了判定字段与 TTL 界定但未规定缓存机制；此处钉死。读取错误时优先使用上次有效值、无缓存则 fail-closed；这是对原 fail-open 取舍的修订：静默不限制会使已配置的配额失效，风险高于短暂拒绝 |
 | AD13 | **对设计 D3/FR3 的细化 — 一个窄读取接缝，两个消费者。** `tenancy` 在 `services/tenancy/quota.go` 中导出只读 `OrgQuotaReader` 接口（`OrgQuota(ctx, organizationID) (OrgQuota, error)`，三个限额的值结构体），由 tenancy 仓储实现并在 tenancy 服务上暴露。`apps/taas-server/main.go` 通过 `SetOrgQuotaReader` 注入 `auth`（判定构造）与 `batch`（`CreateBatchJob`）；nil 接缝读作不限制（过渡接缝惯例，FVT 设置不变）。`tenancy` 另外为 `GetMyQuota` 的组织限定获得 `sessionOrgResolver` 接缝（`SessionActiveOrg`，billing 模式），并为三个管理配额 RPC 获得 `requireAdminRole` 门（provider 形态）— 既有 tenancy RPC 保持以管理领域守卫为边界，不变 | 设计说检查读取「组织的配额」但未钉死方式。一个导出接口（一个实现、三个消费者）避免三个消费方重复声明同一形状；导入方向（`auth`/`infer`/`batch` → `tenancy`）不构成环，因为 tenancy 本地定义其会话接缝且不导入三者之一。管理门是新增的，因为既有 tenancy RPC 仅依赖领域守卫 — 配额变更是第一批还必须执行角色的 tenancy 写入（FR5.1） |
 | AD14 | **对设计 FR2.4/FR1.2 的细化 — 在途用量中继沿用推理自动扩缩容的 MQ 先例。** 网关在新 subject **`quota.orgs.concurrency`** 上发布按组织在途数（JSON `{organization_id, in_flight, reported_at}`），每个上报间隔（默认 10 秒）每组织一条消息（含零计数以清除陈旧条目）。`tenancy` 中的消费者 runner（`quota_concurrency_consumer.go`，由 `quota.concurrencyConsumer.enabled` 门控的 `server.Runner`）在互斥锁保护的内存在图中保存每组织最新快照并暴露 `CurrentInFlight(orgID)`，对缺失或陈旧条目（早于 `quota.concurrencyConsumer.staleAfter`，默认 2 分钟）返回 **0**。订阅是普通 subscribe（每个 taas-server 副本维护自己的 map — queue group 会让其他副本失明）。配额 RPC 尽力而为地读取快照；tenancy 重启后从空开始并在一个上报间隔内回填 | 设计要求配额 RPC 呈现实时在途用量（FR1.2/FR4.1），而计数器是网关本地状态（FR2.4）。自动扩缩容功能已确立网关→MQ 在途上报为平台模式；复用它保持单一中继机制。尽力而为语义（缺失/陈旧/重启 → 0）正是设计自己的表述 — 计数器是展示快照，绝不是执行输入（执行是网关本地的） |
 | AD15 | **对设计 FR3.2 的细化 — 每日批处理计数器是实时 COUNT，无新表。** `COUNT(*) FROM batch_jobs WHERE organization_id = ? AND created_at >= <本地午夜>`，本地午夜按配置的 `quota.timezone`（默认 UTC，抽屉中记录的平台时区）计算。已取消与失败的任务也计数（守卫针对提交而非成功）。batch 仓储增加 `CountJobsSince(ctx, orgID, since)`；检查在既有创建流程内运行 | 设计钉死了 COUNT 形状与无新表规则；此处钉死时区来源（平台无按组织时区）与仓储接缝。索引 `(organization_id, created_at)` 上的午夜边界 COUNT 在检查时刻是精确的，不需要计数表、重置任务或漂移修复 |
@@ -391,7 +393,7 @@ flowchart LR
     REQ["请求<br/>key + max_tokens"] --> RL{"1. 限流<br/>10037"}
     RL -->|"通过"| QC{"2. 并发上限<br/>13301"}
     RL -->|"被限流"| R429["429 + Retry-After"]
-    QC -->|"通过或 0 = 不限制"| TC{"3. Token 上限<br/>13304"}
+    QC -->|"通过或 0 = 不限制"| TC{"3. Token 上限钳制"}
     QC -->|"达到上限"| Q429["429 + Retry-After 1"]
     TC -->|"在上限内或被钳制"| FU{"4. 资金<br/>10502"}
     TC -->|"显式 max_tokens 超上限"| Q400["400，指明上限"]
@@ -412,7 +414,7 @@ flowchart LR
 1. **判定字段**：网关从 `VerifyAPIKey` 响应读取 `max_concurrent_requests` 与 `max_output_tokens_per_request`，与今天读取 `rate_limit_rpm`/`rate_limit_tpm` 完全一致（FR2.1）。0 = 不限制 → 跳过相应检查。
 2. **检查顺序**：限流（10037，429 + `Retry-After`）→ 配额并发（13301）→ token 上限（13304）→ 资金（10502，402）→ 分发。被限流的 key 绝不到达配额检查；被配额阻断的请求绝不到达资金检查（AC7）。
 3. **并发**：按组织在途计数器（以判定的 `organization_id` 为键），请求被接受分发时递增，完成时递减 — 流结束、错误或客户端断连（FR2.2）。达到上限时，请求以 HTTP 429、body `{"code": 13301, "message": ...}` 与 **`Retry-After: 1`** 拒绝（在途窗口很短；其余配额码无 `Retry-After` — 它们是配置错误而非瞬态负载，§6 注 5）。
-4. **Token 上限**：显式 `max_tokens` 超上限以 HTTP 400、body `{"code": 13304, "message": ...}` 拒绝并指明上限（「每个请求上限 N 个 token」）；缺失 `max_tokens` 的请求以钳制到上限的 `max_tokens` 分发；`max_tokens ≤ 上限` 原样通过（FR2.3）。检查在分发前校验/钳制 OpenAI 兼容 body。
+4. **Token 上限**：显式 `max_tokens` 或 `max_completion_tokens` 超上限时钳制到上限后分发；缺失 `max_tokens` 的请求注入上限后分发；`max_tokens ≤ 上限` 原样通过（FR2.3）。检查在分发前校验/钳制 OpenAI 兼容 body。
 5. **在途上报**：网关每个上报间隔（默认 10 秒）在 `quota.orgs.concurrency` 上按组织发布一条 JSON 消息（含零计数），负载 `{"organization_id": "...", "in_flight": <int>, "reported_at": <unix 秒>}`（AD14）。网关重启时尽可能从活跃流重新推导计数器，否则从零开始 — 已记录、有界、尽力而为（FR2.4）。
 6. **错误渲染**：13301 → 429 + `Retry-After: 1`；13304 → 400；均带统一 `{"code", "message"}` body。这两个码是数据面上网关渲染的状态；控制面绝不返回它们（并发/token 上限执行仅限网关）。其余 133xx 码经 grpc-gateway 以统一信封与 HTTP 500 呈现，即仓库惯例。
 
@@ -579,14 +581,14 @@ sequenceDiagram
 | --- | --- | --- | --- | --- |
 | 组织并发达到上限 | **429 + `Retry-After: 1`** | 13301 | `CodeQuotaConcurrencyExceeded` | 网关渲染（数据面，第 5.3 节）；控制面绝不返回它 |
 | 组织达到每日批处理任务上限 | 500 | 13303 | `CodeQuotaBatchJobsExceeded` | `CreateBatchJob` 拒绝；消息指明今日数与限额 |
-| 请求 `max_tokens` 超组织上限 | **400** | 13304 | `CodeQuotaOutputTokensExceeded` | 网关渲染（数据面）；消息指明上限 |
+| 请求 `max_tokens` 超组织上限 | 钳制后分发 | 13304 | `CodeQuotaOutputTokensExceeded` | 13304 保留映射；当前实现对显式超限与缺失字段都执行钳制 |
 | 配额值超范围（或无效 `limit_state`） | 500 | 13305 | `CodeQuotaInvalid` | 校验；消息指明维度 |
 | 未知组织（配额读取/更新） | 500 | 13306 | `CodeQuotaNotFound` | |
 | 用户领域会话访问管理路由 | 500 | 10038 | `CodeRealmMismatch` | 复用 — 领域分离（FR5.1） |
 | 会话缺少所需角色 | 500 | 10036 | `CodeForbidden` | 复用 — 权限拒绝（FR5.1） |
 | `GetMyQuota` 无组织上下文 | 500 | 10005 | `CodeOrganizationNotFound` | 复用 — 组织守卫惯例 |
 
-渲染拆分（对 Test 智能体绑定）：**13301 与 13304 是数据面网关状态**（429 带 `Retry-After: 1`，与 400），针对固化契约合成验证（AC3、AC4、AC7）；**13303/13305/13306 是控制面业务错误**（13302 已退役，不再返回），经 grpc-gateway 以统一 `{"code": <int>, "message": "..."}` 信封与 HTTP 500 呈现，即仓库惯例。`Retry-After` 仅出现在 13301（在途窗口很短；其余码是配置错误而非瞬态负载）。
+渲染拆分：**13301 是数据面网关的 429 状态，带 `Retry-After`**；10037 同样是 429 并带 `Retry-After`；**13304 保留为映射，当前输出上限按钳制执行**。**13302/13303/13305/13306 是控制面业务错误**（13302 已退役，不再返回），经 grpc-gateway 以统一 `{"code": <int>, "message": "..."}` 信封与 HTTP 500 呈现，即仓库惯例。
 
 ---
 
@@ -662,7 +664,7 @@ compose 栈设置 `CONFIG_QUOTA_REQUESTINCREASETO` 使 e2e 套件练习 mailto �
 | AC1 管理组织表格（用量/限额列、Token 上限、Updated、Updated by）+ 搜索 + 过滤 + 分页 | FR1.2、§5.3 | §5.1–5.2（`ListOrganizationQuotas`）、§4.1–4.2、§6.1–6.3、§13.2–13.3、§13.9 |
 | AC2 编辑对话框校验（范围、「0 = 不限制」文案）、13305 指明维度、一键填充后仍可编辑的预设 | FR1.4–FR1.5、D5 | §5.4、AD17、§13.2（Update）、§13.9 |
 | AC3 并发执行（合成）：第 N+1 个被拒 13301 + `Retry-After: 1`，完成后释放槽位，不限制绝不拒绝 | FR2.2、§6 注 2 | §5.3（固化契约）、AD12、§7.2、§13.5、test/fvt（§14） |
-| AC4 Token 上限执行（合成）：显式超限 → 13304 指明上限；缺失 `max_tokens` 被钳制并完成；≤ 上限通过 | FR2.3 | §5.3、AD12、§7.2、§13.5 |
+| AC4 Token 上限执行（合成）：显式超限被钳制并完成；缺失 `max_tokens` 注入上限并完成；≤ 上限通过 | FR2.3 | §5.3、AD12、§7.2、§13.5 |
 | AC5 服务数守卫已移除：`max_inference_services` 不再投影或检查，`CreateInferenceService` 永不返回 13302 | FR3.1（退役） | FVT（`TestFVTQuotaServiceCountIsNotLimited`） |
 | AC6 每日批处理守卫：第 N+1 次创建 → 13303 带今日计数；已取消/失败计数 | FR3.2 | AD15、§13.7、§7.3 |
 | AC7 检查顺序：限流先于配额、配额先于资金 | §1.4、§6 注 2 | §5.3（流程图 + 条目 2–3）、§7.2 |

@@ -127,6 +127,16 @@ func (c *SignalConsumer) handle(ctx context.Context, msg mq.Message) error {
 	if !c.debounced(sig.TargetType, sig.TargetName, sig.SignalType) {
 		return nil
 	}
+	// Deduplicate against an active incident for the same target. A
+	// repeated signal is acknowledged silently instead of opening a second
+	// alert for the same failure.
+	existing, err := c.repo.FindActiveIncidentByTarget(ctx, sig.TargetType, sig.TargetName)
+	if err != nil {
+		return err
+	}
+	if existing != nil {
+		return nil
+	}
 	// Create the incident (status detected).
 	now := time.Now().UTC()
 	incident := &Incident{

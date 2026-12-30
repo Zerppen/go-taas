@@ -32,16 +32,30 @@ var UserRules = []string{RuleSubstitution, RuleBatch, RuleCache}
 
 // Target type values (design FR1.1).
 const (
-	TargetOrgModel = "org_model"
-	TargetAPIKey   = "api_key"
-	TargetService  = "service"
+	TargetOrgModel     = "org_model"
+	TargetProjectModel = "project_model"
+	TargetUserModel    = "user_model"
+	TargetAPIKey       = "api_key"
+	TargetService      = "service"
+)
+
+// Scope values say which level a recommendation belongs to. The engine
+// emits organization, project and user rollups for the model rules and
+// attributes the key/service rules to their parent levels.
+const (
+	ScopeOrganization = "organization"
+	ScopeProject      = "project"
+	ScopeUser         = "user"
+	ScopeKey          = "key"
+	ScopeService      = "service"
 )
 
 // Surface values (AD11): the dismiss state is keyed (surface,
 // fingerprint) so each surface keeps its own dismiss lifecycle.
 const (
-	SurfaceAdmin = "admin"
-	SurfaceUser  = "user"
+	SurfaceAdmin   = "admin"
+	SurfaceProject = "project"
+	SurfaceUser    = "user"
 )
 
 // Status values (derived at read time, never stored).
@@ -65,6 +79,20 @@ var DismissReasons = []string{ReasonNotApplicable, ReasonPlanned, ReasonOther}
 const (
 	TriggerTicker = "ticker"
 	TriggerAdmin  = "admin"
+)
+
+// Savings basis and beneficiary values (design D12): every estimate
+// states what it measures and who benefits. R1/R2/R4 estimate a
+// customer bill/spend effect; R3 estimates platform-side idle
+// infrastructure cost.
+const (
+	SavingsBasisBillableSpend = "billable_spend"
+	SavingsBasisBatchDiscount = "batch_discount"
+	SavingsBasisIdleInfra     = "idle_infrastructure_cost"
+	SavingsBasisAssumedCache  = "assumed_cache_discount"
+
+	BeneficiaryCustomer = "customer"
+	BeneficiaryPlatform = "platform"
 )
 
 // Bounds constants (architecture Section 4).
@@ -104,6 +132,14 @@ type Recommendation struct {
 	// ModelID is the denormalized filter column (R1/R2/R4; empty for
 	// R3).
 	ModelID string `gorm:"size:128;not null;default:'';index"`
+	// ProjectID scopes project-level views (R1/R2/R4 when the key is in
+	// a project).
+	ProjectID string `gorm:"size:64;not null;default:'';index"`
+	// OwnerUserID scopes the end-user surface to the caller's own API
+	// keys (R1/R2/R4 when the key has a personal owner).
+	OwnerUserID string `gorm:"size:64;not null;default:'';index"`
+	// Scope is organization | project | user | key | service.
+	Scope string `gorm:"size:16;not null;default:'';index"`
 	// APIKeyID is denormalized (R2).
 	APIKeyID string `gorm:"size:64;not null;default:''"`
 	// ServiceID is denormalized (R3).
@@ -126,6 +162,13 @@ type Recommendation struct {
 	ActingPageAdmin datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	// ActingPageUser is the end-user acting link {route, label} (AD16).
 	ActingPageUser datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
+	// Assumptions is the JSON string array of explicit limits behind the
+	// estimate. Flat, not a relation: one row is one condition.
+	Assumptions datatypes.JSON `gorm:"type:jsonb;not null;default:'[]'"`
+	// SavingsBasis names what the saving is measured against.
+	SavingsBasis string `gorm:"size:32;not null;default:''"`
+	// Beneficiary is customer | platform.
+	Beneficiary string `gorm:"size:16;not null;default:''"`
 	// FirstSeenAt is preserved by the upsert: the first time this
 	// fingerprint appeared.
 	FirstSeenAt time.Time
@@ -147,7 +190,7 @@ func (Recommendation) TableName() string { return "optimization_recommendations"
 type Dismissal struct {
 	// ID is the server-generated UUID v4.
 	ID string `gorm:"primaryKey;type:uuid"`
-	// Surface is admin | user.
+	// Surface is admin | project | user.
 	Surface string `gorm:"size:8;not null;uniqueIndex:idx_optimization_dismissals_surface_fp,priority:1;index:idx_optimization_dismissals_surface_time,priority:1"`
 	// Fingerprint is the other half of the composite unique key.
 	Fingerprint string `gorm:"size:64;not null;uniqueIndex:idx_optimization_dismissals_surface_fp,priority:2"`

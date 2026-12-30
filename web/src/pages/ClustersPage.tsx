@@ -4,11 +4,14 @@
 // docs/architecture/multi-cluster-management.md §6.5.
 
 import { useCallback, useEffect, useState } from 'react';
-import { api, type ClusterSummary } from '../api';
+import { api, isPermissionDenied, type ClusterSummary } from '../api';
 import { useOrg } from '../org';
 import { useI18n } from '../i18n';
-import { BackLink, ErrorBanner, Pagination, StateBadge, Toast } from '../components';
+import { BackLink, Dialog, ErrorBanner, Pagination, PermissionDenied, StateBadge, Toast } from '../components';
+import { FieldLabel, FormLegend } from '../components/FormField';
+import { SavedViews } from '../components/SavedViews';
 import { navigate } from '../router';
+import { offsetFromParam, useUrlState } from '../url-state';
 
 const STATE_FILTERS = ['', 'active', 'disabled'];
 const HEALTH_FILTERS = ['', 'healthy', 'degraded', 'unknown'];
@@ -17,15 +20,17 @@ const PAGE_SIZE = 20;
 export default function ClustersPage() {
   const { orgId } = useOrg();
   const { t, tEnum } = useI18n();
+  const url = useUrlState();
+  const stateFilter = url.get('state');
+  const healthFilter = url.get('health');
+  const offset = offsetFromParam(url.get('page.offset'), PAGE_SIZE);
   const [clusters, setClusters] = useState<ClusterSummary[]>([]);
   const [discovering, setDiscovering] = useState(false);
-  const [stateFilter, setStateFilter] = useState('');
-  const [healthFilter, setHealthFilter] = useState('');
-  const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [stale, setStale] = useState(false);
+  const [permissionDenied, setPermissionDenied] = useState(false);
 
   // Register dialog.
   const [regOpen, setRegOpen] = useState(false);
@@ -64,8 +69,11 @@ export default function ClustersPage() {
         void discover(true);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : t('clusters.loadFailed'));
-      setStale(true);
+      if (isPermissionDenied(e)) setPermissionDenied(true);
+      else {
+        setError(e instanceof Error ? e.message : t('clusters.loadFailed'));
+        setStale(true);
+      }
     } finally {
       setLoading(false);
     }
@@ -74,11 +82,6 @@ export default function ClustersPage() {
   useEffect(() => {
     void load();
   }, [load]);
-
-  // A different filter is a different result set: start at its first page.
-  useEffect(() => {
-    setOffset(0);
-  }, [stateFilter, healthFilter]);
 
   const register = async () => {
     try {
@@ -105,9 +108,13 @@ export default function ClustersPage() {
   // slices the filtered rows itself and keeps the same Pagination contract.
   const pageRows = filtered.slice(offset, offset + PAGE_SIZE);
 
+  if (permissionDenied) {
+    return <PermissionDenied title={t('clusters.title')} testId="clusters-page" />;
+  }
+
   return (
     <div>
-      <BackLink to="/admin/inference-services" label={t('clusters.back')} />
+      <BackLink to="/admin/ops" label={t('clusters.backToOps')} />
       <div className="page-header">
         <div>
           <h1 data-testid="clusters-title">{t('clusters.title')}</h1>
@@ -154,7 +161,7 @@ export default function ClustersPage() {
       <div className="filter-bar" data-testid="clusters-filter-bar">
         <label>
           {t('clusters.stateFilter')}
-          <select data-testid="clusters-state-filter" value={stateFilter} onChange={(e) => setStateFilter(e.target.value)}>
+          <select data-testid="clusters-state-filter" value={stateFilter} onChange={(e) => url.update({ state: e.target.value || null, 'page.offset': null })}>
             {STATE_FILTERS.map((s) => (
               <option key={s} value={s}>
                 {s === '' ? t('clusters.allStates') : tEnum('state', s)}
@@ -164,7 +171,7 @@ export default function ClustersPage() {
         </label>
         <label>
           {t('clusters.healthFilter')}
-          <select data-testid="clusters-health-filter" value={healthFilter} onChange={(e) => setHealthFilter(e.target.value)}>
+          <select data-testid="clusters-health-filter" value={healthFilter} onChange={(e) => url.update({ health: e.target.value || null, 'page.offset': null })}>
             {HEALTH_FILTERS.map((h) => (
               <option key={h} value={h}>
                 {h === '' ? t('clusters.allHealth') : tEnum('state', h)}
@@ -172,6 +179,7 @@ export default function ClustersPage() {
             ))}
           </select>
         </label>
+        <SavedViews storageKey="clusters" testId="clusters-saved-views" />
       </div>
 
       {!loading && !error && filtered.length === 0 && (
@@ -249,38 +257,30 @@ export default function ClustersPage() {
               offset={offset}
               limit={PAGE_SIZE}
               total={filtered.length}
-              onPageChange={setOffset}
+              onPageChange={url.setOffset}
             />
           )}
         </div>
       )}
 
       {regOpen && (
-        <div className="dialog-backdrop">
-          <div className="dialog" data-testid="clusters-register-dialog">
-            <h3>{t('clusters.register')}</h3>
-            <label>
-              {t('clusters.name')}
-              <input data-testid="clusters-reg-name" value={regName} onChange={(e) => setRegName(e.target.value)} />
-            </label>
-            <label>
-              {t('clusters.region')}
-              <input data-testid="clusters-reg-region" value={regRegion} onChange={(e) => setRegRegion(e.target.value)} />
-            </label>
-            <label>
-              {t('clusters.kubeconfigRef')}
-              <input data-testid="clusters-reg-kubeconfig" value={regKubeconfig} onChange={(e) => setRegKubeconfig(e.target.value)} />
-            </label>
-            <div className="dialog-actions">
-              <button className="secondary" onClick={() => setRegOpen(false)}>
-                {t('common.cancel')}
-              </button>
-              <button className="primary" data-testid="clusters-reg-submit" onClick={() => void register()}>
-                {t('clusters.register')}
-              </button>
-            </div>
+        <Dialog title={t('clusters.register')} onClose={() => setRegOpen(false)} testId="clusters-register-dialog">
+          <FormLegend />
+          <FieldLabel htmlFor="cluster-reg-name" text={t('clusters.name')} requirement="required" />
+          <input id="cluster-reg-name" data-testid="clusters-reg-name" value={regName} onChange={(e) => setRegName(e.target.value)} />
+          <FieldLabel htmlFor="cluster-reg-region" text={t('clusters.region')} requirement="required" />
+          <input id="cluster-reg-region" data-testid="clusters-reg-region" value={regRegion} onChange={(e) => setRegRegion(e.target.value)} />
+          <FieldLabel htmlFor="cluster-reg-kubeconfig" text={t('clusters.kubeconfigRef')} requirement="required" />
+          <input id="cluster-reg-kubeconfig" data-testid="clusters-reg-kubeconfig" value={regKubeconfig} onChange={(e) => setRegKubeconfig(e.target.value)} />
+          <div className="dialog-actions">
+            <button className="secondary" onClick={() => setRegOpen(false)}>
+              {t('common.cancel')}
+            </button>
+            <button className="primary" data-testid="clusters-reg-submit" onClick={() => void register()}>
+              {t('clusters.register')}
+            </button>
           </div>
-        </div>
+        </Dialog>
       )}
     </div>
   );

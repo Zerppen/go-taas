@@ -69,9 +69,10 @@ func (c *CostAttributor) applicablePrice(ctx context.Context, modelID, cardType 
 // for a voucher. It mirrors billing's computeAmount (AD4): the gross
 // prompt count is split into uncached (input rate) and cached (cache
 // rate, or the input rate when no cache rate is configured), plus
-// completion at the output rate, per 1M, rounded to 2 decimals, then
-// converted to integer cents. priced is false (cost 0) when no price
-// entry applies.
+// completion and reasoning at the output rate, per 1M, rounded to 2
+// decimals, then converted to integer cents. priced is false (cost 0) when
+// no price entry applies. Reasoning is the generated-token count reported
+// separately from completion, matching billing's D2 formula.
 func (c *CostAttributor) estimateCost(ctx context.Context, v *Voucher) (costCents int64, priced bool, err error) {
 	at := v.CompletedAt.Unix()
 	card := defaultCardType
@@ -93,7 +94,7 @@ func (c *CostAttributor) estimateCost(ctx context.Context, v *Voucher) (costCent
 	}
 	uncached, cached := splitPromptTokens(v.PromptTokens, v.CachedTokens)
 	amount := float64(uncached)*entry.InputPricePerMillion/1_000_000 +
-		float64(v.CompletionTokens)*entry.OutputPricePerMillion/1_000_000 +
+		(float64(v.CompletionTokens)+float64(v.ReasoningTokens))*entry.OutputPricePerMillion/1_000_000 +
 		float64(cached)*effectiveCachedRate(entry.InputPricePerMillion, entry.CachedPricePerMillion)/1_000_000
 	amount = math.Round(amount*100) / 100
 	return int64(math.Round(amount * 100)), true, nil
@@ -140,7 +141,7 @@ func (c *CostAttributor) attributePage(ctx context.Context, vouchers []*Voucher)
 		}
 		uncached, cached := splitPromptTokens(v.PromptTokens, v.CachedTokens)
 		amount := float64(uncached)*entry.InputPricePerMillion/1_000_000 +
-			float64(v.CompletionTokens)*entry.OutputPricePerMillion/1_000_000 +
+			(float64(v.CompletionTokens)+float64(v.ReasoningTokens))*entry.OutputPricePerMillion/1_000_000 +
 			float64(cached)*effectiveCachedRate(entry.InputPricePerMillion, entry.CachedPricePerMillion)/1_000_000
 		amount = math.Round(amount*100) / 100
 		costs[v.ID] = int64(math.Round(amount * 100))

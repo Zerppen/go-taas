@@ -7,6 +7,8 @@
 | 归属模块 | `billing`（账户、交易、扣减、周期重置、准入检查），配合 `infer`（网关执行点）；`metering` 不变 |
 | 相关文档 | [架构设计](./architecture.zh-cn.md) — 第 2.6 节 `billing` · [Token 计量凭证与异步结算](./metering.zh-cn.md) — 结算管道 · [模型 × 卡型价格矩阵与阶梯定价](./pricing.zh-cn.md) — 本特性挂接的计费引擎（其 D9 将账户延后至此） · [多租户隔离](./multi-tenancy.zh-cn.md) — 组织范围 |
 | 状态 | 已实现 |
+ 
+> **2026-12 更新：** 创建组织时自动开通其计费账户，模式取平台默认计费模式（`platform_settings.default_billing_mode`，预付费或后付费），可在平台控制台的**计费设置**页面通过 `Get/UpdatePlatformBillingSettings` 配置。组织行与账户在同一事务提交；开通失败会回滚组织；账户已存在时该步骤幂等。详见 [控制台用量/计费整理](./console-billing-usage-consolidation.zh-cn.md)。
 
 ---
 

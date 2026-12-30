@@ -134,7 +134,8 @@ func (s *Service) ListRequestLogs(ctx context.Context, req *meteringv1.ListReque
 		OrganizationID: orgID,
 		APIKeyID:       req.GetApiKeyId(),
 		ModelID:        req.GetModelId(),
-		Status:         requestLogStatusString(req.GetStatus()),
+		RequestID:      req.GetRequestId(),
+		Status:         requestLogStatusFilter(req.GetStatus()),
 		Since:          since,
 		Until:          until,
 		Offset:         offset,
@@ -152,6 +153,22 @@ func (s *Service) ListRequestLogs(ctx context.Context, req *meteringv1.ListReque
 		RequestLogs: logs,
 		PageMeta:    &commonv1.PageMeta{Total: total, Offset: int64(offset), Limit: clampInt32(limit)},
 	}, nil
+}
+
+// requestLogStatusFilter maps the list filter enum to the stored string.
+// UNSPECIFIED means "all statuses" for ListRequestLogs, unlike ingestion
+// where an omitted status defaults to success.
+func requestLogStatusFilter(s meteringv1.RequestLogStatus) string {
+	switch s {
+	case meteringv1.RequestLogStatus_REQUEST_LOG_STATUS_SUCCESS:
+		return "success"
+	case meteringv1.RequestLogStatus_REQUEST_LOG_STATUS_ERROR:
+		return "error"
+	case meteringv1.RequestLogStatus_REQUEST_LOG_STATUS_STREAMING:
+		return "streaming"
+	default:
+		return ""
+	}
 }
 
 // GetRequestLog returns one request log for drill-down (feature #12,

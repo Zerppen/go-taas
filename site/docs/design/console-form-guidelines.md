@@ -164,6 +164,28 @@ every storage/model upload panel uses. `.dialog-actions` is scoped to
 `.dialog` (its spacing and sticky footer only apply inside one), so an inline
 panel or card must not borrow it: the row would render unstyled.
 
+**Selects.** A `<select>` shows exactly one chevron. Every dark- and
+light-theme select rule sets `background-color`, never the `background`
+shorthand, so the single chevron image on the right is not reset by another
+background layer; selects carry right padding that clears the chevron. A page
+must not add a second arrow glyph or pseudo-element.
+
+**Pill toggles.** A view switch that picks one of a small fixed set of values
+(Tokens / Cost, time ranges) uses the shared usage range pill group
+(`.usage-range-pills` / `.usage-range-pill`), sets `aria-pressed`, and marks the
+active pill. It must read as one control family with the other range pills,
+not as a one-off pair of buttons.
+
+**Spacing and alignment.** Adjacent cards and panels keep the shared 16px
+vertical rhythm, including a method/assumptions panel under a chart. A form's
+save action is separated from the field above it, and an action that changes a
+value (for example "Change settlement currency") is an inline link next to that
+value rather than a detached button. A nested summary inside a page (the
+organization balances "With account" strip) follows the page's card padding and
+spacing rather than carrying its own inset. An add-row action inside a dialog
+(for example "Add tier") keeps a gap above it so it does not touch the previous
+field.
+
 ### 3.3 Which form gets what
 
 | Form | Tiers | Sections | Status row |
@@ -224,6 +246,16 @@ numbered sections: numbering three fields would add ceremony, not clarity.
 - **AC15** A list table renders the same number of header and body columns,
   keeps every column aligned within 1.5px, and no header wraps to a second
   line at the baseline viewport (narrow windows scroll horizontally instead).
+- **AC16** Every select renders exactly one chevron in both themes, including
+  the forecast time-range and filter selects, with the text kept clear of the
+  chevron.
+- **AC17** A metric or range toggle uses the shared pill group, marks the
+  active option with `aria-pressed`, and visually matches the sibling range
+  controls.
+- **AC18** A panel following another panel keeps the 16px rhythm; a form's
+  save action and a dialog's add-row action are separated from the preceding
+  field; the organization balances "With account" strip aligns with the page's
+  content cards.
 
 ## 5. Implementation Notes
 

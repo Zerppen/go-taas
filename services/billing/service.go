@@ -5,7 +5,9 @@ package billing
 
 import (
 	"context"
+	"errors"
 	"math"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -40,7 +42,6 @@ const (
 	listDefaultLimit  = 20
 	listMaxLimit      = 100
 	maxRangeSeconds   = 366 * 24 * 3600 // 366 days
-	defaultRangeHours = 24
 )
 
 // Field length limits (architecture Section 4.3 validation matrix).
@@ -159,10 +160,28 @@ type Service struct {
 	invoiceRepo *InvoiceRepository
 	// accounts is the feature-#8 account repository, wired lazily.
 	accounts *AccountRepository
+	// paymentSecretKeyValue encrypts PSP credentials stored with payment
+	// channels at rest.
+	paymentSecretKeyValue string
+	// stripeAPIBaseURL is a test seam for the Stripe adapter; empty uses
+	// Stripe's documented production endpoint.
+	stripeAPIBaseURL string
+	// wechatAPIBaseURL and alipayGatewayURL are test seams; empty uses
+	// the providers' documented production endpoints.
+	wechatAPIBaseURL string
+	alipayGatewayURL string
+	// paymentHTTPClient and paymentClock are test seams for provider HTTP
+	// calls and webhook signature time checks.
+	paymentHTTPClient *http.Client
+	paymentClock      func() time.Time
 
 	// auditRecorder is the best-effort audit recorder (feature #15, AD3).
 	// Nil until wired: no audit events are produced.
 	auditRecorder AuditRecorder
+
+	// defaultBillingModeProvider reads the platform's configured default
+	// account mode when provisioning an organization's account.
+	defaultBillingModeProvider PlatformBillingModeProvider
 
 	// fundsReserver tracks in-flight admissions in Redis so concurrent
 	// callers cannot all spend the last of a balance. Nil until wired, or
@@ -171,6 +190,12 @@ type Service struct {
 	fundsReserver FundsReserver
 	// reserverOnce guards the lazy wiring from the shared components.
 	reserverOnce sync.Once
+}
+
+// PlatformBillingModeProvider resolves the platform-wide default account
+// mode used when an organization is created.
+type PlatformBillingModeProvider interface {
+	PlatformDefaultBillingMode(ctx context.Context) (string, error)
 }
 
 // AuditRecorder is the best-effort, non-fatal audit recorder seam
@@ -186,7 +211,15 @@ type AuditRecorder interface {
 // on first use from the shared components (the database component is
 // initialized by server Init, which runs after service construction).
 func New(components server.Components) *Service {
-	return &Service{components: components}
+	cfg := config.GetConfig()
+	secretKey := ""
+	if cfg != nil {
+		secretKey = cfg.Billing.Payment.SecretEncryptionKey
+		if secretKey == "" {
+			secretKey = devPaymentKeyPrefix + cfg.MQ.Namespace
+		}
+	}
+	return &Service{components: components, paymentSecretKeyValue: secretKey}
 }
 
 // SetOrgGuard injects the tenancy read guard (the SetDeleteModelGuard
@@ -210,6 +243,12 @@ func (s *Service) SetSpendLimitResolver(r SpendLimitResolver) { s.spendLimitReso
 // SetRoleGuard injects the org role guard that gates the admin
 // billing-report RPCs by the caller's role (feature-25 AD6).
 func (s *Service) SetRoleGuard(g RoleGuard) { s.roleGuard = g }
+
+// SetPlatformBillingModeProvider injects the platform-default billing
+// mode reader used by organization provisioning.
+func (s *Service) SetPlatformBillingModeProvider(p PlatformBillingModeProvider) {
+	s.defaultBillingModeProvider = p
+}
 
 // SetAuditRecorder injects the best-effort audit recorder (feature #15,
 // AD3). Production wires the audit module; unit tests may inject a fake.
@@ -402,7 +441,11 @@ func validateRange(since, until int64) (int64, int64, error) {
 // GORM database and MQ client. It exists so full-verification tests can
 // wire the real service stack against a disposable database and bus.
 func NewForFVT(db *gorm.DB, publisher mq.Client) *Service {
-	return &Service{repo: NewRepository(db), publisher: publisher}
+	return &Service{
+		repo:                  NewRepository(db),
+		publisher:             publisher,
+		paymentSecretKeyValue: devPaymentKeyPrefix + "fvt",
+	}
 }
 
 // MigrateSchemaForFVT applies the billing schema (price_entries,
@@ -410,6 +453,9 @@ func NewForFVT(db *gorm.DB, publisher mq.Client) *Service {
 // feature-25 billing_reports / billing_report_schedules tables) onto a
 // caller-provided database for full-verification tests.
 func MigrateSchemaForFVT(db *gorm.DB) error {
+	if err := migrateInvoiceBillIDColumn(db); err != nil {
+		return err
+	}
 	return db.AutoMigrate(&PriceEntry{}, &UsageLine{}, &ChargeRecord{}, &Account{}, &Transaction{}, &PaymentChannel{}, &PaymentIntent{}, &Invoice{}, &Report{}, &ReportSchedule{})
 }
 
@@ -435,11 +481,52 @@ func (s *Service) Migrate(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := migrateInvoiceBillIDColumn(db.WithContext(ctx)); err != nil {
+		return err
+	}
 	if err := db.WithContext(ctx).AutoMigrate(&PriceEntry{}, &UsageLine{}, &ChargeRecord{}, &Account{}, &Transaction{}, &PaymentChannel{}, &PaymentIntent{}, &Invoice{}, &Report{}, &ReportSchedule{}); err != nil {
 		return err
 	}
-	// Seed the mock payment channel (feature-14 AD1).
+	// Seed the mock payment channel (feature-14 AD1) only when the mock
+	// adapter is explicitly enabled. A first boot in production must not
+	// bring up a channel that credits balances on a bare HTTP POST.
+	if !s.mockPaymentsEnabled() {
+		return nil
+	}
 	return NewPaymentRepository(db).SeedMockChannel(ctx)
+}
+
+// migrateInvoiceBillIDColumn upgrades the legacy invoices.bill_id uuid
+// column to text before GORM AutoMigrate runs. A plain ALTER COLUMN TYPE
+// cannot cast uuid to varchar on PostgreSQL without USING, so the
+// AutoMigrate-generated DDL would fail on every upgraded deployment. The
+// migration is idempotent: fresh installs and SQLite see a non-uuid column
+// and skip it.
+func migrateInvoiceBillIDColumn(db *gorm.DB) error {
+	if !db.Migrator().HasTable(&Invoice{}) || !db.Migrator().HasColumn(&Invoice{}, "bill_id") {
+		return nil
+	}
+	columnTypes, err := db.Migrator().ColumnTypes(&Invoice{})
+	if err != nil {
+		return err
+	}
+	for _, columnType := range columnTypes {
+		if columnType.Name() != "bill_id" {
+			continue
+		}
+		if !strings.Contains(strings.ToLower(columnType.DatabaseTypeName()), "uuid") {
+			return nil
+		}
+		return db.Exec("ALTER TABLE invoices ALTER COLUMN bill_id TYPE varchar(128) USING bill_id::text").Error
+	}
+	return nil
+}
+
+// mockPaymentsEnabled reports whether the built-in mock payment channel is
+// allowed. A nil configuration (unit tests) is treated as disabled.
+func (s *Service) mockPaymentsEnabled() bool {
+	cfg := config.GetConfig()
+	return cfg != nil && cfg.Billing.Payment.MockEnabled
 }
 
 // gormDB resolves the *gorm.DB from the wired repository or the shared
@@ -518,9 +605,10 @@ func clampInt32(v int) int32 {
 }
 
 // validateBillingRange checks and defaults the since/until pair: until
-// defaults to now, since to until-24h; a negative since, since > until,
-// an until in the future, or a range > 366 days returns 10508 (FR5.3,
-// AC12).
+// defaults to now, since to the start of the current UTC month (design
+// pricing.md FR5: the default view is the current billing month); a
+// negative since, since > until, an until in the future, or a range > 366
+// days returns 10508 (FR5.3, AC12).
 func validateBillingRange(since, until int64) (int64, int64, error) {
 	if since < 0 {
 		return 0, 0, apierrors.New(apierrors.CodeBillingRangeInvalid)
@@ -533,7 +621,8 @@ func validateBillingRange(since, until int64) (int64, int64, error) {
 		return 0, 0, apierrors.New(apierrors.CodeBillingRangeInvalid)
 	}
 	if since <= 0 {
-		since = until - defaultRangeHours*3600
+		now := time.Now().UTC()
+		since = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).Unix()
 	}
 	if since > until {
 		return 0, 0, apierrors.New(apierrors.CodeBillingRangeInvalid)
@@ -599,7 +688,7 @@ func (s *Service) SetPrice(_ context.Context, req *billingv1.SetPriceRequest) (*
 }
 
 // DeletePrice removes one price version (admin surface). An unknown id
-// answers 10509, the same block SetPrice uses for an invalid price. A
+// answers 10501 (price not found). A
 // committed charge is untouched: it stores its own amount and price_id, so
 // deleting a version never rewrites the ledger.
 func (s *Service) DeletePrice(_ context.Context, req *billingv1.DeletePriceRequest) (*billingv1.DeletePriceResponse, error) {
@@ -612,6 +701,9 @@ func (s *Service) DeletePrice(_ context.Context, req *billingv1.DeletePriceReque
 		return nil, err
 	}
 	removed, err := repo.DeletePrice(context.Background(), priceID)
+	if errors.Is(err, ErrPriceInUse) {
+		return nil, apierrors.New(apierrors.CodePriceInUse)
+	}
 	if err != nil {
 		return nil, err
 	}

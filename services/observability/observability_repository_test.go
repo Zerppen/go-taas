@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+
+	observabilityv1 "github.com/go-taas/go-taas/proto/taas/observability/v1"
 )
 
 // newTestDB creates an in-memory sqlite DB with the request_logs
@@ -221,4 +223,67 @@ func TestPercentile(t *testing.T) {
 	assert.Equal(t, int64(100), percentile([]int64{100}, 0.95))
 	// [100,200,300] p95 -> rank ceil(2.85)=3 -> 300 (nearest-rank).
 	assert.Equal(t, int64(300), percentile([]int64{100, 200, 300}, 0.95))
+}
+
+// P99 is computed from the raw request latencies, not from bucket averages.
+func TestP99FromRawLatencies(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	day := time.Date(2026, 9, 24, 0, 0, 0, 0, time.UTC)
+	mustInsertLog(t, db, "org-1", testKey1, testModelA, day, 100, "success", 1, 1)
+	mustInsertLog(t, db, "org-1", testKey1, testModelA, day.Add(time.Minute), 200, "success", 1, 1)
+	mustInsertLog(t, db, "org-1", testKey1, testModelA, day.Add(2*time.Minute), 900, "success", 1, 1)
+
+	repo := NewRepository(db)
+	buckets, models, err := repo.AggregateOverview(ctx, "org-1", testModelA, day.Unix(), day.Add(time.Hour).Unix(), 3600)
+	require.NoError(t, err)
+	require.Len(t, buckets, 1)
+	assert.Equal(t, int64(900), buckets[0].P99LatencyMs)
+	require.Len(t, models, 1)
+	assert.Equal(t, int64(900), models[0].P99LatencyMs)
+
+	svc := NewForFVT(db)
+	svc.SetSessionOrgResolver(fakeSessionOrgResolver{org: "org-1"})
+	svc.SetSessionUserResolver(fakeSessionUserResolver{user: "user-1"})
+	svc.SetRoleGuard(fakeRoleGuard{allowed: true})
+	resp, err := svc.GetObservabilityOverview(ctxWithPath(context.Background(), "/api/v1/admin/observability"), &observabilityv1.GetObservabilityOverviewRequest{
+		Since:   day.Unix(),
+		Until:   day.Add(time.Hour).Unix(),
+		ModelId: testModelA,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(900), resp.Cards.P99LatencyMs)
+	// Nearest-rank P95 of three samples selects the largest sample.
+	assert.Equal(t, int64(900), resp.Cards.P95LatencyMs)
+}
+
+// TTFT percentiles come from the tracing table and are skipped when it is
+// absent.
+func TestTTFTSummary(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	day := time.Date(2026, 9, 24, 0, 0, 0, 0, time.UTC)
+	repo := NewRepository(db)
+
+	empty, err := repo.TTFTSummary(ctx, "org-1", "", day.Unix(), day.Add(time.Hour).Unix())
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), empty.Count)
+
+	require.NoError(t, db.Exec(`CREATE TABLE traces (id TEXT PRIMARY KEY, organization_id TEXT, api_key_id TEXT, model_id TEXT, ttft_ms INTEGER, created_at DATETIME)`).Error)
+	traces := []map[string]any{
+		{"id": "t1", "organization_id": "org-1", "api_key_id": "k1", "model_id": "m1", "ttft_ms": 100, "created_at": day},
+		{"id": "t2", "organization_id": "org-1", "api_key_id": "k1", "model_id": "m1", "ttft_ms": 200, "created_at": day.Add(time.Second)},
+		{"id": "t3", "organization_id": "org-1", "api_key_id": "k1", "model_id": "m1", "ttft_ms": 900, "created_at": day.Add(2 * time.Second)},
+		{"id": "t4", "organization_id": "org-2", "api_key_id": "k2", "model_id": "m1", "ttft_ms": 5000, "created_at": day.Add(3 * time.Second)},
+		{"id": "t5", "organization_id": "org-1", "api_key_id": "k1", "model_id": "m1", "ttft_ms": 0, "created_at": day.Add(4 * time.Second)},
+	}
+	for _, row := range traces {
+		require.NoError(t, db.Table("traces").Create(row).Error)
+	}
+
+	stats, err := repo.TTFTSummary(ctx, "org-1", "m1", day.Unix(), day.Add(time.Hour).Unix())
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), stats.Count)
+	assert.Equal(t, int64(200), stats.P50Ms)
+	assert.Equal(t, int64(900), stats.P95Ms)
 }

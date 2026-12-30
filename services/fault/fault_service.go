@@ -290,7 +290,7 @@ func (s *Service) ListIncidents(ctx context.Context, req *faultv1.ListIncidentsR
 		incidents = append(incidents, incidentToProto(row))
 	}
 	return &faultv1.ListIncidentsResponse{
-		Response: okResponse(),
+		Response:  okResponse(),
 		Incidents: incidents,
 		//nolint:gosec // G115: limit is capped by normalizePage.
 		PageMeta: &commonv1.PageMeta{Total: total, Offset: int64(offset), Limit: int32(limit)},
@@ -569,14 +569,36 @@ func incidentMessage(row *Incident) string {
 // incidentToProto maps an incident row to its wire projection.
 func incidentToProto(row *Incident) *faultv1.Incident {
 	out := &faultv1.Incident{
-		IncidentId:    row.ID,
-		Severity:      row.Severity,
-		Status:        row.Status,
-		RootCause:     row.RootCause,
-		TargetType:    row.TargetType,
-		TargetName:    row.TargetName,
-		StartedAt:     row.StartedAt.Unix(),
-		AutoRecovered: row.AutoRecovered,
+		IncidentId:      row.ID,
+		Severity:        row.Severity,
+		Status:          row.Status,
+		RootCause:       row.RootCause,
+		TargetType:      row.TargetType,
+		TargetName:      row.TargetName,
+		StartedAt:       row.StartedAt.Unix(),
+		AutoRecovered:   row.AutoRecovered,
+		Owner:           row.Owner,
+		AcknowledgedBy:  row.AcknowledgedBy,
+		SilencedBy:      row.SilencedBy,
+		SilenceReason:   row.SilenceReason,
+		FalsePositive:   row.FalsePositive,
+		FalsePositiveBy: row.FalsePositiveBy,
+		//nolint:gosec // G115: escalation level is a bounded operator counter.
+		EscalationLevel:  int32(row.EscalationLevel),
+		EscalatedBy:      row.EscalatedBy,
+		EscalationReason: row.EscalationReason,
+	}
+	if row.AcknowledgedAt != nil {
+		out.AcknowledgedAt = row.AcknowledgedAt.Unix()
+	}
+	if row.SilencedUntil != nil {
+		out.SilencedUntil = row.SilencedUntil.Unix()
+	}
+	if row.FalsePositiveAt != nil {
+		out.FalsePositiveAt = row.FalsePositiveAt.Unix()
+	}
+	if row.EscalatedAt != nil {
+		out.EscalatedAt = row.EscalatedAt.Unix()
 	}
 	if row.ResolvedAt != nil {
 		out.ResolvedAt = row.ResolvedAt.Unix()
@@ -587,8 +609,8 @@ func incidentToProto(row *Incident) *faultv1.Incident {
 // policyToProto maps a policy row to its wire projection.
 func policyToProto(row *FaultPolicy) *faultv1.AutoRecoveryPolicy {
 	out := &faultv1.AutoRecoveryPolicy{
-		AutoRestart:       map[string]bool{},
-		AutoReschedule:    map[string]bool{},
+		AutoRestart:        map[string]bool{},
+		AutoReschedule:     map[string]bool{},
 		DrainAlwaysConfirm: row.DrainAlwaysConfirm,
 	}
 	_ = jsonUnmarshalMap(row.AutoRestart, out.AutoRestart)
@@ -616,4 +638,208 @@ func normalizePage(page *commonv1.PageRequest) (offset, limit int) {
 // okResponse builds the success envelope.
 func okResponse() *commonv1.Response {
 	return &commonv1.Response{Code: 0, Message: "OK"}
+}
+
+// alertStepLimit bounds an operator-supplied detail before it is stored
+// in the 512-character incident_steps.detail column.
+const alertStepLimit = 500
+
+// requireTriageable loads the incident and rejects further triage once it
+// is marked as a false positive.
+func (s *Service) requireTriageableIncident(ctx context.Context, incidentID string) (*Repository, *Incident, error) {
+	repo, err := s.repository()
+	if err != nil {
+		return nil, nil, err
+	}
+	row, err := repo.GetIncident(ctx, incidentID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil, apierrors.New(apierrors.CodeFaultNotFound)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if row.FalsePositive {
+		return nil, nil, apierrors.Newf(apierrors.CodeFaultRecoveryInvalid, "invalid recovery action: incident is marked false positive")
+	}
+	return repo, row, nil
+}
+
+func (s *Service) alertStep(ctx context.Context, repo *Repository, incidentID, stepType, actor, detail string, now time.Time) error {
+	if len(detail) > alertStepLimit {
+		detail = detail[:alertStepLimit]
+	}
+	return repo.AddStep(ctx, incidentID, &IncidentStep{
+		ID: newUUID(), StepType: stepType, Actor: actor, Detail: detail, CreatedAt: now,
+	})
+}
+
+func (s *Service) alertAudit(ctx context.Context, actor, action, incidentID string) {
+	s.recordAudit(ctx, &audit.AuditEvent{
+		OrganizationID: "",
+		ActorUserID:    actor,
+		ActorType:      "user",
+		Action:         action,
+		ResourceType:   "incident",
+		ResourceID:     incidentID,
+		Result:         "success",
+	})
+}
+
+// AcknowledgeIncident records an operator acknowledgement.
+func (s *Service) AcknowledgeIncident(ctx context.Context, req *faultv1.AcknowledgeIncidentRequest) (*faultv1.AcknowledgeIncidentResponse, error) {
+	if err := s.requireAdminRole(ctx); err != nil {
+		return nil, err
+	}
+	repo, row, err := s.requireTriageableIncident(ctx, req.GetIncidentId())
+	if err != nil {
+		return nil, err
+	}
+	actor := s.actor(ctx)
+	now := time.Now().UTC()
+	if row.AcknowledgedAt == nil {
+		if err := repo.AcknowledgeIncident(ctx, row.ID, actor, now); err != nil {
+			return nil, err
+		}
+		if err := s.alertStep(ctx, repo, row.ID, StepAcknowledged, actor, "incident acknowledged", now); err != nil {
+			return nil, err
+		}
+		s.alertAudit(ctx, actor, "fault.incident.acknowledged", row.ID)
+	}
+	row, err = repo.GetIncident(ctx, row.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &faultv1.AcknowledgeIncidentResponse{Response: okResponse(), Incident: incidentToProto(row)}, nil
+}
+
+// AssignIncident sets or clears the incident owner.
+func (s *Service) AssignIncident(ctx context.Context, req *faultv1.AssignIncidentRequest) (*faultv1.AssignIncidentResponse, error) {
+	if err := s.requireAdminRole(ctx); err != nil {
+		return nil, err
+	}
+	repo, row, err := s.requireTriageableIncident(ctx, req.GetIncidentId())
+	if err != nil {
+		return nil, err
+	}
+	actor := s.actor(ctx)
+	now := time.Now().UTC()
+	owner := strings.TrimSpace(req.GetOwner())
+	if err := repo.AssignIncident(ctx, row.ID, owner, now); err != nil {
+		return nil, err
+	}
+	detail := "incident unassigned"
+	if owner != "" {
+		detail = "assigned to " + owner
+	}
+	if err := s.alertStep(ctx, repo, row.ID, StepAssigned, actor, detail, now); err != nil {
+		return nil, err
+	}
+	s.alertAudit(ctx, actor, "fault.incident.assigned", row.ID)
+	row, err = repo.GetIncident(ctx, row.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &faultv1.AssignIncidentResponse{Response: okResponse(), Incident: incidentToProto(row)}, nil
+}
+
+// SilenceIncident sets or clears a temporary notification silence.
+func (s *Service) SilenceIncident(ctx context.Context, req *faultv1.SilenceIncidentRequest) (*faultv1.SilenceIncidentResponse, error) {
+	if err := s.requireAdminRole(ctx); err != nil {
+		return nil, err
+	}
+	repo, row, err := s.requireTriageableIncident(ctx, req.GetIncidentId())
+	if err != nil {
+		return nil, err
+	}
+	actor := s.actor(ctx)
+	now := time.Now().UTC()
+	reason := strings.TrimSpace(req.GetReason())
+	var until *time.Time
+	stepType, detail := StepUnsilenced, "incident silence cleared"
+	if req.GetUntil() > 0 {
+		ts := time.Unix(req.GetUntil(), 0).UTC()
+		if !ts.After(now) {
+			return nil, apierrors.Newf(apierrors.CodeFaultRecoveryInvalid, "invalid recovery action: silence must end in the future")
+		}
+		until = &ts
+		stepType = StepSilenced
+		detail = "silenced until " + ts.Format(time.RFC3339) + ": " + reason
+	}
+	if err := repo.SilenceIncident(ctx, row.ID, actor, reason, until, now); err != nil {
+		return nil, err
+	}
+	if err := s.alertStep(ctx, repo, row.ID, stepType, actor, detail, now); err != nil {
+		return nil, err
+	}
+	s.alertAudit(ctx, actor, "fault.incident.silenced", row.ID)
+	row, err = repo.GetIncident(ctx, row.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &faultv1.SilenceIncidentResponse{Response: okResponse(), Incident: incidentToProto(row)}, nil
+}
+
+// EscalateIncident raises the escalation level and optionally assigns a
+// new owner.
+func (s *Service) EscalateIncident(ctx context.Context, req *faultv1.EscalateIncidentRequest) (*faultv1.EscalateIncidentResponse, error) {
+	if err := s.requireAdminRole(ctx); err != nil {
+		return nil, err
+	}
+	repo, row, err := s.requireTriageableIncident(ctx, req.GetIncidentId())
+	if err != nil {
+		return nil, err
+	}
+	actor := s.actor(ctx)
+	now := time.Now().UTC()
+	reason := strings.TrimSpace(req.GetReason())
+	owner := strings.TrimSpace(req.GetOwner())
+	if err := repo.EscalateIncident(ctx, row.ID, actor, reason, owner, now); err != nil {
+		return nil, err
+	}
+	detail := "escalated"
+	if owner != "" {
+		detail += " to " + owner
+	}
+	if reason != "" {
+		detail += ": " + reason
+	}
+	if err := s.alertStep(ctx, repo, row.ID, StepEscalated, actor, detail, now); err != nil {
+		return nil, err
+	}
+	s.alertAudit(ctx, actor, "fault.incident.escalated", row.ID)
+	row, err = repo.GetIncident(ctx, row.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &faultv1.EscalateIncidentResponse{Response: okResponse(), Incident: incidentToProto(row)}, nil
+}
+
+// MarkIncidentFalsePositive closes an incident as a false positive.
+func (s *Service) MarkIncidentFalsePositive(ctx context.Context, req *faultv1.MarkIncidentFalsePositiveRequest) (*faultv1.MarkIncidentFalsePositiveResponse, error) {
+	if err := s.requireAdminRole(ctx); err != nil {
+		return nil, err
+	}
+	repo, row, err := s.requireTriageableIncident(ctx, req.GetIncidentId())
+	if err != nil {
+		return nil, err
+	}
+	actor := s.actor(ctx)
+	now := time.Now().UTC()
+	reason := strings.TrimSpace(req.GetReason())
+	if err := repo.MarkFalsePositive(ctx, row.ID, actor, reason, now); err != nil {
+		return nil, err
+	}
+	detail := "marked false positive"
+	if reason != "" {
+		detail += ": " + reason
+	}
+	if err := s.alertStep(ctx, repo, row.ID, StepFalsePositive, actor, detail, now); err != nil {
+		return nil, err
+	}
+	s.alertAudit(ctx, actor, "fault.incident.false_positive", row.ID)
+	row, err = repo.GetIncident(ctx, row.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &faultv1.MarkIncidentFalsePositiveResponse{Response: okResponse(), Incident: incidentToProto(row)}, nil
 }

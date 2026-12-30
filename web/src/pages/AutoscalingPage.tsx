@@ -5,13 +5,16 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   api,
   ApiError,
+  formatTime,
+  isPermissionDenied,
   type AutoscalingPolicy,
   type GetAutoscalingPolicyResponse,
 } from '../api';
 import { useOrg } from '../org';
 import { useI18n } from '../i18n';
+import { navigate } from '../router';
 import { FieldLabel, FormLegend } from '../components/FormField';
-import { ErrorBanner } from '../components';
+import { ErrorBanner, PermissionDenied } from '../components';
 
 const DEFAULTS: AutoscalingPolicy = {
   enabled: true,
@@ -29,19 +32,44 @@ export default function AutoscalingPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [permissionDenied, setPermissionDenied] = useState(false);
+  const [lastChange, setLastChange] = useState<{ at: string; actor: string } | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [toast, setToast] = useState('');
 
   const load = useCallback(async () => {
     setError('');
     try {
-      const data = await api.get<GetAutoscalingPolicyResponse>(
-        '/api/v1/admin/autoscaling/policy',
-        orgId,
-      );
+      const [data, audit] = await Promise.all([
+        api.get<GetAutoscalingPolicyResponse>('/api/v1/admin/autoscaling/policy', orgId),
+        api
+          .get<{
+            auditEvents?: {
+              createdAt: string;
+              actorDisplayName?: string;
+              actorUsername?: string;
+              actorUserId?: string;
+            }[];
+          }>(
+            '/api/v1/admin/audit/events?resourceType=autoscaling_policy&page.limit=1&page.offset=0',
+            orgId,
+          )
+          .catch(() => ({ auditEvents: [] })),
+      ]);
       if (data.policy) setPolicy(data.policy);
+      const latest = audit.auditEvents?.[0];
+      setLastChange(
+        latest
+          ? {
+              at: latest.createdAt,
+              actor:
+                latest.actorDisplayName || latest.actorUsername || latest.actorUserId || '',
+            }
+          : null,
+      );
     } catch (e) {
-      setError(e instanceof Error ? e.message : t('autoscaling.loadFailed'));
+      if (isPermissionDenied(e)) setPermissionDenied(true);
+      else setError(e instanceof Error ? e.message : t('autoscaling.loadFailed'));
     } finally {
       setLoading(false);
     }
@@ -89,8 +117,10 @@ export default function AutoscalingPage() {
       );
       if (data.policy) setPolicy(data.policy);
       setToast(t('autoscaling.saved'));
+      void load();
     } catch (e) {
-      setError(e instanceof ApiError ? `${e.message} (code ${e.code})` : t('autoscaling.saveFailed'));
+      if (isPermissionDenied(e)) setPermissionDenied(true);
+      else setError(e instanceof ApiError ? `${e.message} (code ${e.code})` : t('autoscaling.saveFailed'));
     } finally {
       setSaving(false);
     }
@@ -106,6 +136,10 @@ export default function AutoscalingPage() {
     setFieldErrors({});
   };
 
+  if (permissionDenied) {
+    return <PermissionDenied title={t('autoscaling.title')} testId="autoscaling-page" />;
+  }
+
   if (loading) return <div className="loading">{t('common.loading')}</div>;
 
   return (
@@ -114,6 +148,26 @@ export default function AutoscalingPage() {
         <div>
           <h1>{t('autoscaling.title')}</h1>
           <div className="subtitle">{t('autoscaling.subtitle')}</div>
+        </div>
+        <div className="toolbar">
+          <button
+            className="secondary"
+            data-testid="autoscaling-audit-link"
+            onClick={() => navigate('/admin/audit-logs?resourceType=autoscaling_policy')}
+          >
+            {t('autoscaling.audit')}
+          </button>
+        </div>
+      </div>
+
+      <div className="detail-grid" data-testid="autoscaling-meta" style={{ marginBottom: 16 }}>
+        <div className="detail-item">
+          <div className="label">{t('autoscaling.lastChanged')}</div>
+          <div className="value">
+            {lastChange
+              ? `${formatTime(lastChange.at)}${lastChange.actor ? ` · ${lastChange.actor}` : ''}`
+              : t('autoscaling.noChanges')}
+          </div>
         </div>
       </div>
 

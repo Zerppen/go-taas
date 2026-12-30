@@ -23,14 +23,14 @@ func newAccountRepo(t *testing.T) (*AccountRepository, *gorm.DB) {
 func seedAccount(t *testing.T, repo *AccountRepository, orgID, mode string, balance, quota, used int64) *Account {
 	t.Helper()
 	account := &Account{
-		OrganizationID:    orgID,
-		Mode:              mode,
-		BalanceCents:      balance,
-		MonthlyQuotaCents: quota,
+		OrganizationID:     orgID,
+		Mode:               mode,
+		BalanceCents:       balance,
+		MonthlyQuotaCents:  quota,
 		UsedThisCycleCents: used,
-		OverdrawPolicy:    OverdrawBlock,
-		Currency:          "USD",
-		CycleStartedAt:    monthStartOf(time.Now().UTC()),
+		OverdrawPolicy:     OverdrawBlock,
+		Currency:           "USD",
+		CycleStartedAt:     monthStartOf(time.Now().UTC()),
 	}
 	created, _, err := repo.CreateAccount(context.Background(), account, 0)
 	require.NoError(t, err)

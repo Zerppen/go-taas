@@ -26,9 +26,10 @@ service BillingService {
     option (google.api.http) = {get: "/api/v1/admin/billing/prices"};
   }
 
-  // DeletePrice removes one price version. Charges already committed keep
-  // their stored amount and price_id; only future settlement stops using
-  // the version. An unknown id returns 10509.
+  // DeletePrice removes an unused price version. A version referenced by
+  // any charge record is kept as audit evidence and the call returns 10516;
+  // committed charges always keep their stored amount and price_id. An
+  // unknown id returns 10501 (CodePriceNotFound).
   // Admin-surface API: served under /api/v1/admin.
   rpc DeletePrice(DeletePriceRequest) returns (DeletePriceResponse) {
     option (google.api.http) = {delete: "/api/v1/admin/billing/prices/{price_id}"};
@@ -177,7 +178,9 @@ service BillingService {
 
   // ---- Payments, invoices & auto-recharge (feature-14) ----
 
-  // CreatePaymentChannel registers a payment channel.
+  // CreatePaymentChannel registers a payment channel. A "stripe" channel
+  // carries the merchant credentials and redirect URLs in its
+  // stripe config; the credentials are write-only.
   // Admin-surface API: served under /api/v1/admin.
   rpc CreatePaymentChannel(CreatePaymentChannelRequest) returns (CreatePaymentChannelResponse) {
     option (google.api.http) = {
@@ -211,6 +214,9 @@ service BillingService {
   }
 
   // CreatePaymentIntent creates a payment intent for a prepaid account.
+  // A mock channel settles through PayPaymentIntent; a real channel creates
+  // its hosted-checkout session and settles only through the signed PSP
+  // callback.
   // Admin-surface API: served under /api/v1/admin.
   rpc CreatePaymentIntent(CreatePaymentIntentRequest) returns (CreatePaymentIntentResponse) {
     option (google.api.http) = {
@@ -219,7 +225,9 @@ service BillingService {
     };
   }
 
-  // PayPaymentIntent completes a payment intent via the mock channel.
+  // PayPaymentIntent completes a payment intent via the mock channel. It
+  // is rejected for real PSP channels, whose payments settle only through
+  // their signed callbacks.
   // Admin-surface API: served under /api/v1/admin.
   rpc PayPaymentIntent(PayPaymentIntentRequest) returns (PayPaymentIntentResponse) {
     option (google.api.http) = {
@@ -259,6 +267,24 @@ service BillingService {
   // Admin-surface API: served under /api/v1/admin.
   rpc DownloadInvoice(DownloadInvoiceRequest) returns (DownloadInvoiceResponse) {
     option (google.api.http) = {get: "/api/v1/admin/billing/invoices/{invoice_id}:download"};
+  }
+
+  // MarkInvoicePaid settles an issued invoice (idempotent).
+  // Admin-surface API: served under /api/v1/admin.
+  rpc MarkInvoicePaid(MarkInvoicePaidRequest) returns (MarkInvoicePaidResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/admin/billing/invoices/{invoice_id}:mark-paid"
+      body: "*"
+    };
+  }
+
+  // VoidInvoice cancels an issued invoice (idempotent).
+  // Admin-surface API: served under /api/v1/admin.
+  rpc VoidInvoice(VoidInvoiceRequest) returns (VoidInvoiceResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/admin/billing/invoices/{invoice_id}:void"
+      body: "*"
+    };
   }
 
   // ---- Billing reports & CSV export (feature-25) ----
@@ -609,6 +635,11 @@ message CreateAccountRequest {
   // monthly_spend_limit_cents is the cross-mode monthly spend cap;
   // 0 = unlimited (feature #11, AD5).
   int64 monthly_spend_limit_cents = 5;
+  // organization_id lets a platform administrator create an account for a
+  // specific organization without switching the active organization. A tenant
+  // caller may leave it empty or repeat its own organization; naming another
+  // organization is forbidden.
+  string organization_id = 6;
 }
 
 message CreateAccountResponse {
@@ -618,6 +649,12 @@ message CreateAccountResponse {
 
 message ListAccountsRequest {
   taas.common.v1.PageRequest page = 1;
+  // organization_id narrows a platform administrator's fleet view. A tenant
+  // caller remains scoped to its own organization.
+  string organization_id = 2;
+  // query narrows a platform administrator's fleet view by organization name
+  // or organization id (case-insensitive substring).
+  string query = 3;
 }
 
 message ListAccountsResponse {
@@ -644,8 +681,22 @@ message UpdateAccountRequest {
   // overdraw_policy is "block" or "warn".
   string overdraw_policy = 4;
   // monthly_spend_limit_cents is the cross-mode monthly spend cap;
-  // 0 = unlimited (feature #11, AD5).
-  int64 monthly_spend_limit_cents = 5;
+  // 0 = unlimited (feature #11, AD5). Omitted keeps the stored value so
+  // an update that only edits the quota does not clear the spend cap.
+  optional int64 monthly_spend_limit_cents = 5;
+  // auto_recharge_* configure the per-account auto-recharge rule
+  // (prepaid only). Omitted fields keep their stored value, so an update
+  // that only edits the quota does not silently reset auto-recharge.
+  optional bool auto_recharge_enabled = 6;
+  // auto_recharge_threshold_cents is the balance floor that triggers a
+  // top-up; 0 is allowed (top up whenever the balance goes negative).
+  optional int64 auto_recharge_threshold_cents = 7;
+  // auto_recharge_topup_cents is the amount of each top-up; must be > 0
+  // when auto-recharge is enabled.
+  optional int64 auto_recharge_topup_cents = 8;
+  // auto_recharge_daily_cap_cents bounds the total auto-recharge per UTC
+  // day; 0 = unlimited.
+  optional int64 auto_recharge_daily_cap_cents = 9;
 }
 
 message UpdateAccountResponse {
@@ -740,6 +791,22 @@ message Account {
   int64 spent_this_cycle_cents = 15;
   // spend_limit_usage_percent is spent / limit; 0 when unlimited.
   int32 spend_limit_usage_percent = 16;
+  // organization_name is the tenant's display name, populated on the platform
+  // fleet view so an account row is readable without a second lookup.
+  string organization_name = 17;
+  // organization_state is the tenant's lifecycle state: "active" or
+  // "disabled". Empty only when the projection is unavailable.
+  string organization_state = 18;
+  // auto_recharge_enabled toggles the per-account auto-recharge rule.
+  bool auto_recharge_enabled = 19;
+  // auto_recharge_threshold_cents is the balance floor that triggers a
+  // top-up.
+  int64 auto_recharge_threshold_cents = 20;
+  // auto_recharge_topup_cents is the amount of each automatic top-up.
+  int64 auto_recharge_topup_cents = 21;
+  // auto_recharge_daily_cap_cents bounds the total auto-recharge per UTC
+  // day; 0 = unlimited.
+  int64 auto_recharge_daily_cap_cents = 22;
 }
 
 // Transaction is one append-only ledger row (AD7).
@@ -832,6 +899,13 @@ message ListOrganizationBalancesResponse {
   // currency is the platform billing currency, so the console can label a
   // tenant that has no account yet.
   string currency = 4;
+  // The following summary is computed over every organization in the fleet,
+  // not just the current page, so the console's headline strip is stable
+  // across pagination and filters.
+  int64 funded_count = 5;
+  int64 no_account_count = 6;
+  int64 prepaid_count = 7;
+  int64 prepaid_total_cents = 8;
 }
 
 // OrganizationBalance is one organization's money position.
@@ -899,18 +973,67 @@ message DebitOrganizationResponse {
 
 // ---- Payments, invoices & auto-recharge (feature-14) ----
 
+// StripeChannelConfig is the write-only configuration of a Stripe
+// Checkout payment channel. The platform never returns secret_key or
+// webhook_secret.
+message StripeChannelConfig {
+  // secret_key is the Stripe secret API key (sk_... or rk_...).
+  string secret_key = 1;
+  // webhook_secret is the signing secret of the Stripe webhook endpoint
+  // registered for this channel (whsec_...).
+  string webhook_secret = 2;
+  // success_url is where Stripe redirects the payer after a successful
+  // Checkout Session. It may contain Stripe's {CHECKOUT_SESSION_ID}
+  // placeholder.
+  string success_url = 3;
+  // cancel_url is where Stripe redirects the payer when Checkout is
+  // canceled. Optional.
+  string cancel_url = 4;
+}
+
+// WeChatChannelConfig is the merchant configuration for a WeChat Pay
+// Native (QR) channel. The private key and APIv3 key are write-only.
+message WeChatChannelConfig {
+  string app_id = 1;
+  string mch_id = 2;
+  string merchant_serial_no = 3;
+  string merchant_private_key = 4;
+  string api_v3_key = 5;
+  string platform_serial_no = 6;
+  string platform_certificate = 7;
+  string notify_url = 8;
+}
+
+// AlipayChannelConfig is the merchant configuration for an Alipay
+// precreate (QR) channel. The private key is write-only.
+message AlipayChannelConfig {
+  string app_id = 1;
+  string merchant_private_key = 2;
+  string alipay_public_key = 3;
+  string notify_url = 4;
+}
+
 message PaymentChannel {
   string channel_id = 1;
   string type = 2;
   string display_name = 3;
   bool enabled = 4;
   int64 created_at = 5;
+  // webhook_path is the public path at which this channel receives signed
+  // PSP callbacks. Empty for the mock channel.
+  string webhook_path = 6;
 }
 
 message CreatePaymentChannelRequest {
   string channel_id = 1;
   string type = 2;
   string display_name = 3;
+  // stripe is required when type is "stripe" and ignored otherwise.
+  StripeChannelConfig stripe = 4;
+  // wechat is required when type is "wechat" and ignored otherwise.
+  WeChatChannelConfig wechat = 5;
+  // alipay is required when type is "alipay" and ignored otherwise.
+  AlipayChannelConfig alipay = 6;
 }
 message CreatePaymentChannelResponse {
   taas.common.v1.Response response = 1;
@@ -951,6 +1074,11 @@ message PaymentIntent {
   int64 paid_at = 9;
   // pay_url is the channel redirect/QR URL (mock: a console pay URL).
   string pay_url = 10;
+  // currency is the ISO 4217 currency code the intent was created in.
+  string currency = 11;
+  // provider_ref is the PSP's identifier for the checkout session, for
+  // reconciliation with the provider's dashboard. Empty for the mock channel.
+  string provider_ref = 12;
 }
 
 message CreatePaymentIntentRequest {
@@ -990,7 +1118,7 @@ message Invoice {
   int64 period_end = 5;
   int64 total_cents = 6;
   string currency = 7;
-  string status = 8; // issued | paid
+  string status = 8; // issued | paid | void
   int64 issued_at = 9;
   int64 paid_at = 10;
 }
@@ -1028,6 +1156,20 @@ message DownloadInvoiceResponse {
   // content is a presentable JSON/HTML rendering of the invoice.
   string content = 2;
   string content_type = 3;
+}
+message MarkInvoicePaidRequest {
+  string invoice_id = 1;
+}
+message MarkInvoicePaidResponse {
+  taas.common.v1.Response response = 1;
+  Invoice invoice = 2;
+}
+message VoidInvoiceRequest {
+  string invoice_id = 1;
+}
+message VoidInvoiceResponse {
+  taas.common.v1.Response response = 1;
+  Invoice invoice = 2;
 }
 
 // ---- Billing reports & CSV export (feature-25) ----
@@ -1417,4 +1559,12 @@ message GetForecastResponse {
   repeated ForecastBucket history = 5;
   repeated ForecastPoint forecast = 6;
   ForecastSummary summary = 7;
+  // confidence_level is the nominal coverage of the prediction band
+  // (0.95). The band is a normal-approximation heuristic, not a formal
+  // guarantee: it widens as 1.96 x population standard deviation x
+  // sqrt(forecast step).
+  double confidence_level = 8;
+  // assumptions lists the method's explicit limits and modeling
+  // assumptions so the UI can label the forecast honestly.
+  repeated string assumptions = 9;
 }

@@ -14,14 +14,15 @@
 
 ### 1.1 目标
 
-- 实现 `taas.billing.v1.BillingService` 接口面：`SetPrice` 与 `ListPrices`（既有占位 → 实现）、`ListBills`（占位 → 实现）、新增 `ListCharges` RPC，以及增量 proto 扩展（`SetPrice` 增 `cached_price_per_million`、`effective_from`、`tiers`；`ListPrices` 增 `accelerator_type` 过滤与 `include_history`；`PriceEntry` 增 `price_id`、缓存费率、`effective_from`、`tiers`；新增 `PriceTier` 与 `ChargeRecordSummary` 消息）。`GetBalance` 保持返回 10503 的占位（特性 #8 的契约）。
+- 实现 `taas.billing.v1.BillingService` 接口面：`SetPrice` 与 `ListPrices`（既有占位 → 实现）、`ListBills`（占位 → 实现）、新增 `DeletePrice` 与 `ListCharges` RPC，以及增量 proto 扩展（`SetPrice` 增 `cached_price_per_million`、`effective_from`、`tiers`；`ListPrices` 增 `accelerator_type` 过滤与 `include_history`；`PriceEntry` 增 `price_id`、缓存费率、`effective_from`、`tiers`；新增 `PriceTier` 与 `ChargeRecordSummary` 消息）。`GetBalance` 保持返回 10503 的占位（特性 #8 的契约）。
 - **按生效时间版本化的价格矩阵**（D1）：`price_entries` 行以 `(model_id, accelerator_type, effective_from)` 唯一为键；时刻 *t* 的适用价格是 `effective_from ≤ t` 中最大者；相同键的 `SetPrice` 原位更新（FR1、AC1、AC3）。
 - **阶梯定价**（D3）：条目上的有序档位；按组织 `(model, card)` 在计算本次计费**之前**的当月累计 token 量选择档位；平价条目忽略用量（FR4.4、AC8）。
 - **可计费用量摄取**（D5）：`billing` 模块在 `metering.events` 上运行自己的消费者，按 `request_id` 幂等地写入按请求的 `usage_lines`，卡型按 D6 链路解析（事件字段 → 按 `service_id` 查 `infer` 服务 → `default`）（FR3、AC4、AC5）。
 - **计费引擎**（D7）：`billing.settlements` 消费者 + 对账 runner（与计量结算相同的小时资格规则），两者汇聚到同一 `PriceOnce(key, hour)`；每个 `(api_key, model, card, hour)` 分组一条计费记录，靠唯一复合索引保证幂等；未定价分组产出 `amount = 0`、`priced = false`（D8），绝不阻塞任何环节（FR4、AC6–AC11）。
 - **计费与账单查询**（D9）：`ListCharges`（过滤、分页、组织范围）与 `ListBills`（读取时计算的月度聚合、确定性 `bill_id = {org}-{YYYYMM}`）（FR5、AC12、AC16）。
 - **控制台定价与账单页面**（D11）：`/admin/pricing`（矩阵、设置价格对话框、历史开关）与 `/admin/billing`（月度账单、计费下钻）（FR6、AC14、AC15）。
-- **新错误码**（D10）：10507 `CodePriceInvalid`、10508 `CodeBillingRangeInvalid`。
+- **受保护的价格删除**（D12）：`DeletePrice` 硬删除未被引用的版本；被任一 `charge_records.price_id` 引用的版本返回 10516 `CodePriceInUse` 并保留为审计凭证；未知 id 返回 10501。
+- **新错误码**（D10）：10507 `CodePriceInvalid`、10508 `CodeBillingRangeInvalid`、10516 `CodePriceInUse`。
 
 ### 1.2 非目标
 
@@ -30,7 +31,7 @@
 | 余额（预付）/ 配额（后付）账户模式、资金冻结、余额不足拒绝 | 特性 #8 |
 | 支付、发票、回执、催缴 | 未来（#8 之后） |
 | 套餐/捆绑包（预付 token 包） | 未来（与 #8 余额纠缠） |
-| 价格删除 / 矩阵重置 | 未来运营工具 |
+| 矩阵重置（运营工具） | 未来运营工具 |
 | 用量明细保留期清理 | 未来运维强化（明细约 1 行/请求；需要时镜像凭证保留期） |
 | 记录内档位拆分与期末找平 | D3 的未来细化 |
 | 已计费记录的追溯重定价 | v1 永不做（计费记录是不可变凭证） |
@@ -125,7 +126,7 @@ flowchart TD
 - 复合唯一索引 `idx_price_entries_cell_version (model_id, accelerator_type, effective_from)` 是 upsert 键：`SetPrice` 执行 INSERT … ON CONFLICT DO UPDATE — 相同 `(model, card, effective_from)` 的重复保存更新费率/档位并刷新 `updated_at`（FR1.1、AC1）。
 - 价格查找（`ApplicablePrice`）：`WHERE model_id = ? AND accelerator_type = ? AND effective_from <= ? ORDER BY effective_from DESC LIMIT 1` — 按生效时间选择（D1、AC3），由该复合索引直接支撑。
 - 档位存为 JSON（`gorm.io/datatypes.JSON`，既有模式）而非子表：档位总是随条目一起读写、从不独立查询 — 子表只会增加一次 join 和第二条写路径，查询收益为零。
-- v1 无删除（D12）：被替代的版本留作历史；带 `include_history` 的 `ListPrices` 是审计视图（FR2.2、US6）。
+- 删除受保护（D12）：仅当没有任何 `charge_records.price_id` 引用该版本时，`DeletePrice` 才硬删除；被引用的版本保留为审计凭证并返回 10516。未被引用的旧版本否则仍留作历史；带 `include_history` 的 `ListPrices` 是审计视图（FR2.2、US6）。
 - 不外键关联 `models`：价格可以在模型注册前设置（运营者预置定价），且必须比模型删除活得更久（财务凭证，同凭证表的推理）。
 
 ### 3.2 `usage_lines` 表
@@ -205,12 +206,13 @@ func (r *InferRepository) AcceleratorTypesByServiceIDs(ctx context.Context, ids 
 
 ### 4.1 RPC 接口面
 
-所有 API 属于 **`taas.billing.v1.BillingService`**（proto：`proto/taas/billing/v1/billing.proto`），经控制网关以 HTTP 提供。四个既有 RPC 原为占位，现均已实现（`GetBalance` 由后续账户模式特性实现）；新增一个 RPC。proto 变更仅增量。
+所有 API 属于 **`taas.billing.v1.BillingService`**（proto：`proto/taas/billing/v1/billing.proto`），经控制网关以 HTTP 提供。既有占位均已实现（`GetBalance` 由后续账户模式特性实现）；新增 `DeletePrice` 与 `ListCharges`。proto 变更仅增量。
 
 | RPC | HTTP | 状态 | 用途 |
 | --- | --- | --- | --- |
 | `SetPrice` | `PUT /api/v1/admin/billing/prices` | 占位 → 实现 | upsert 一个矩阵单元格版本；请求增 `cached_price_per_million`（6）、`effective_from`（7）、`tiers`（8） |
 | `ListPrices` | `GET /api/v1/admin/billing/prices` | 占位 → 实现 | 矩阵视图 / 历史；请求增 `accelerator_type`（3）、`include_history`（4）；`PriceEntry` 增 `price_id`、`cached_price_per_million`、`effective_from`、`tiers` |
+| `DeletePrice` | `DELETE /api/v1/admin/billing/prices/{price_id}` | **新增** | 删除未使用的价格版本；被引用版本返回 10516，未知 id 返回 10501 |
 | `ListCharges` | `GET /api/v1/admin/billing/charges` | **新增** | 计费记录下钻：过滤 `api_key_id`、`model_id`、`since`/`until` |
 | `ListBills` | `GET /api/v1/admin/billing/bills` | 占位 → 实现 | 月度账单汇总；`BillSummary` 增已计价/未计价计数 |
 | `GetBalance` | `GET /api/v1/admin/billing/balance` | 已实现（特性 #8） | 返回组织账户快照；未入金组织渲染 `has_account=false` 而非报错 |
@@ -261,6 +263,8 @@ type PriceLookup interface {
 | 8 | 档位：除最后一档外 `up_to_tokens` > 0；最后一档 `up_to_tokens` = 0；严格递增；档位费率 ≥ 0 | 10507 | price invalid |
 
 `ListCharges` / `ListBills` 校验时间范围（10508）。`metering.events` 消费者套用计量校验矩阵（10401 等价，记日志并永久跳过 — FR3.3）。
+
+`DeletePrice` 对空 `price_id` 返回 10507。格式合法但未命中任何版本的 id 返回 10501 `CodePriceNotFound`；被任一 `charge_records.price_id` 引用的版本返回 10516 `CodePriceInUse` 并保留为审计凭证。已入账金额及其存储的 `price_id` 永不改写。
 
 ### 4.4 计费状态模型
 
@@ -442,12 +446,14 @@ sequenceDiagram
 
 ## 6. 错误处理
 
-所有错误都是统一信封中的 `pkg/errors` 业务码。新分配两个码（D10）；其余均已存在。
+所有错误都是统一信封中的 `pkg/errors` 业务码。新分配三个码（D10）；其余均已存在。
 
 | 条件 | 码 | 常量 | 备注 |
 | --- | --- | --- | --- |
 | 畸形价格（校验矩阵） | 10507 | `CodePriceInvalid` | **新增**；规范消息 "price invalid" |
 | 畸形时间范围（`since > until`、跨度 > 366 天） | 10508 | `CodeBillingRangeInvalid` | **新增**；规范消息 "billing range invalid" |
+| 删除被计费记录引用的价格版本 | 10516 | `CodePriceInUse` | **新增**；规范消息 "price in use by charge records"；版本保留 |
+| 删除未知价格 id | 10501 | `CodePriceNotFound` | 既有；规范消息 "price not found" |
 | 查询 API 缺 `X-Organization-Id` | 10001 | `CodeUnauthorized` | 既有；`resolveOrganizationID` 模式 |
 | 无组织作用域的余额查询 | 10503 | `CodeAccountNotFound` | 空作用域仍视为错误；未入金组织返回 `has_account=false` |
 | 数据库 / MQ 基础设施故障 | 500 | `CodeInternal` | 经错误归一化 |
@@ -508,15 +514,15 @@ Runner/消费者侧的失败不是 RPC 错误：计费执行遇到瞬时数据�
 | 模块 | 文件 | 内容 |
 | --- | --- | --- |
 | `services/billing` | `billing_model.go` | GORM 模型 `PriceEntry`、`UsageLine`、`ChargeRecord` + `TableName` |
-| | `billing_repository.go` | `Repository`（价格 upsert/查找/列表、用量明细摄取、计费事务、计费/账单查询） |
+| | `billing_repository.go` | `Repository`（价格 upsert/查找/列表/删除、用量明细摄取、计费事务、计费/账单查询） |
 | | `event_consumer.go` | `EventConsumer` — `metering.events` 订阅者（Runner） |
 | | `settlements_consumer.go` | `SettlementsConsumer` — `billing.settlements` 订阅者（Runner） |
 | | `reconciliation_runner.go` | `ReconciliationRunner` — 计费安全网（Runner） |
 | | `pricing.go` | `PriceOnce` 核心：分组、价格查找、档位选择、金额公式 |
-| | `service.go` | RPC 实现（四个）+ `Migrate` + `NewForFVT` + `MigrateSchemaForFVT` |
+| | `service.go` | RPC 实现 + `Migrate` + `NewForFVT` + `MigrateSchemaForFVT` |
 | `services/infer` | `infer_repository.go` | `AcceleratorTypesByServiceIDs`（增量只读助手） |
-| `pkg/errors` | `codes.go` | `CodePriceInvalid`（10507）、`CodeBillingRangeInvalid`（10508） |
-| | `messages.go` | 两个新码的规范消息 |
+| `pkg/errors` | `codes.go` | `CodePriceInvalid`（10507）、`CodeBillingRangeInvalid`（10508）、`CodePriceInUse`（10516） |
+| | `messages.go` | 新码的规范消息 |
 | `pkg/config` | `api.go` | `BillingConfig`（含 `Currency`、`EventConsumer`、`SettlementsConsumer`、`Reconciliation` 子节） |
 | | `configuration.go` | 新键的 `applyDefaults` + `Validate` 规则 |
 | `apps/taas-server` | `main.go` | 在 `srv.Init()` 后注册三个 Runner |
@@ -586,13 +592,14 @@ type ChargeRecord struct {
 `Repository`（内嵌 `database.BaseRepository[PriceEntry]`，持有 `*database.Manager` — 既有模式）：
 
 - `UpsertPrice(ctx, entry *PriceEntry) (*PriceEntry, error)` — 带 `clause.OnConflict{Columns: [model, card, effective_from], DoUpdates: 费率/档位/updated_at}` 的 INSERT；返回已存行（含 `price_id`）。upsert 原语（AC1）。
+- `DeletePrice(ctx, priceID string) (bool, error)` — 检查是否存在引用该 id 的 `charge_records.price_id`；存在则返回 `ErrPriceInUse`，否则硬删除 `price_entries` 行；`false` 表示未命中（映射为 10501）。
 - `ApplicablePrice(ctx, modelID, cardType string, at int64) (*PriceEntry, error)` — `WHERE model_id = ? AND accelerator_type = ? AND effective_from <= ? ORDER BY effective_from DESC LIMIT 1`；缺失返回 nil（调用方套用 D6 回退链）。
 - `ListPrices(ctx, filter PriceFilter) ([]*PriceEntry, int64, error)` — 当前视图：每个 `(model, card)` 取 `effective_from ≤ now` 最大者加 `effective_from > now`（已排期）；历史视图（`include_history`）：全部版本。过滤：model、card。按 `model_id, accelerator_type, effective_from DESC` 排序；返回 `page_meta` 总数。
 - `IngestUsageLine(ctx, line *UsageLine) (*UsageLine, error)` — 对 `request_id` 带 `clause.OnConflict{DoNothing: true}` 的 INSERT；冲突时重查。幂等原语（AC4）。
 - `UnchargedGroups(ctx, apiKeyID string, periodStart, periodEnd int64) ([]UsageGroup, error)` — `SELECT model_id, accelerator_type, SUM(tokens), COUNT(*) FROM usage_lines WHERE api_key_id = ? AND completed_at >= ? AND completed_at < ? AND charged_charge_id IS NULL GROUP BY model_id, accelerator_type`（计费扫描；无方言问题 — 普通 SQL 聚合 sqlite 与 Postgres 都能处理）。
 - `UnchargedHourBuckets(ctx, eligibleBefore time.Time) ([]HourBucket, error)` — `SELECT DISTINCT api_key_id, (bucket) FROM usage_lines WHERE charged_charge_id IS NULL AND completed_at < ?`（对账扫描；在 Go 中对去重后的 key 列表分桶，计量 runner 的做法）。
 - `ChargeGroup(ctx, group UsageGroup, record *ChargeRecord) error` — 一个 `Manager.WithinTx` 事务：对分组-周期唯一索引带 `clause.OnConflict{DoNothing: true}` 地 INSERT 计费记录（已存在则为空操作 — 重跑安全，AC10），然后 `UPDATE usage_lines SET charged_charge_id = ? WHERE api_key_id = ? AND model_id = ? AND accelerator_type = ? AND completed_at >= ? AND completed_at < ? AND charged_charge_id IS NULL`。
-- `MonthToDateTokens(ctx, orgID, modelID, cardType string, monthStart int64, before int64) (int64, error)` — 该组织 `(model, card)` 本月（不含当前小时）计费记录的 `SUM(prompt+completion+cached+reasoning)`（D3 的用量输入）。
+- `MonthToDateTokens(ctx, orgID, modelID, cardType string, monthStart int64, before int64) (int64, error)` — 该组织 `(model, card)` 本月（不含当前小时）计费记录的 `SUM(prompt+completion+reasoning)`；cached 是 prompt 的子集，不重复相加（D3 的用量输入）。
 - `ListCharges(ctx, filter ChargeFilter) ([]*ChargeRecord, int64, error)` — 过滤：组织（恒定）、api_key_id、model_id、`period_start` 上的 since/until；`period_start DESC`；分页。
 - `BillSummaries(ctx, orgID string, since, until int64, offset, limit int) ([]BillSummaryRow, int64, error)` — 在 Go 中对该组织记录做月度分桶（无方言问题，计量 runner 的分组做法）；`bill_id = fmt.Sprintf("%s-%s", orgID, month.Format("200601"))`。
 
@@ -609,6 +616,7 @@ type ChargeRecord struct {
 - `handleMeteringEvent(ev *meteringEvent) error` — 共享摄取核心：校验（计量规则）→ D6 卡型解析（事件字段 → `AcceleratorTypesByServiceIDs` → `default`）→ `IngestUsageLine`。仅由 `metering.events` 消费者调用（RPC 路径属于 metering 而非 billing — D5）。
 - `SetPrice` — 校验矩阵（第 4.3 节）→ 构建 `PriceEntry`（UUID v4、`effective_from` 缺省当前时间、`currency` 取配置）→ `UpsertPrice` → 返回 `price_id`。
 - `ListPrices` — 规范化分页、`ListPrices`、映射为 `PriceEntry` proto（档位从 JSON 解码）。
+- `DeletePrice` — 空 id 返回 10507 → `Repository.DeletePrice` → `ErrPriceInUse` 时 10516，未命中时 10501，否则成功。
 - `ListCharges` — 解析组织（10001）、校验范围（10508）、规范化分页、映射为 `ChargeRecordSummary`。
 - `ListBills` — 解析组织、校验范围、`BillSummaries`、映射为 `BillSummary` proto（`bill_id`、金额、周期、已计价/未计价计数）。
 - `GetBalance` — 由 billing 账户服务实现（特性 #8）：返回账户快照，未入金组织返回 `has_account=false`。
@@ -653,21 +661,21 @@ if runner := billing.NewReconciliationRunner(srv.Components()); runner != nil {
 
 ### 10.5 控制台（不在仓库范围内，契约摘要）
 
-控制台是独立交付物；本设计固定其契约：定价页（`/admin/pricing`，导航项位于用量之后）— 矩阵表（模型、卡型、每 1M 输入/输出/缓存费率含币种、档位摘要、当前/已排期生效徽标、更新时间）、设置价格对话框（模型下拉来自目录、卡型输入带建议、三个费率、末行为无上限的档位编辑器、默认当前的生效时间、币种只读）、单元格历史开关、内联 10507 错误、空态；账单页（`/admin/billing`，导航项位于定价之后）— 月度账单表（月份、金额、币种）、计费下钻对话框（按 key/模型/卡型行：tokens、请求数、金额、计价标记、未定价高亮）、空态；两页可见时均 60 秒轮询（FR6、AC14、AC15）。`web/src/api.ts` 增 `PriceEntry`、`PriceTier`、`ChargeRecordSummary`、`BillSummary` 类型（int64 按字符串）。
+控制台是独立交付物；本设计固定其契约：定价页（`/admin/pricing`，导航项位于用量之后）— 矩阵表（模型、卡型、每 1M 输入/输出/缓存费率含币种、档位摘要、当前/已排期生效徽标、更新时间）、设置价格对话框（模型文本输入 + 目录 datalist 建议及未解析提示、卡型输入带建议、三个费率、末行为无上限的档位编辑器、默认当前的生效时间、币种只读）、受保护删除（内联 10507/10516 错误）、单元格历史开关、空态；账单页（`/admin/billing`，导航项位于定价之后）— 月度账单表（月份、金额、币种）、计费下钻对话框（按 key/模型/卡型行：tokens、请求数、金额、计价标记、未定价高亮）、空态；两页可见时均 60 秒轮询（FR6、AC14、AC15）。`web/src/api.ts` 增 `PriceEntry`、`PriceTier`、`ChargeRecordSummary`、`BillSummary` 类型（int64 按字符串）。
 
 ### 10.6 测试策略
 
 **单元测试**（`services/billing`，每测试 sqlite 内存库）：
 
-- `billing_repository_test.go`：`UpsertPrice` 正常路径 + 原位更新（AC1）；`ApplicablePrice` 版本选择边界（AC3）；`IngestUsageLine` 幂等（AC4）；`UnchargedGroups` 分组求和；`ChargeGroup` 标记 + 重跑空操作（AC10）；`MonthToDateTokens` 月度范围；`BillSummaries` 月度分桶与 `bill_id` 确定性（AC12）。
+- `billing_repository_test.go`：`UpsertPrice` 正常路径 + 原位更新（AC1）；`DeletePrice` 未引用删除、被引用拒绝、未知 id 返回；`ApplicablePrice` 版本选择边界（AC3）；`IngestUsageLine` 幂等（AC4）；`UnchargedGroups` 分组求和；`ChargeGroup` 标记 + 重跑空操作（AC10）；`MonthToDateTokens` 月度范围；`BillSummaries` 月度分桶与 `bill_id` 确定性（AC12）。
 - `pricing_test.go`：D2 金额公式精确到分（AC7）；档位选择边界 — 当月首笔第 1 档、跨过 `up_to_tokens` 选下一档（AC8）；default 卡回退与未定价标记（AC9）；基于种子明细的 `PriceOnce` 端到端（AC6）。
-- `service_test.go`（框架模式）：`SetPrice` 校验矩阵 → 10507（AC2）；范围校验 → 10508（AC12）；经 metadata 上下文的组织范围（AC16）。
+- `service_test.go`（框架模式）：`SetPrice` 校验矩阵 → 10507（AC2）；`DeletePrice` 空 id → 10507、未知 id → 10501、被引用版本 → 10516；范围校验 → 10508（AC12）；经 metadata 上下文的组织范围（AC16）。
 - `event_consumer_test.go`：卡型解析链 — 事件字段、服务查询、default（AC5）；畸形事件永久跳过（AC4）。
 - `settlements_consumer_test.go` + `reconciliation_runner_test.go`：事件触发 `PriceOnce`；重投空操作（AC10）；runner 无事件也为未计费小时计价（AC11）；资格边界（AC11）。
 
 **FVT**（`test/fvt/pricing_fvt_test.go`，计量 FVT 模式）：文件型 sqlite + `billing.MigrateSchemaForFVT` + recordingBus + `billing.NewForFVT(db, bus)` + 带生产拦截器的 gRPC 服务器 + 带 `FVTHeaderMatcher` 的网关 mux；真实消费者在总线上运行。走查：经网关 `SetPrice`（AC1）、10507（AC2）、向总线发布带卡型的合成计量事件 → 用量明细（AC4、AC5）、调用计量结算 → `billing.settlements` 事件 → 金额正确的计费记录（AC6、AC7、AC13）、经网关 `ListCharges`/`ListBills`（AC12）、第二组织的隔离（AC16）。
 
-**E2E**（`test/e2e/tests/pricingBills.js`，usageMetering.js 模式）：针对 compose 栈 — 定价页渲染矩阵 + 对话框创建条目刷新后出现 + 内联 10507（AC14）；账单页渲染汇总 + 下钻 + 空态（AC15）。计费数据经 FVT 式直连路径播种（e2e 聚焦控制台；API 行为由 FVT 覆盖）。
+**E2E**（`test/e2e/tests/pricingBills.js`，usageMetering.js 模式）：针对 compose 栈 — 定价页渲染矩阵 + 对话框创建条目刷新后出现 + 内联 10507 + 删除被引用版本浮出 10516（AC14）；账单页渲染汇总 + 下钻 + 空态（AC15）。计费数据经 FVT 式直连路径播种（e2e 聚焦控制台；API 行为由 FVT 覆盖）。
 
 **回归**：既有四个 e2e 套件必须保持绿色（billing 之外无行为变更；metering proto 变更为增量）。
 
@@ -688,7 +696,7 @@ if runner := billing.NewReconciliationRunner(srv.Components()); runner != nil {
 | AC11 — 对账 runner 无事件也计价；资格 | `ReconcileOnce` + 资格规则 | 单元 |
 | AC12 — ListCharges/ListBills 行为；10508 | 查询 RPC + 范围校验 | FVT |
 | AC13 — 全链路 FVT | FVT 走查 | FVT |
-| AC14 — 定价页渲染；对话框；内联错误 | 控制台契约（10.5） | E2E |
+| AC14 — 定价页渲染；对话框；删除（引用时 10516）；内联错误 | 控制台契约（10.5）、DeletePrice | E2E |
 | AC15 — 账单页渲染；下钻；空态 | 控制台契约（10.5） | E2E |
 | AC16 — 计费/账单查询的组织范围 | `resolveOrganizationID` 模式 | FVT |
 
@@ -701,7 +709,7 @@ if runner := billing.NewReconciliationRunner(srv.Components()); runner != nil {
 | 余额/配额模式、冻结、余额不足 | 特性 #8 |
 | 支付、发票、回执 | 未来（#8 之后） |
 | 套餐/捆绑包 | 未来 |
-| 价格删除 / 矩阵重置 | 未来运营工具 |
+| 矩阵重置 | 未来运营工具 |
 | 用量明细保留期 | 未来运维强化 |
 | 记录内档位拆分、期末找平 | D3 的未来细化 |
 | 追溯重定价 | v1 永不做 |

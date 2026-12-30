@@ -7,6 +7,8 @@
 | 归属模块 | `billing`（对 `charge_records` 的只读聚合，用于成本归因），`metering`（只读：来自 `usage_records` 的 token 总数，用于每 token 成本），`web` 管理控制台（`CostAnalyticsPage`）与终端用户控制台（`UserCostAnalyticsPage`），`pkg/server` 网关（管理前缀与用户前缀绑定） |
 | 相关文档 | [架构设计](./architecture.md) — 第 2.6 节 `billing` · [用量仪表盘与按请求成本归因](./usage-dashboard.zh-cn.md) — 姊妹只读仪表盘及其内联 SVG 图表、新鲜度、范围与 group-by 约定 · [API Key 用量分析](./api-key-usage-analytics.zh-cn.md) — 姊妹按 Key 分析及其 Top Keys 排名 · [模型 × 卡型价格矩阵与阶梯定价](./pricing.zh-cn.md) — 每个成本数字背后的计费公式与生效日期价格 · [控制台面分离](./console-surface-separation.zh-cn.md) — 本特性横跨的两个面、`UserShell`/`AdminShell` 约定、掩码投影规则 |
 | 状态 | 已实现 |
+ 
+> **2026-12 更新：** 平台管理员的成本页面（`/admin/cost` 及其下钻）和导航入口已删除；平台管理员改用**用量统计**页（`/admin/usage`）做全平台成本/用量分析，明细表按每页 20 条分页。管理面成本接口为兼容保留，租户 `/cost` 页面不变。详见 [控制台用量/计费整理](./console-billing-usage-consolidation.zh-cn.md)。
 
 ---
 
@@ -38,7 +40,7 @@ go-taas 把已结算用量转成带金额的 `charge_records`（按 Key × 模�
 | # | 决策 | 依据 |
 | --- | --- | --- |
 | D1 | **成本分析存在于两个面，作用域清晰拆分。** 管理面（`/admin/cost`、`/api/v1/admin/cost/*`）是**集群级成本归因** — 所有组织、模型与 Key，带维度拆解、成本趋势与每 token 成本。终端用户面（`/cost`、`/api/v1/cost/*`）是**租户作用域成本归因** — 租户自己的模型与 Key，带相同的拆解、趋势与每 token 成本，且无服务 id 或运营者内部信息 | 运营者需要跨组织成本归因来管理平台支出；租户需要自己的成本归因来管理预算。按面拆分遵循特性 #17 的掩码投影规则：租户绝不能看到运营者编排内部信息，运营者的集群视图也是运营者作用域。两个面共享相同的卡片、图表与拆解组件 |
-| D2 | **成本由 `charge_records` 派生**（每 Key × 模型 × 卡型 × 小时携带金额，特性 #5），在服务端按维度聚合。指标族为**成本**（整数分）、**token**（来自 `usage_records`，输入 + 输出 + 缓存 + 推理）与**每 token 成本**（客户端派生为成本 ÷ token）。 | `charge_records` 携带权威的按 Key 成本（特性 #5）；`usage_records` 携带 token 总数（特性 #4）。服务端聚合保持负载小且客户端依赖精简 |
+| D2 | **成本由 `charge_records` 派生**（每 Key × 模型 × 卡型 × 小时携带金额，特性 #5），在服务端按维度聚合。指标族为**成本**（整数分）、**token**（总量 = prompt + completion + reasoning；缓存是 prompt 的子集，不重复相加）与**每 token 成本**（客户端派生为成本 ÷ 该总量）。 | `charge_records` 携带权威的按 Key 成本（特性 #5）；`usage_records` 携带 token 计数（特性 #4）。服务端聚合保持负载小且客户端依赖精简；排除缓存使分母保持可加并与计费公式一致 |
 | D3 | **每个面形状一个 RPC**，而非扩展 `GetUsageDashboard`：`GetCostAnalyticsOverview`（管理面集群：卡片 + 维度拆解 + 成本趋势 + 每 token 成本）与 `GetCostAnalytics`（管理面按维度下钻与终端用户面按维度视图：单维度值卡片 + 趋势）。终端用户面复用 `GetCostAnalytics`，作用域到租户自己的组织 | 成本页面需要多种形状（头部卡片、维度拆解、趋势）；把它们塞进 `GetUsageDashboard` 会破坏其既有的 group-by 语义，而分开调用会重现 N+1 慢控制台。专用 RPC 对把成本关注点从用量仪表盘的面中分离出来 |
 | D4 | **`dimension` 是服务端** — `organization`（仅管理面）、`model`、`api_key` — 切换它即重新拉取。**指标切换（成本 / token / 每 token 成本）是客户端**，因为每个桶携带全部三个指标 | 负载保持一个维度宽；切换感觉即时（AWS/OpenAI 模式）。管理面支持 `organization` 维度；终端用户面只支持 `model` 与 `api_key`（租户只见自己的组织） |
 | D5 | **时间桶随范围自适应**：范围 ≤ 7 天用小时桶，范围 > 7 天用日桶。范围上限 **92 天**，校验复用 **10404**（计量范围契约） | 短范围的小时粒度显示日内成本尖峰；长范围的日粒度保持负载小。92 天上限与 10404 复用让范围契约与每个计量查询统一（usage-dashboard D6） |

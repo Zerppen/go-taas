@@ -3,11 +3,13 @@ package optimization
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 	"gorm.io/gorm"
 
 	"github.com/go-taas/go-taas/pkg/config"
@@ -40,6 +42,12 @@ type RoleGuard interface {
 	RequireRole(ctx context.Context, orgID, userID, minRole string) error
 }
 
+// ProjectAdminChecker authorizes a project-scoped admin view. It accepts
+// the organization's admin/owner or an admin of the named project.
+type ProjectAdminChecker interface {
+	RequireProjectAdmin(ctx context.Context, projectID string) error
+}
+
 // AuditRecorder records optimization mutations best-effort.
 type AuditRecorder interface {
 	Record(ctx context.Context, ev *audit.AuditEvent)
@@ -60,6 +68,7 @@ type Service struct {
 	sessionOrgResolver  SessionOrgResolver
 	sessionUserResolver SessionUserResolver
 	roleGuard           RoleGuard
+	projectAdminChecker ProjectAdminChecker
 	auditRecorder       AuditRecorder
 }
 
@@ -77,7 +86,21 @@ func NewForFVT(db *gorm.DB) *Service {
 // MigrateSchemaForFVT applies the optimization schema onto a
 // caller-provided database.
 func MigrateSchemaForFVT(db *gorm.DB) error {
-	return db.AutoMigrate(&Recommendation{}, &Dismissal{}, &Run{})
+	return migrateOptimizationSchema(db)
+}
+
+// migrateOptimizationSchema creates the tables and gives pre-scope rows
+// their level so an upgraded installation stays readable before the next
+// engine pass. It is idempotent.
+func migrateOptimizationSchema(db *gorm.DB) error {
+	if err := db.AutoMigrate(&Recommendation{}, &Dismissal{}, &Run{}); err != nil {
+		return err
+	}
+	return db.Exec(
+		"UPDATE optimization_recommendations SET scope = CASE "+
+			"WHEN rule = ? THEN ? WHEN rule = ? THEN ? ELSE ? END WHERE scope = ''",
+		RuleBatch, ScopeKey, RuleIdleService, ScopeService, ScopeOrganization,
+	).Error
 }
 
 // SetSessionOrgResolver injects the session-organization resolver.
@@ -88,6 +111,10 @@ func (s *Service) SetSessionUserResolver(r SessionUserResolver) { s.sessionUserR
 
 // SetRoleGuard injects the org role guard.
 func (s *Service) SetRoleGuard(g RoleGuard) { s.roleGuard = g }
+
+// SetProjectAdminChecker injects the project-scoped role guard used by
+// the project admin console.
+func (s *Service) SetProjectAdminChecker(c ProjectAdminChecker) { s.projectAdminChecker = c }
 
 // SetAuditRecorder injects the best-effort audit recorder.
 func (s *Service) SetAuditRecorder(r AuditRecorder) { s.auditRecorder = r }
@@ -123,7 +150,7 @@ func (s *Service) Migrate(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return db.WithContext(ctx).AutoMigrate(&Recommendation{}, &Dismissal{}, &Run{})
+	return migrateOptimizationSchema(db.WithContext(ctx))
 }
 
 // gormDB resolves the *gorm.DB from the shared components.
@@ -194,31 +221,6 @@ func (s *Service) resolveSessionActor(ctx context.Context) (string, bool, error)
 	return "", false, nil
 }
 
-// requireAdminRole enforces the admin/owner role on the admin-surface
-// RPCs (the routing pattern): resolve the active org, resolve the
-// actor, RequireRole(admin). A missing session context is NOT
-// authorized — the admin realm guard is the outer boundary, this is
-// the inner one.
-func (s *Service) requireAdminRole(ctx context.Context) error {
-	if s.roleGuard == nil || s.sessionUserResolver == nil {
-		return apierrors.New(apierrors.CodeUnauthorized)
-	}
-	userID, err := s.sessionUserResolver.SessionUserID(ctx)
-	if err != nil {
-		return err
-	}
-	if userID == "" {
-		return apierrors.New(apierrors.CodeUnauthorized)
-	}
-	orgID := ""
-	if s.sessionOrgResolver != nil {
-		if org, orgErr := s.sessionOrgResolver.SessionActiveOrg(ctx); orgErr == nil {
-			orgID = org
-		}
-	}
-	return s.roleGuard.RequireRole(ctx, orgID, userID, roleAdmin)
-}
-
 // actor returns the acting user id for audit, or "system" when
 // unknown.
 func (s *Service) actor(ctx context.Context) string {
@@ -250,18 +252,163 @@ func (s *Service) recordAudit(ctx context.Context, action, resourceID string, me
 	s.auditRecorder.Record(ctx, ev)
 }
 
-// ---- admin surface ----
+// ---- admin surface (organization or project scoped) ----
 
-// GetOptimizationOverview returns the fleet summary cards (FR2.2).
-func (s *Service) GetOptimizationOverview(ctx context.Context, _ *optimizationv1.GetOptimizationOverviewRequest) (*optimizationv1.GetOptimizationOverviewResponse, error) {
-	if err := s.requireAdminRole(ctx); err != nil {
+// adminView is the server-resolved admin scope: the organization and
+// optional project whose recommendations the caller may read or mutate.
+type adminView struct {
+	OrgID     string
+	ProjectID string
+	Surface   string
+	Scope     QueryScope
+}
+
+// activeOrg resolves the caller's organization from the session, falling
+// back to the transitional X-Organization-Id header when the session has
+// none.
+func (s *Service) activeOrg(ctx context.Context) (string, error) {
+	if s.sessionOrgResolver != nil {
+		org, err := s.sessionOrgResolver.SessionActiveOrg(ctx)
+		if err != nil && apierrors.CodeOf(err) != apierrors.CodeSessionInvalid {
+			return "", err
+		}
+		if org != "" {
+			return org, nil
+		}
+	}
+	if md, ok := metadata.FromIncomingContext(ctx); ok {
+		for _, org := range md.Get("x-organization-id") {
+			if trimmed := strings.TrimSpace(org); trimmed != "" {
+				return trimmed, nil
+			}
+		}
+	}
+	return "", nil
+}
+
+// resolveAdminView resolves and authorizes an organization or project
+// admin view. A platform-admin session with no organization is rejected:
+// the fleet console no longer owns optimization.
+func (s *Service) resolveAdminView(ctx context.Context, projectID string) (*adminView, error) {
+	orgID, err := s.activeOrg(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if orgID == "" {
+		return nil, apierrors.New(apierrors.CodeForbidden)
+	}
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		if err := s.requireOrgAdmin(ctx, orgID); err != nil {
+			return nil, err
+		}
+		return &adminView{
+			OrgID:   orgID,
+			Surface: SurfaceAdmin,
+			Scope:   QueryScope{Kind: ScopeOrganization, OrgID: orgID},
+		}, nil
+	}
+	if s.projectAdminChecker == nil {
+		return nil, apierrors.New(apierrors.CodeUnauthorized)
+	}
+	if err := s.projectAdminChecker.RequireProjectAdmin(ctx, projectID); err != nil {
+		return nil, err
+	}
+	projectOrg, err := s.projectOrganization(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if projectOrg != orgID {
+		return nil, apierrors.New(apierrors.CodeProjectNotFound)
+	}
+	return &adminView{
+		OrgID:     orgID,
+		ProjectID: projectID,
+		Surface:   SurfaceProject,
+		Scope:     QueryScope{Kind: ScopeProject, OrgID: orgID, ProjectID: projectID},
+	}, nil
+}
+
+// requireOrgAdmin enforces the admin/owner role inside one organization.
+func (s *Service) requireOrgAdmin(ctx context.Context, orgID string) error {
+	if s.roleGuard == nil || s.sessionUserResolver == nil {
+		return apierrors.New(apierrors.CodeUnauthorized)
+	}
+	userID, err := s.sessionUserResolver.SessionUserID(ctx)
+	if err != nil {
+		return err
+	}
+	if userID == "" {
+		return apierrors.New(apierrors.CodeUnauthorized)
+	}
+	return s.roleGuard.RequireRole(ctx, orgID, userID, roleAdmin)
+}
+
+// projectOrganization resolves a project's organization for the
+// active-organization membership check.
+func (s *Service) projectOrganization(ctx context.Context, projectID string) (string, error) {
+	db, err := s.gormDB()
+	if err != nil {
+		return "", err
+	}
+	var row struct {
+		OrganizationID string
+	}
+	err = db.WithContext(ctx).Table("projects").Select("organization_id").
+		Where("id = ?", projectID).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", apierrors.New(apierrors.CodeProjectNotFound)
+	}
+	if err != nil {
+		return "", err
+	}
+	return row.OrganizationID, nil
+}
+
+// rowInScope reports whether a recommendation is visible at a level.
+func rowInScope(row *Recommendation, scope QueryScope) bool {
+	if row == nil || row.OrganizationID != scope.OrgID {
+		return false
+	}
+	switch scope.Kind {
+	case ScopeOrganization:
+		return row.Scope == "" || row.Scope == ScopeOrganization ||
+			row.Scope == ScopeKey || row.Scope == ScopeService
+	case ScopeProject:
+		return row.ProjectID == scope.ProjectID &&
+			(row.Scope == ScopeProject || row.Scope == ScopeKey)
+	case ScopeUser:
+		return row.OwnerUserID == scope.OwnerUserID &&
+			(row.Scope == ScopeUser || row.Scope == ScopeKey)
+	}
+	return false
+}
+
+// loadAdminScoped loads a recommendation enforcing the admin view's
+// scope; a missing or out-of-scope id is 13201.
+func (s *Service) loadAdminScoped(ctx context.Context, repo *Repository, id string, view *adminView) (*Recommendation, error) {
+	row, err := repo.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if !rowInScope(row, view.Scope) {
+		return nil, apierrors.New(apierrors.CodeRecommendationNotFound)
+	}
+	return row, nil
+}
+
+// GetOptimizationOverview returns the summary cards for the resolved
+// organization or project scope.
+func (s *Service) GetOptimizationOverview(ctx context.Context, req *optimizationv1.GetOptimizationOverviewRequest) (*optimizationv1.GetOptimizationOverviewResponse, error) {
+	view, err := s.resolveAdminView(ctx, req.GetProjectId())
+	if err != nil {
 		return nil, err
 	}
 	repo, err := s.repositories()
 	if err != nil {
 		return nil, err
 	}
-	overview, err := repo.Overview(ctx, SurfaceAdmin, "")
+	overview, err := repo.OverviewScoped(ctx, view.Surface, view.Scope)
 	if err != nil {
 		return nil, err
 	}
@@ -271,29 +418,33 @@ func (s *Service) GetOptimizationOverview(ctx context.Context, _ *optimizationv1
 	}, nil
 }
 
-// ListOptimizationRecommendations returns the ranked, filtered
-// worklist (FR2.1).
+// ListOptimizationRecommendations returns the ranked, filtered worklist
+// for the resolved admin scope.
 func (s *Service) ListOptimizationRecommendations(ctx context.Context, req *optimizationv1.ListOptimizationRecommendationsRequest) (*optimizationv1.ListOptimizationRecommendationsResponse, error) {
-	if err := s.requireAdminRole(ctx); err != nil {
+	view, err := s.resolveAdminView(ctx, req.GetProjectId())
+	if err != nil {
 		return nil, err
+	}
+	if orgID := strings.TrimSpace(req.GetOrganizationId()); orgID != "" && orgID != view.OrgID {
+		return nil, apierrors.New(apierrors.CodeForbidden)
 	}
 	repo, err := s.repositories()
 	if err != nil {
 		return nil, err
 	}
-	filter, err := parseListFilters(req.GetRule(), req.GetStatus(), req.GetOrganizationId(), req.GetModelId(), req.GetMinSaving())
+	filter, err := parseListFilters(req.GetRule(), req.GetStatus(), "", req.GetModelId(), req.GetMinSaving())
 	if err != nil {
 		return nil, err
 	}
 	offset, limit := normalizePage(req.GetPage())
 	filter.Offset, filter.Limit = offset, limit
-	rows, total, err := repo.List(ctx, filter, SurfaceAdmin, "")
+	rows, total, err := repo.ListScoped(ctx, filter, view.Surface, view.Scope)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]*optimizationv1.Recommendation, 0, len(rows))
 	for i := range rows {
-		out = append(out, project(&rows[i].Recommendation, rows[i].Dismissal, SurfaceAdmin))
+		out = append(out, project(&rows[i].Recommendation, rows[i].Dismissal, view.Surface))
 	}
 	return &optimizationv1.ListOptimizationRecommendationsResponse{
 		Response:        okResponse(),
@@ -302,39 +453,41 @@ func (s *Service) ListOptimizationRecommendations(ctx context.Context, req *opti
 	}, nil
 }
 
-// GetOptimizationRecommendation returns one recommendation (FR2.3).
+// GetOptimizationRecommendation returns one in-scope recommendation.
 func (s *Service) GetOptimizationRecommendation(ctx context.Context, req *optimizationv1.GetOptimizationRecommendationRequest) (*optimizationv1.GetOptimizationRecommendationResponse, error) {
-	if err := s.requireAdminRole(ctx); err != nil {
+	view, err := s.resolveAdminView(ctx, req.GetProjectId())
+	if err != nil {
 		return nil, err
 	}
 	repo, err := s.repositories()
 	if err != nil {
 		return nil, err
 	}
-	row, err := repo.GetByID(ctx, req.GetRecommendationId())
+	row, err := s.loadAdminScoped(ctx, repo, req.GetRecommendationId(), view)
 	if err != nil {
 		return nil, err
 	}
-	dismissal, err := repo.dismissalFor(ctx, SurfaceAdmin, row.Fingerprint)
+	dismissal, err := repo.dismissalFor(ctx, view.Surface, row.Fingerprint)
 	if err != nil {
 		return nil, err
 	}
 	return &optimizationv1.GetOptimizationRecommendationResponse{
 		Response:       okResponse(),
-		Recommendation: project(row, dismissal, SurfaceAdmin),
+		Recommendation: project(row, dismissal, view.Surface),
 	}, nil
 }
 
-// DismissRecommendation records an admin dismissal (FR3.1).
+// DismissRecommendation records a dismissal on the resolved surface.
 func (s *Service) DismissRecommendation(ctx context.Context, req *optimizationv1.DismissRecommendationRequest) (*optimizationv1.DismissRecommendationResponse, error) {
-	if err := s.requireAdminRole(ctx); err != nil {
+	view, err := s.resolveAdminView(ctx, req.GetProjectId())
+	if err != nil {
 		return nil, err
 	}
 	repo, err := s.repositories()
 	if err != nil {
 		return nil, err
 	}
-	row, err := repo.GetByID(ctx, req.GetRecommendationId())
+	row, err := s.loadAdminScoped(ctx, repo, req.GetRecommendationId(), view)
 	if err != nil {
 		return nil, err
 	}
@@ -342,7 +495,7 @@ func (s *Service) DismissRecommendation(ctx context.Context, req *optimizationv1
 	if err != nil {
 		return nil, err
 	}
-	if err := repo.InsertDismissal(ctx, SurfaceAdmin, row.Fingerprint, reason, note, s.actor(ctx)); err != nil {
+	if err := repo.InsertDismissal(ctx, view.Surface, row.Fingerprint, reason, note, s.actor(ctx)); err != nil {
 		return nil, err
 	}
 	s.recordAudit(ctx, "optimization.recommendation_dismissed", row.ID, map[string]string{
@@ -350,48 +503,50 @@ func (s *Service) DismissRecommendation(ctx context.Context, req *optimizationv1
 		"target":  row.TargetDisplay,
 		"reason":  reason,
 		"note":    note,
-		"surface": SurfaceAdmin,
+		"surface": view.Surface,
 	})
-	dismissal, err := repo.dismissalFor(ctx, SurfaceAdmin, row.Fingerprint)
+	dismissal, err := repo.dismissalFor(ctx, view.Surface, row.Fingerprint)
 	if err != nil {
 		return nil, err
 	}
 	return &optimizationv1.DismissRecommendationResponse{
 		Response:       okResponse(),
-		Recommendation: project(row, dismissal, SurfaceAdmin),
+		Recommendation: project(row, dismissal, view.Surface),
 	}, nil
 }
 
-// RestoreRecommendation undoes an admin dismissal (FR3.2).
+// RestoreRecommendation undoes a dismissal on the resolved surface.
 func (s *Service) RestoreRecommendation(ctx context.Context, req *optimizationv1.RestoreRecommendationRequest) (*optimizationv1.RestoreRecommendationResponse, error) {
-	if err := s.requireAdminRole(ctx); err != nil {
+	view, err := s.resolveAdminView(ctx, req.GetProjectId())
+	if err != nil {
 		return nil, err
 	}
 	repo, err := s.repositories()
 	if err != nil {
 		return nil, err
 	}
-	row, err := repo.GetByID(ctx, req.GetRecommendationId())
+	row, err := s.loadAdminScoped(ctx, repo, req.GetRecommendationId(), view)
 	if err != nil {
 		return nil, err
 	}
-	if err := repo.DeleteDismissal(ctx, SurfaceAdmin, row.Fingerprint); err != nil {
+	if err := repo.DeleteDismissal(ctx, view.Surface, row.Fingerprint); err != nil {
 		return nil, err
 	}
 	s.recordAudit(ctx, "optimization.recommendation_restored", row.ID, map[string]string{
 		"rule":    row.Rule,
 		"target":  row.TargetDisplay,
-		"surface": SurfaceAdmin,
+		"surface": view.Surface,
 	})
 	return &optimizationv1.RestoreRecommendationResponse{
 		Response:       okResponse(),
-		Recommendation: project(row, nil, SurfaceAdmin),
+		Recommendation: project(row, nil, view.Surface),
 	}, nil
 }
 
 // RefreshOptimization triggers an immediate engine run (FR2.4).
 func (s *Service) RefreshOptimization(ctx context.Context, _ *optimizationv1.RefreshOptimizationRequest) (*optimizationv1.RefreshOptimizationResponse, error) {
-	if err := s.requireAdminRole(ctx); err != nil {
+	view, err := s.resolveAdminView(ctx, "")
+	if err != nil {
 		return nil, err
 	}
 	repo, err := s.repositories()
@@ -413,7 +568,7 @@ func (s *Service) RefreshOptimization(ctx context.Context, _ *optimizationv1.Ref
 		"duration_ms": strconv.FormatInt(time.Since(started).Milliseconds(), 10),
 		"trigger":     TriggerAdmin,
 	})
-	overview, err := repo.Overview(ctx, SurfaceAdmin, "")
+	overview, err := repo.OverviewScoped(ctx, view.Surface, view.Scope)
 	if err != nil {
 		return nil, err
 	}
@@ -423,7 +578,7 @@ func (s *Service) RefreshOptimization(ctx context.Context, _ *optimizationv1.Ref
 	}, nil
 }
 
-// ---- user surface (org-scoped, masked: R1/R2/R4 only) ----
+// ---- user surface (caller's own API keys; masked: R1/R2/R4 only) ----
 
 // resolveOrg resolves the caller's active organization (the user
 // surface's scope).
@@ -441,10 +596,31 @@ func (s *Service) resolveOrg(ctx context.Context) (string, error) {
 	return orgID, nil
 }
 
+// resolveUserScope returns the caller's own scope: their organization
+// plus their user id, which is the ownership boundary for the end-user
+// worklist.
+func (s *Service) resolveUserScope(ctx context.Context) (QueryScope, error) {
+	orgID, err := s.resolveOrg(ctx)
+	if err != nil {
+		return QueryScope{}, err
+	}
+	if s.sessionUserResolver == nil {
+		return QueryScope{}, apierrors.New(apierrors.CodeUnauthorized)
+	}
+	userID, err := s.sessionUserResolver.SessionUserID(ctx)
+	if err != nil {
+		return QueryScope{}, err
+	}
+	if userID == "" {
+		return QueryScope{}, apierrors.New(apierrors.CodeUnauthorized)
+	}
+	return QueryScope{Kind: ScopeUser, OrgID: orgID, OwnerUserID: userID}, nil
+}
+
 // GetMyOptimization returns the caller org's summary and first page
 // (FR4.1).
 func (s *Service) GetMyOptimization(ctx context.Context, _ *optimizationv1.GetMyOptimizationRequest) (*optimizationv1.GetMyOptimizationResponse, error) {
-	orgID, err := s.resolveOrg(ctx)
+	scope, err := s.resolveUserScope(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -452,11 +628,11 @@ func (s *Service) GetMyOptimization(ctx context.Context, _ *optimizationv1.GetMy
 	if err != nil {
 		return nil, err
 	}
-	overview, err := repo.Overview(ctx, SurfaceUser, orgID)
+	overview, err := repo.OverviewScoped(ctx, SurfaceUser, scope)
 	if err != nil {
 		return nil, err
 	}
-	rows, _, err := repo.List(ctx, Filter{Limit: 20}, SurfaceUser, orgID)
+	rows, _, err := repo.ListScoped(ctx, Filter{Limit: 20}, SurfaceUser, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -474,7 +650,7 @@ func (s *Service) GetMyOptimization(ctx context.Context, _ *optimizationv1.GetMy
 // ListMyOptimizationRecommendations returns the caller org's filtered
 // worklist (FR4.2).
 func (s *Service) ListMyOptimizationRecommendations(ctx context.Context, req *optimizationv1.ListMyOptimizationRecommendationsRequest) (*optimizationv1.ListMyOptimizationRecommendationsResponse, error) {
-	orgID, err := s.resolveOrg(ctx)
+	scope, err := s.resolveUserScope(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -488,7 +664,7 @@ func (s *Service) ListMyOptimizationRecommendations(ctx context.Context, req *op
 	}
 	offset, limit := normalizePage(req.GetPage())
 	filter.Offset, filter.Limit = offset, limit
-	rows, total, err := repo.List(ctx, filter, SurfaceUser, orgID)
+	rows, total, err := repo.ListScoped(ctx, filter, SurfaceUser, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -506,7 +682,7 @@ func (s *Service) ListMyOptimizationRecommendations(ctx context.Context, req *op
 // GetMyOptimizationRecommendation returns one of the caller org's
 // recommendations; a foreign org's or an R3 row is 13201 (AC9).
 func (s *Service) GetMyOptimizationRecommendation(ctx context.Context, req *optimizationv1.GetMyOptimizationRecommendationRequest) (*optimizationv1.GetMyOptimizationRecommendationResponse, error) {
-	orgID, err := s.resolveOrg(ctx)
+	scope, err := s.resolveUserScope(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -514,7 +690,7 @@ func (s *Service) GetMyOptimizationRecommendation(ctx context.Context, req *opti
 	if err != nil {
 		return nil, err
 	}
-	row, err := s.loadScoped(ctx, repo, req.GetRecommendationId(), orgID)
+	row, err := s.loadScoped(ctx, repo, req.GetRecommendationId(), scope)
 	if err != nil {
 		return nil, err
 	}
@@ -530,7 +706,7 @@ func (s *Service) GetMyOptimizationRecommendation(ctx context.Context, req *opti
 
 // DismissMyRecommendation records the tenant's own dismissal (FR3.4).
 func (s *Service) DismissMyRecommendation(ctx context.Context, req *optimizationv1.DismissMyRecommendationRequest) (*optimizationv1.DismissMyRecommendationResponse, error) {
-	orgID, err := s.resolveOrg(ctx)
+	scope, err := s.resolveUserScope(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -538,7 +714,7 @@ func (s *Service) DismissMyRecommendation(ctx context.Context, req *optimization
 	if err != nil {
 		return nil, err
 	}
-	row, err := s.loadScoped(ctx, repo, req.GetRecommendationId(), orgID)
+	row, err := s.loadScoped(ctx, repo, req.GetRecommendationId(), scope)
 	if err != nil {
 		return nil, err
 	}
@@ -568,7 +744,7 @@ func (s *Service) DismissMyRecommendation(ctx context.Context, req *optimization
 
 // RestoreMyRecommendation undoes the tenant's own dismissal (FR3.4).
 func (s *Service) RestoreMyRecommendation(ctx context.Context, req *optimizationv1.RestoreMyRecommendationRequest) (*optimizationv1.RestoreMyRecommendationResponse, error) {
-	orgID, err := s.resolveOrg(ctx)
+	scope, err := s.resolveUserScope(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -576,7 +752,7 @@ func (s *Service) RestoreMyRecommendation(ctx context.Context, req *optimization
 	if err != nil {
 		return nil, err
 	}
-	row, err := s.loadScoped(ctx, repo, req.GetRecommendationId(), orgID)
+	row, err := s.loadScoped(ctx, repo, req.GetRecommendationId(), scope)
 	if err != nil {
 		return nil, err
 	}
@@ -594,15 +770,14 @@ func (s *Service) RestoreMyRecommendation(ctx context.Context, req *optimization
 	}, nil
 }
 
-// loadScoped loads a recommendation enforcing the user surface's
-// scope: the row must belong to the caller's org and must not be R3
-// (AC9); anything else is 13201.
-func (s *Service) loadScoped(ctx context.Context, repo *Repository, id, orgID string) (*Recommendation, error) {
+// loadScoped loads a recommendation enforcing the caller's own scope;
+// another user's, another organization's or an R3 row is 13201 (AC9).
+func (s *Service) loadScoped(ctx context.Context, repo *Repository, id string, scope QueryScope) (*Recommendation, error) {
 	row, err := repo.GetByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if row.OrganizationID != orgID || row.Rule == RuleIdleService {
+	if !rowInScope(row, scope) {
 		return nil, apierrors.New(apierrors.CodeRecommendationNotFound)
 	}
 	return row, nil
@@ -719,6 +894,13 @@ func project(row *Recommendation, dismissal *Dismissal, surface string) *optimiz
 		Fingerprint:            row.Fingerprint,
 		FirstSeenAt:            row.FirstSeenAt.Unix(),
 		LastComputedAt:         row.LastComputedAt.Unix(),
+		SavingsBasis:           row.SavingsBasis,
+		Beneficiary:            row.Beneficiary,
+	}
+	if len(row.Assumptions) > 0 && string(row.Assumptions) != "[]" {
+		if err := json.Unmarshal(row.Assumptions, &out.Assumptions); err != nil {
+			out.Assumptions = nil
+		}
 	}
 	if dismissal != nil {
 		out.Status = StatusDismissed
@@ -758,9 +940,11 @@ func project(row *Recommendation, dismissal *Dismissal, surface string) *optimiz
 // overviewToProto maps the aggregate row to the proto overview.
 func overviewToProto(row *OverviewRow) *optimizationv1.OptimizationOverview {
 	out := &optimizationv1.OptimizationOverview{
-		TotalEstimatedMonthlySaving: formatSaving(row.TotalSaving),
-		ActiveCount:                 row.ActiveCount,
-		DismissedCount:              row.DismissedCount,
+		TotalEstimatedMonthlySaving:    formatSaving(row.TotalSaving),
+		ActiveCount:                    row.ActiveCount,
+		DismissedCount:                 row.DismissedCount,
+		CustomerEstimatedMonthlySaving: formatSaving(row.CustomerSaving),
+		PlatformEstimatedMonthlySaving: formatSaving(row.PlatformSaving),
 	}
 	for _, rule := range Rules {
 		if count, ok := row.CountByRule[rule]; ok {

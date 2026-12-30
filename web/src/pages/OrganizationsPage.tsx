@@ -322,6 +322,7 @@ function CreateOrgDialog({
           />
         </div>
       </div>
+      <div className="hint" data-testid="org-billing-account-note">{t('orgs.billingAccountNote')}</div>
       {error && <ErrorBanner message={error} />}
       <div className="dialog-actions">
         <RequiredStatus missing={name.trim() ? [] : [t('orgs.fieldDisplayName')]} />

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"time"
@@ -60,6 +61,21 @@ func (s *Service) CreateAccount(ctx context.Context, req *billingv1.CreateAccoun
 	if err != nil {
 		return nil, err
 	}
+	// A platform administrator may name the tenant explicitly (the fleet
+	// account page has no active organization). A tenant caller may only repeat
+	// its own organization; asking for another tenant is forbidden rather than
+	// silently creating an account under the caller's org.
+	if requestedOrg := strings.TrimSpace(req.GetOrganizationId()); requestedOrg != "" {
+		if requestedOrg != orgID {
+			if !authctx.IsPlatformAdmin(ctx) {
+				return nil, apierrors.New(apierrors.CodeForbidden)
+			}
+			orgID = requestedOrg
+		}
+	}
+	if orgID == "" {
+		return nil, apierrors.New(apierrors.CodeOrganizationNotFound)
+	}
 	if err := s.checkOrg(ctx, orgID, true); err != nil {
 		return nil, err
 	}
@@ -112,8 +128,87 @@ func (s *Service) CreateAccount(ctx context.Context, req *billingv1.CreateAccoun
 	return &billingv1.CreateAccountResponse{Response: okResponse(), Account: summarizeAccount(created)}, nil
 }
 
-// ListAccounts returns the header org's accounts (0..1 rows, AC10).
+// ProvisionDefaultBillingAccount opens the account for a freshly created
+// organization in the platform's configured default mode. It is
+// idempotent and joins the caller's transaction when one is open.
+func (s *Service) ProvisionDefaultBillingAccount(ctx context.Context, orgID string) error {
+	orgID = strings.TrimSpace(orgID)
+	if orgID == "" {
+		return apierrors.New(apierrors.CodeOrganizationNotFound)
+	}
+	repo, err := s.accountRepo()
+	if err != nil {
+		return err
+	}
+	existing, err := repo.FindByOrg(ctx, orgID)
+	if err != nil {
+		return err
+	}
+	if existing != nil {
+		return nil
+	}
+	mode := AccountModePrepaid
+	if s.defaultBillingModeProvider != nil {
+		configured, err := s.defaultBillingModeProvider.PlatformDefaultBillingMode(ctx)
+		if err != nil {
+			return err
+		}
+		configured = strings.ToLower(strings.TrimSpace(configured))
+		if configured != AccountModePrepaid && configured != AccountModePostpaid {
+			return apierrors.Newf(apierrors.CodeAccountInvalid,
+				"billing: platform default billing mode %q is not prepaid or postpaid", configured)
+		}
+		mode = configured
+	}
+	currency := ""
+	if cfg := config.GetConfig(); cfg != nil {
+		currency = cfg.Billing.Currency
+	}
+	account := &Account{
+		OrganizationID:    orgID,
+		Mode:              mode,
+		BalanceCents:      0,
+		OverdrawPolicy:    OverdrawBlock,
+		Currency:          currency,
+		CycleStartedAt:    monthStartOf(time.Now().UTC()),
+		MonthlyQuotaCents: 0,
+	}
+	created, _, err := repo.CreateAccount(ctx, account, 0)
+	if err != nil {
+		if apierrors.CodeOf(err) == apierrors.CodeAccountInvalid {
+			// A concurrent creation won the unique race: the account
+			// exists, which is the postcondition of this call.
+			if existing, findErr := repo.FindByOrg(ctx, orgID); findErr == nil && existing != nil {
+				return nil
+			}
+		}
+		return err
+	}
+	actor, hasSession, _ := s.resolveSessionActor(ctx)
+	if !hasSession {
+		actor = "system"
+	}
+	s.recordAudit(ctx, &audit.AuditEvent{
+		OrganizationID: orgID,
+		ActorUserID:    actor,
+		ActorType:      "user",
+		Action:         "billing.account.create",
+		ResourceType:   "account",
+		ResourceID:     created.ID,
+		Result:         "success",
+		Metadata:       fmt.Sprintf(`{"source":"organization_create","mode":%q}`, mode),
+	})
+	return nil
+}
+
+// ListAccounts returns the caller org's account (0..1 rows, AC10). The
+// platform administrator gets the fleet view instead: the organization
+// balances page and accounts page operate across tenants, so a tenant header
+// must not silently narrow that view to one account.
 func (s *Service) ListAccounts(ctx context.Context, req *billingv1.ListAccountsRequest) (*billingv1.ListAccountsResponse, error) {
+	if authctx.IsPlatformAdmin(ctx) {
+		return s.listAccountsFleet(ctx, req)
+	}
 	orgID, err := s.resolveOrg(ctx)
 	if err != nil {
 		return nil, err
@@ -141,6 +236,64 @@ func (s *Service) ListAccounts(ctx context.Context, req *billingv1.ListAccountsR
 	}, nil
 }
 
+// listAccountsFleet projects every billing account with its tenant metadata,
+// applies the optional organization/query filters, and paginates after
+// filtering so page_meta.total reflects the filtered fleet.
+func (s *Service) listAccountsFleet(ctx context.Context, req *billingv1.ListAccountsRequest) (*billingv1.ListAccountsResponse, error) {
+	repo, err := s.accountRepo()
+	if err != nil {
+		return nil, err
+	}
+	accounts, err := repo.ListAllAccounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	orgs, err := s.organizations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	orgByID := make(map[string]organizationRow, len(orgs))
+	for _, org := range orgs {
+		orgByID[org.ID] = org
+	}
+	orgFilter := strings.TrimSpace(req.GetOrganizationId())
+	query := strings.ToLower(strings.TrimSpace(req.GetQuery()))
+	matched := make([]*billingv1.Account, 0, len(accounts))
+	for _, account := range accounts {
+		if orgFilter != "" && account.OrganizationID != orgFilter {
+			continue
+		}
+		if query != "" {
+			org := orgByID[account.OrganizationID]
+			if !strings.Contains(strings.ToLower(account.OrganizationID), query) &&
+				!strings.Contains(strings.ToLower(org.DisplayName), query) {
+				continue
+			}
+		}
+		item := summarizeAccount(account)
+		if org, ok := orgByID[account.OrganizationID]; ok {
+			item.OrganizationName = org.DisplayName
+			item.OrganizationState = org.State
+		}
+		matched = append(matched, item)
+	}
+	offset, limit := normalizePagination(req.GetPage())
+	total := int64(len(matched))
+	var paged []*billingv1.Account
+	if offset < len(matched) && limit > 0 {
+		end := offset + limit
+		if end > len(matched) {
+			end = len(matched)
+		}
+		paged = matched[offset:end]
+	}
+	return &billingv1.ListAccountsResponse{
+		Response: okResponse(),
+		Accounts: paged,
+		PageMeta: &commonv1.PageMeta{Total: total, Offset: int64(offset), Limit: clampInt32(limit)},
+	}, nil
+}
+
 // resolveAccountInOrg loads the account by id and enforces org scoping
 // (10503 on mismatch or absence, AC10).
 //
@@ -158,7 +311,7 @@ func (s *Service) resolveAccountInOrg(ctx context.Context, repo *AccountReposito
 	if account == nil {
 		return nil, apierrors.New(apierrors.CodeAccountNotFound)
 	}
-	if orgID != "" && account.OrganizationID != orgID {
+	if orgID != "" && account.OrganizationID != orgID && !authctx.IsPlatformAdmin(ctx) {
 		return nil, apierrors.New(apierrors.CodeAccountNotFound)
 	}
 	if orgID == "" && !authctx.IsPlatformAdmin(ctx) {
@@ -185,6 +338,11 @@ func (s *Service) GetAccount(ctx context.Context, req *billingv1.GetAccountReque
 	if err != nil {
 		return nil, err
 	}
+	if authctx.IsPlatformAdmin(ctx) && account.OrganizationID != orgID {
+		if err := s.checkOrg(ctx, account.OrganizationID, false); err != nil {
+			return nil, err
+		}
+	}
 	return &billingv1.GetAccountResponse{Response: okResponse(), Account: summarizeAccount(account)}, nil
 }
 
@@ -202,7 +360,7 @@ func (s *Service) UpdateAccount(ctx context.Context, req *billingv1.UpdateAccoun
 	if err := validateAccountFields(mode, req.GetMonthlyQuotaCents(), strings.TrimSpace(req.GetOverdrawPolicy())); err != nil {
 		return nil, err
 	}
-	if req.GetMonthlySpendLimitCents() < 0 {
+	if req.MonthlySpendLimitCents != nil && req.GetMonthlySpendLimitCents() < 0 {
 		return nil, apierrors.New(apierrors.CodeAccountInvalid)
 	}
 	repo, err := s.accountRepo()
@@ -213,7 +371,52 @@ func (s *Service) UpdateAccount(ctx context.Context, req *billingv1.UpdateAccoun
 	if err != nil {
 		return nil, err
 	}
-	updated, err := repo.UpdateAccount(ctx, account, mode, req.GetMonthlyQuotaCents(), strings.TrimSpace(req.GetOverdrawPolicy()), req.GetMonthlySpendLimitCents())
+	// A platform administrator may act on an account outside their active
+	// organization. The account names the tenant that owns the mutation,
+	// so validation, audit and balance-low events target that tenant rather
+	// than the administrator's current organization.
+	if authctx.IsPlatformAdmin(ctx) && account.OrganizationID != orgID {
+		orgID = account.OrganizationID
+		if err := s.checkOrg(ctx, orgID, true); err != nil {
+			return nil, err
+		}
+	}
+	autoEnabled := account.AutoRechargeEnabled
+	if req.AutoRechargeEnabled != nil {
+		autoEnabled = req.GetAutoRechargeEnabled()
+	}
+	autoThreshold := account.AutoRechargeThresholdCents
+	if req.AutoRechargeThresholdCents != nil {
+		autoThreshold = req.GetAutoRechargeThresholdCents()
+	}
+	autoTopup := account.AutoRechargeTopupCents
+	if req.AutoRechargeTopupCents != nil {
+		autoTopup = req.GetAutoRechargeTopupCents()
+	}
+	autoCap := account.AutoRechargeDailyCapCents
+	if req.AutoRechargeDailyCapCents != nil {
+		autoCap = req.GetAutoRechargeDailyCapCents()
+	}
+	if autoThreshold < 0 || autoTopup < 0 || autoCap < 0 {
+		return nil, apierrors.New(apierrors.CodeAutoRechargeInvalid)
+	}
+	if autoEnabled && (mode != AccountModePrepaid || autoTopup <= 0) {
+		return nil, apierrors.New(apierrors.CodeAutoRechargeInvalid)
+	}
+	spendLimit := account.MonthlySpendLimitCents
+	if req.MonthlySpendLimitCents != nil {
+		spendLimit = req.GetMonthlySpendLimitCents()
+	}
+	updated, err := repo.UpdateAccount(ctx, account, AccountUpdate{
+		Mode:                       mode,
+		QuotaCents:                 req.GetMonthlyQuotaCents(),
+		Policy:                     strings.TrimSpace(req.GetOverdrawPolicy()),
+		SpendLimitCents:            spendLimit,
+		AutoRechargeEnabled:        autoEnabled,
+		AutoRechargeThresholdCents: autoThreshold,
+		AutoRechargeTopupCents:     autoTopup,
+		AutoRechargeDailyCapCents:  autoCap,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -323,6 +526,12 @@ func (s *Service) moneyTx(ctx context.Context, accountID string, amountCents int
 	account, err := s.validateMoneyTx(ctx, repo, orgID, accountID, amountCents, idempotencyKey, true)
 	if err != nil {
 		return nil, err
+	}
+	if authctx.IsPlatformAdmin(ctx) && account.OrganizationID != orgID {
+		orgID = account.OrganizationID
+		if err := s.checkOrg(ctx, orgID, true); err != nil {
+			return nil, err
+		}
 	}
 	updated, tx, err := repo.Recharge(ctx, account, amountCents, strings.TrimSpace(idempotencyKey), movement, txType)
 	if err != nil {
@@ -624,7 +833,7 @@ func (s *Service) reserveMicros(ctx context.Context, model string, maxOutputToke
 			return 0
 		}
 	}
-	return EstimateAccrualMicros(entry, 0, tokens, 0)
+	return EstimateAccrualMicros(entry, 0, tokens, 0, 0)
 }
 
 // outstandingHolds returns the micros reserved by in-flight requests in one
@@ -1017,22 +1226,26 @@ func summarizeAccount(a *Account) *billingv1.Account {
 		spendUsage = clampInt32(int(a.SpentThisCycleCents * 100 / a.MonthlySpendLimitCents))
 	}
 	return &billingv1.Account{
-		AccountId:              a.ID,
-		OrganizationId:         a.OrganizationID,
-		Mode:                   a.Mode,
-		BalanceCents:           a.BalanceCents,
-		MonthlyQuotaCents:      a.MonthlyQuotaCents,
-		UsedThisCycleCents:     a.UsedThisCycleCents,
-		CycleStartedAt:         a.CycleStartedAt,
-		OverdrawPolicy:         a.OverdrawPolicy,
-		Currency:               a.Currency,
-		RemainingCents:         remaining,
-		QuotaUsagePercent:      usage,
-		CreatedAt:              a.CreatedAt.Unix(),
-		UpdatedAt:              a.UpdatedAt.Unix(),
-		MonthlySpendLimitCents: a.MonthlySpendLimitCents,
-		SpentThisCycleCents:    a.SpentThisCycleCents,
-		SpendLimitUsagePercent: spendUsage,
+		AccountId:                  a.ID,
+		OrganizationId:             a.OrganizationID,
+		Mode:                       a.Mode,
+		BalanceCents:               a.BalanceCents,
+		MonthlyQuotaCents:          a.MonthlyQuotaCents,
+		UsedThisCycleCents:         a.UsedThisCycleCents,
+		CycleStartedAt:             a.CycleStartedAt,
+		OverdrawPolicy:             a.OverdrawPolicy,
+		Currency:                   a.Currency,
+		RemainingCents:             remaining,
+		QuotaUsagePercent:          usage,
+		CreatedAt:                  a.CreatedAt.Unix(),
+		UpdatedAt:                  a.UpdatedAt.Unix(),
+		MonthlySpendLimitCents:     a.MonthlySpendLimitCents,
+		SpentThisCycleCents:        a.SpentThisCycleCents,
+		SpendLimitUsagePercent:     spendUsage,
+		AutoRechargeEnabled:        a.AutoRechargeEnabled,
+		AutoRechargeThresholdCents: a.AutoRechargeThresholdCents,
+		AutoRechargeTopupCents:     a.AutoRechargeTopupCents,
+		AutoRechargeDailyCapCents:  a.AutoRechargeDailyCapCents,
 	}
 }
 
@@ -1119,7 +1332,7 @@ func requirePlatformAdmin(ctx context.Context) error {
 		return nil
 	}
 	return apierrors.Newf(apierrors.CodeForbidden,
-		"billing: only a platform administrator can manage organization balances")
+		"billing: this operation requires a platform administrator")
 }
 
 // ListOrganizationBalances returns every organization with its money position.
@@ -1154,8 +1367,16 @@ func (s *Service) ListOrganizationBalances(ctx context.Context, req *billingv1.L
 	query := strings.ToLower(strings.TrimSpace(req.GetQuery()))
 
 	rows := make([]*billingv1.OrganizationBalance, 0, len(orgs))
+	var fundedCount, prepaidCount, prepaidTotalCents int64
 	for _, org := range orgs {
 		b := summarizeOrganizationBalance(org, byOrg[org.ID], currency)
+		if b.GetHasAccount() {
+			fundedCount++
+			if b.GetMode() == AccountModePrepaid {
+				prepaidCount++
+				prepaidTotalCents += b.GetBalanceCents()
+			}
+		}
 		if mode != "" && b.GetMode() != mode {
 			continue
 		}
@@ -1179,10 +1400,14 @@ func (s *Service) ListOrganizationBalances(ctx context.Context, req *billingv1.L
 		paged = rows[offset:end]
 	}
 	return &billingv1.ListOrganizationBalancesResponse{
-		Response: okResponse(),
-		Balances: paged,
-		PageMeta: &commonv1.PageMeta{Total: total, Offset: int64(offset), Limit: clampInt32(limit)},
-		Currency: currency,
+		Response:          okResponse(),
+		Balances:          paged,
+		PageMeta:          &commonv1.PageMeta{Total: total, Offset: int64(offset), Limit: clampInt32(limit)},
+		Currency:          currency,
+		FundedCount:       fundedCount,
+		NoAccountCount:    int64(len(orgs)) - fundedCount,
+		PrepaidCount:      prepaidCount,
+		PrepaidTotalCents: prepaidTotalCents,
 	}, nil
 }
 

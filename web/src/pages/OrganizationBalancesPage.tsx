@@ -10,7 +10,7 @@
 // operator's own id, which is what makes the ledger answer "who credited this
 // tenant, when and why" without cross-reading the audit log.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ApiError,
   formatTime,
@@ -40,6 +40,7 @@ export default function OrganizationBalancesPage() {
   const { orgId } = useOrg();
   const { t, tEnum } = useI18n();
   const [rows, setRows] = useState<OrganizationBalance[]>([]);
+  const [summary, setSummary] = useState({ funded: 0, prepaid: 0, totalPrepaid: 0, noAccount: 0 });
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
   const [mode, setMode] = useState('');
@@ -65,6 +66,12 @@ export default function OrganizationBalancesPage() {
       );
       setRows(data.balances || []);
       setTotal(parseInt(data.pageMeta?.total || '0', 10) || 0);
+      setSummary({
+        funded: parseInt(data.fundedCount || '0', 10) || 0,
+        prepaid: parseInt(data.prepaidCount || '0', 10) || 0,
+        totalPrepaid: parseInt(data.prepaidTotalCents || '0', 10) || 0,
+        noAccount: parseInt(data.noAccountCount || '0', 10) || 0,
+      });
     } catch (e) {
       setError(e instanceof Error ? e.message : t('orgBalances.loadFailed'));
     } finally {
@@ -79,14 +86,6 @@ export default function OrganizationBalancesPage() {
 
   usePolling(() => void load(), 60_000, true);
 
-  const summary = useMemo(() => {
-    const funded = rows.filter((r) => r.hasAccount);
-    const prepaid = funded.filter((r) => r.mode === 'prepaid');
-    const totalPrepaid = prepaid.reduce((sum, r) => sum + Number(r.balanceCents || 0), 0);
-    const noAccount = rows.length - funded.length;
-    return { funded: funded.length, prepaid: prepaid.length, totalPrepaid, noAccount };
-  }, [rows]);
-
   return (
     <div>
       <div className="page-header">
@@ -99,7 +98,7 @@ export default function OrganizationBalancesPage() {
       {error && <ErrorBanner message={error} />}
       <Toast message={notice} onDismiss={() => setNotice('')} testId="org-balances-toast" />
 
-      <div className="summary-strip" data-testid="org-balances-summary">
+      <div className="summary-strip org-balances-summary" data-testid="org-balances-summary">
         <span>
           <span className="stat-label">{t('orgBalances.summaryFunded')}</span>
           <strong>{summary.funded}</strong>
@@ -112,6 +111,9 @@ export default function OrganizationBalancesPage() {
           <span className="stat-label">{t('orgBalances.summaryPrepaid')}</span>
           <strong>{formatMoney(summary.totalPrepaid)}</strong>
         </span>
+      </div>
+      <div className="muted small org-balances-summary-scope" data-testid="org-balances-summary-scope">
+        {t('orgBalances.summaryScope')}
       </div>
 
       <div className="toolbar" style={{ marginBottom: 14 }}>

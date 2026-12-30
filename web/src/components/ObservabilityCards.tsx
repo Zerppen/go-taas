@@ -30,6 +30,9 @@ export default function ObservabilityCards({
           t('errors.rate'),
           t('observability.avgLatency'),
           t('observability.p95Latency'),
+          t('observability.p99Latency'),
+          t('observability.ttftP50'),
+          t('observability.ttftP95'),
           t('observability.outputTokensPerSec'),
           t('observability.inputTokensPerSec'),
         ].map((label) => (
@@ -50,6 +53,9 @@ export default function ObservabilityCards({
     { label: t('errors.rate'), value: errorRatePercent(cards) },
     { label: t('observability.avgLatency'), value: `${cards.avgLatencyMs || '0'} ms` },
     { label: t('observability.p95Latency'), value: `${cards.p95LatencyMs || '0'} ms` },
+    { label: t('observability.p99Latency'), value: `${cards.p99LatencyMs || '0'} ms` },
+    { label: t('observability.ttftP50'), value: `${cards.ttftP50Ms || '0'} ms` },
+    { label: t('observability.ttftP95'), value: `${cards.ttftP95Ms || '0'} ms` },
     { label: t('observability.outputTokensPerSec'), value: (cards.outputTokensPerSec || '0').toLocaleString() },
     { label: t('observability.inputTokensPerSec'), value: (cards.inputTokensPerSec || '0').toLocaleString() },
   ];

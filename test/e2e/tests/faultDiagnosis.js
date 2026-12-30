@@ -439,6 +439,97 @@ module.exports = {
     browser.waitForElementPresent('[data-testid="fault-permission-denied"]', 15000, 'AC13: permission-denied state');
   },
 
+  'AC14: alert triage acknowledges, assigns, silences, escalates and closes an incident': function (browser) {
+    const org = browser.globals.orgA;
+    seedFaults(browser);
+    browser.pause(2000);
+    api.request(browser, {
+      method: 'GET',
+      path: '/api/v1/admin/faults?limit=50',
+      org,
+      sessionRealm: 'admin'
+    }, (res) => {
+      const body = api.assertOk(browser, res, 'AC14: list incidents');
+      const incident = (body.incidents || []).find((i) => i.status !== 'resolved');
+      browser.assert.ok(Boolean(incident), 'AC14: an active incident exists');
+      const id = incident.incidentId;
+      api.request(browser, {
+        method: 'POST',
+        path: `/api/v1/admin/faults/${id}:acknowledge`,
+        org,
+        sessionRealm: 'admin',
+        data: {}
+      }, (ackRes) => {
+        const ack = api.assertOk(browser, ackRes, 'AC14: acknowledge');
+        browser.assert.ok(ack.incident.acknowledgedAt, 'AC14: acknowledgement timestamp');
+        api.request(browser, {
+          method: 'POST',
+          path: `/api/v1/admin/faults/${id}:assign`,
+          org,
+          sessionRealm: 'admin',
+          data: { owner: 'u-oncall' }
+        }, (assignRes) => {
+          const assigned = api.assertOk(browser, assignRes, 'AC14: assign');
+          browser.assert.equal(assigned.incident.owner, 'u-oncall', 'AC14: owner set');
+          api.request(browser, {
+            method: 'POST',
+            path: `/api/v1/admin/faults/${id}:silence`,
+            org,
+            sessionRealm: 'admin',
+            data: { until: Math.floor(Date.now() / 1000) + 3600, reason: 'e2e' }
+          }, (silenceRes) => {
+            const silenced = api.assertOk(browser, silenceRes, 'AC14: silence');
+            browser.assert.ok(silenced.incident.silencedUntil, 'AC14: silence window');
+            api.request(browser, {
+              method: 'POST',
+              path: `/api/v1/admin/faults/${id}:escalate`,
+              org,
+              sessionRealm: 'admin',
+              data: { reason: 'e2e escalation' }
+            }, (escalateRes) => {
+              const escalated = api.assertOk(browser, escalateRes, 'AC14: escalate');
+              browser.assert.equal(escalated.incident.escalationLevel, 1, 'AC14: escalation level');
+              api.request(browser, {
+                method: 'POST',
+                path: `/api/v1/admin/faults/${id}:false-positive`,
+                org,
+                sessionRealm: 'admin',
+                data: { reason: 'e2e false positive' }
+              }, (fpRes) => {
+                const fp = api.assertOk(browser, fpRes, 'AC14: false positive');
+                browser.assert.equal(fp.incident.falsePositive, true, 'AC14: false-positive flag');
+              });
+            });
+          });
+        });
+      });
+    });
+  },
+
+  'AC14: incident detail exposes the alert triage controls': function (browser) {
+    const org = browser.globals.orgA;
+    seedFaults(browser);
+    browser.pause(2000);
+    api.request(browser, {
+      method: 'GET',
+      path: '/api/v1/admin/faults?limit=50',
+      org,
+      sessionRealm: 'admin'
+    }, (res) => {
+      const body = api.assertOk(browser, res, 'AC14: list incidents for UI');
+      const incident = (body.incidents || []).find((i) => i.status !== 'resolved');
+      browser.assert.ok(Boolean(incident), 'AC14: an incident for UI exists');
+      browser.execute(`localStorage.setItem('go-taas.admin.org-id', '${org}')`);
+      browser.url(browser.globals.baseUrl + `/admin/faults/${incident.incidentId}`);
+      browser.waitForElementPresent('[data-testid="fault-triage"]', 15000, 'AC14: triage panel');
+      browser.waitForElementPresent('[data-testid="fault-acknowledge"]', 10000, 'AC14: acknowledge button');
+      browser.waitForElementPresent('[data-testid="fault-owner-input"]', 10000, 'AC14: owner input');
+      browser.waitForElementPresent('[data-testid="fault-silence"]', 10000, 'AC14: silence action');
+      browser.waitForElementPresent('[data-testid="fault-escalate"]', 10000, 'AC14: escalate action');
+      browser.waitForElementPresent('[data-testid="fault-false-positive"]', 10000, 'AC14: false-positive action');
+    });
+  },
+
   'AC7: the policy page renders the per-category toggles': function (browser) {
     const org = browser.globals.orgA;
     browser.execute(`localStorage.setItem('go-taas.admin.org-id', '${org}')`);

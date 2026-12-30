@@ -228,6 +228,7 @@ func (s *commonServer) Init() {
 			runtime.WithMetadata(ClientMetadataAnnotator),
 		)
 		s.initGateway()
+		s.registerServiceHTTPRoutes()
 		s.registerUploadRoute()
 		s.registerImageUploadTaskRoutes()
 		s.registerModelUploadSessionRoutes()

@@ -136,8 +136,8 @@ func TestEstimateAccrualMicrosUsesHighestTier(t *testing.T) {
 		TiersJSON: []byte(`[{"up_to_tokens":1000000,"input_price_per_million":5,"output_price_per_million":5}]`),
 	}
 	// 1M prompt tokens at the tier's 5/M = 5 units → 5,000,000 micros.
-	assert.Equal(t, int64(5_000_000), EstimateAccrualMicros(entry, 1_000_000, 0, 0))
-	assert.Zero(t, EstimateAccrualMicros(nil, 1_000_000, 0, 0),
+	assert.Equal(t, int64(5_000_000), EstimateAccrualMicros(entry, 1_000_000, 0, 0, 0))
+	assert.Zero(t, EstimateAccrualMicros(nil, 1_000_000, 0, 0, 0),
 		"an unpriced request accrues nothing")
 }
 
@@ -147,12 +147,16 @@ func TestEstimateAccrualMicrosSplitsCachedPromptAndZeroCacheRate(t *testing.T) {
 		CachedPricePerMillion: 1,
 	}
 	// Gross prompt 1000 includes 100 cached: 900*3/1M + 100*1/1M = 0.0028.
-	assert.Equal(t, int64(2800), EstimateAccrualMicros(entry, 1000, 0, 100))
+	assert.Equal(t, int64(2800), EstimateAccrualMicros(entry, 1000, 0, 0, 100))
 
 	// A zero cache rate is "not discounted", so the cache hits also use the
 	// input rate: 1000*3/1M = 0.003.
 	entryNoCache := &PriceEntry{InputPricePerMillion: 3, OutputPricePerMillion: 6}
-	assert.Equal(t, int64(3000), EstimateAccrualMicros(entryNoCache, 1000, 0, 100))
+	assert.Equal(t, int64(3000), EstimateAccrualMicros(entryNoCache, 1000, 0, 0, 100))
+
+	// Reasoning tokens are their own generated-token class and price at the
+	// output rate: 1000*3/1M + 500*6/1M = 0.006.
+	assert.Equal(t, int64(6000), EstimateAccrualMicros(entry, 1000, 0, 500, 0))
 }
 
 // A scoped cap counts the same scope's in-flight spend, not only settled

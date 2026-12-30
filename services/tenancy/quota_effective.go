@@ -12,7 +12,7 @@ type QuotaLimits struct {
 	MaxBatchJobsPerDay        int64
 	MaxOutputTokensPerRequest int64
 	MonthlySpendLimitCents    int64
-	// MaxTokensPerMinute is the shared rolling-minute token budget
+	// MaxTokensPerMinute is the shared token budget
 	// (prompt + completion) across every key in the scope; 0 = unlimited.
 	MaxTokensPerMinute int64
 	// MaxInputTokens caps one request's estimated prompt size; 0 =
@@ -61,6 +61,24 @@ func minNonZero(a, b int64) int64 {
 // tuple stay one type.
 type EffectiveQuota = QuotaLimits
 
+// ScopedQuota keeps every configured tier separate. The data plane needs
+// the original per-scope limits as well as the effective minimum: each
+// concurrency and token counter must be checked against the limit that was
+// configured for that counter's own scope, not against a minimum copied
+// from another tier.
+type ScopedQuota struct {
+	Organization QuotaLimits
+	Project      QuotaLimits
+	User         QuotaLimits
+	Member       QuotaLimits
+}
+
+// Effective returns the strictest non-zero value per dimension across every
+// configured tier.
+func (s ScopedQuota) Effective() EffectiveQuota {
+	return CombineLimits(s.Organization, s.Project, s.User, s.Member)
+}
+
 // QuotaResolver resolves the effective limits for one API key's scope.
 // It is implemented by the tenancy service and consumed by the auth
 // module when it builds a gateway verdict.
@@ -69,4 +87,7 @@ type QuotaResolver interface {
 	// personal limits. An empty projectID or userID skips that tier.
 	// A missing row reads as unlimited for that tier, never as an error.
 	EffectiveQuota(ctx context.Context, orgID, projectID, userID string) (EffectiveQuota, error)
+	// ScopedQuota returns each tier's own limits. A missing row reads as
+	// unlimited for that tier, never as an error.
+	ScopedQuota(ctx context.Context, orgID, projectID, userID string) (ScopedQuota, error)
 }

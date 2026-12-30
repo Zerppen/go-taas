@@ -141,8 +141,15 @@ func (e *billingEnv) call(t *testing.T, method, path string, body any, org strin
 // publishMeteringEvent publishes one token-usage event on
 // metering.events; the real billing consumer ingests it as a usage
 // line.
-func (e *billingEnv) publishMeteringEvent(t *testing.T, requestID, orgID, keyID, modelID, card string, completedAt time.Time, prompt, completion int64) {
+func (e *billingEnv) publishMeteringEvent(t *testing.T, requestID, orgID, keyID, modelID, card string, completedAt time.Time, prompt, completion int64, extra ...int64) {
 	t.Helper()
+	var reasoning, cached int64
+	if len(extra) > 0 {
+		reasoning = extra[0]
+	}
+	if len(extra) > 1 {
+		cached = extra[1]
+	}
 	body, err := json.Marshal(map[string]any{
 		"request_id":       requestID,
 		"organization_id":  orgID,
@@ -153,8 +160,8 @@ func (e *billingEnv) publishMeteringEvent(t *testing.T, requestID, orgID, keyID,
 		"usage": map[string]any{
 			"prompt_tokens":     prompt,
 			"completion_tokens": completion,
-			"cached_tokens":     0,
-			"reasoning_tokens":  0,
+			"cached_tokens":     cached,
+			"reasoning_tokens":  reasoning,
 		},
 	})
 	require.NoError(t, err)
@@ -365,6 +372,12 @@ func TestFVTPricingEndToEnd(t *testing.T) {
 	assert.Equal(t, "BI-V150", mb1["acceleratorType"], "the line's card is kept")
 	assert.EqualValues(t, 2.0, mb1["amount"])
 
+	// The referenced price is protected by the audit guard. It stays
+	// readable and the API answers 10516.
+	code, body = env.call(t, http.MethodDelete, "/api/v1/admin/billing/prices/"+priceA, nil, "")
+	assert.NotEqual(t, http.StatusOK, code)
+	assert.EqualValues(t, float64(10516), body["code"])
+
 	// model-c hour1: unpriced → amount 0, priced false.
 	mc1 := byKey[chargeKey{"model-c", fmt.Sprint(hour1.Unix())}]
 	require.NotNil(t, mc1)
@@ -385,7 +398,9 @@ func TestFVTPricingEndToEnd(t *testing.T) {
 	assert.EqualValues(t, "1", fmt.Sprint(bill["unpricedCount"]))
 
 	// AC11: reconciliation prices hours without settlement events.
-	env.publishMeteringEvent(t, "fvt-r5", "org-fvt", "key-2", "model-a", "A800", hour3.Add(10*time.Minute), 100_000, 0)
+	// Reasoning is a separate generated-token class: 100K prompt at 4/M
+	// plus 50K reasoning at 8/M = 0.4 + 0.4.
+	env.publishMeteringEvent(t, "fvt-r5", "org-fvt", "key-2", "model-a", "A800", hour3.Add(10*time.Minute), 100_000, 0, 50_000)
 	env.waitForLines(t, 5)
 	require.NoError(t, env.recon.ReconcileOnce(ctx))
 	env.waitForCharges(t, 5)
@@ -397,7 +412,7 @@ func TestFVTPricingEndToEnd(t *testing.T) {
 	require.Len(t, charges, 1)
 	rec, _ := charges[0].(map[string]any)
 	assert.Equal(t, "model-a", rec["modelId"])
-	assert.EqualValues(t, 0.4, rec["amount"], "100K * 4/1M")
+	assert.EqualValues(t, 0.8, rec["amount"], "100K*4/1M + 50K reasoning*8/1M")
 
 	// 10508: an inverted range is rejected.
 	code, body = env.call(t, http.MethodGet,

@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/go-taas/go-taas/pkg/logger"
-	billingv1 "github.com/go-taas/go-taas/proto/taas/billing/v1"
 )
 
 // AutoRechargeRunner periodically tops up prepaid accounts whose balance
@@ -65,19 +64,48 @@ func (s *Service) autoRechargeCandidates(ctx context.Context) ([]*Account, error
 	return repo.AutoRechargeCandidates(ctx)
 }
 
-// autoRechargeOne tops up a single account: create a payment intent for
-// the top-up amount and auto-pay it via the mock channel.
+// autoRechargeOne tops up a single account: check the UTC-day cap, create a
+// payment intent for the bounded top-up amount, and auto-pay it via the mock
+// channel. Without the mock adapter there is no way to settle the intent, so
+// the runner stays idle rather than leaving pending intents behind.
 func (s *Service) autoRechargeOne(ctx context.Context, acc *Account) error {
-	if acc.AutoRechargeTopupCents <= 0 {
+	if acc.AutoRechargeTopupCents <= 0 || !s.mockPaymentsEnabled() {
 		return nil
 	}
 	payRepo, err := s.paymentRepository()
 	if err != nil {
 		return err
 	}
+	channel, err := payRepo.FindChannel(ctx, mockChannelID)
+	if err != nil {
+		return err
+	}
+	if channel == nil || !channel.Enabled || channel.Type != "mock" {
+		return nil
+	}
+	amount := acc.AutoRechargeTopupCents
+	if acc.AutoRechargeDailyCapCents > 0 {
+		accountRepo, err := s.accountRepository()
+		if err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+		spent, err := accountRepo.AutoRechargedSinceCents(ctx, acc.ID, dayStart)
+		if err != nil {
+			return err
+		}
+		remaining := acc.AutoRechargeDailyCapCents - spent
+		if remaining <= 0 {
+			return nil
+		}
+		if amount > remaining {
+			amount = remaining
+		}
+	}
 	intent := &PaymentIntent{
 		AccountID:      acc.ID,
-		AmountCents:    acc.AutoRechargeTopupCents,
+		AmountCents:    amount,
 		Channel:        mockChannelID,
 		IdempotencyKey: "auto:" + acc.ID + ":" + itoa(time.Now().Unix()),
 		Reference:      "auto-recharge",
@@ -85,7 +113,11 @@ func (s *Service) autoRechargeOne(ctx context.Context, acc *Account) error {
 	if err := payRepo.CreateIntent(ctx, intent); err != nil {
 		return err
 	}
-	// Auto-pay via the mock channel.
-	_, err = s.PayPaymentIntent(ctx, &billingv1.PayPaymentIntentRequest{IntentId: intent.ID})
+	// Auto-pay via the mock channel; the ledger row is tagged auto_recharge so
+	// the daily-cap query can see it.
+	_, err = s.completePaymentIntent(ctx, intent.ID, MoneyMovement{
+		Note:   "auto-recharge",
+		Source: SourceAutoRecharge,
+	})
 	return err
 }

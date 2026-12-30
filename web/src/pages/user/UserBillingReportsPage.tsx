@@ -80,8 +80,15 @@ function downloadCSV(csv: string, filename: string) {
   URL.revokeObjectURL(url);
 }
 
+function normalizeReportEnum(value: string, prefix: string): string {
+  const upper = value.toUpperCase();
+  const full = `${prefix}_`;
+  const bare = upper.startsWith(full) ? value.slice(full.length) : value;
+  return bare.toLowerCase();
+}
+
 function dimensionLabel(d: string, t: (k: string) => string): string {
-  switch (d) {
+  switch (normalizeReportEnum(d, 'REPORT_DIMENSION')) {
     case 'organization':
       return t('reports.dimOrganization');
     case 'api_key':
@@ -90,6 +97,43 @@ function dimensionLabel(d: string, t: (k: string) => string): string {
       return t('reports.dimModel');
     default:
       return d;
+  }
+}
+
+function granularityLabel(g: string, t: (k: string) => string): string {
+  switch (normalizeReportEnum(g, 'REPORT_GRANULARITY')) {
+    case 'daily':
+      return t('reports.granDaily');
+    case 'hourly':
+      return t('reports.granHourly');
+    default:
+      return g;
+  }
+}
+
+function frequencyLabel(f: string, t: (k: string) => string): string {
+  switch (normalizeReportEnum(f, 'REPORT_FREQUENCY')) {
+    case 'daily':
+      return t('reports.freqDaily');
+    case 'weekly':
+      return t('reports.freqWeekly');
+    case 'monthly':
+      return t('reports.freqMonthly');
+    default:
+      return f;
+  }
+}
+
+function relativeRangeLabel(range: string, t: (k: string) => string): string {
+  switch (normalizeReportEnum(range, 'RELATIVE_RANGE')) {
+    case 'last_7_days':
+      return t('reports.relLast7Days');
+    case 'last_30_days':
+      return t('reports.relLast30Days');
+    case 'last_month':
+      return t('reports.relLastMonth');
+    default:
+      return range;
   }
 }
 
@@ -112,6 +156,9 @@ export default function UserBillingReportsPage() {
   const [reportsLoading, setReportsLoading] = useState(true);
   const [reportsError, setReportsError] = useState('');
   const [lastUpdated, setLastUpdated] = useState<number | null>(null);
+  const [detailReport, setDetailReport] = useState<Report | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState('');
 
   const [builderOpen, setBuilderOpen] = useState(true);
   const [reportName, setReportName] = useState('');
@@ -137,6 +184,7 @@ export default function UserBillingReportsPage() {
   const [scheduleFrequency, setScheduleFrequency] = useState('weekly');
   const [scheduleTimezone, setScheduleTimezone] = useState('UTC');
   const [creatingSchedule, setCreatingSchedule] = useState(false);
+  const [editingScheduleId, setEditingScheduleId] = useState<string | null>(null);
 
   const [runsSchedule, setRunsSchedule] = useState<ReportSchedule | null>(null);
   const [runs, setRuns] = useState<Report[]>([]);
@@ -251,7 +299,26 @@ export default function UserBillingReportsPage() {
     }
   };
 
-  const createSchedule = async () => {
+  // openReport shows the row's data immediately, then refreshes it from
+  // GetReport so the detail drawer reflects the latest status and row count.
+  const openReport = async (report: Report) => {
+    setDetailReport(report);
+    setDetailError('');
+    setDetailLoading(true);
+    try {
+      const data = await api.get<GetReportResponse>(
+        `/api/v1/billing/reports/${report.reportId}`,
+        orgId,
+      );
+      setDetailReport(data.report);
+    } catch (e) {
+      setDetailError(e instanceof Error ? e.message : t('reports.detailLoadFailed'));
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const submitSchedule = async () => {
     if (!scheduleName.trim()) {
       setSchedulesError(t('reports.nameRequired'));
       return;
@@ -267,14 +334,34 @@ export default function UserBillingReportsPage() {
         frequency: `REPORT_FREQUENCY_${scheduleFrequency.toUpperCase()}`,
         timezone: scheduleTimezone,
       };
-      await api.post<CreateScheduleResponse>('/api/v1/billing/reports/schedules', orgId, body);
+      if (editingScheduleId) {
+        await api.patch(`/api/v1/billing/reports/schedules/${editingScheduleId}`, orgId, {
+          name: body.name,
+          frequency: body.frequency,
+          relativeRange: body.relativeRange,
+        });
+        setEditingScheduleId(null);
+      } else {
+        await api.post<CreateScheduleResponse>('/api/v1/billing/reports/schedules', orgId, body);
+      }
       setScheduleName('');
       void loadSchedules(0);
     } catch (e) {
-      setSchedulesError(e instanceof Error ? e.message : t('reports.scheduleCreateFailed'));
+      setSchedulesError(
+        e instanceof Error
+          ? e.message
+          : t(editingScheduleId ? 'reports.scheduleUpdateFailed' : 'reports.scheduleCreateFailed'),
+      );
     } finally {
       setCreatingSchedule(false);
     }
+  };
+
+  const cancelScheduleEdit = () => {
+    setEditingScheduleId(null);
+    setScheduleName('');
+    setScheduleRelativeRange('last_7_days');
+    setScheduleFrequency('weekly');
   };
 
   const openRuns = async (schedule: ReportSchedule) => {
@@ -312,11 +399,12 @@ export default function UserBillingReportsPage() {
 
   const editSchedule = (schedule: ReportSchedule) => {
     setScheduleName(schedule.name);
-    setScheduleDimension(schedule.dimension);
-    setScheduleRelativeRange(schedule.relativeRange);
-    setScheduleGranularity(schedule.granularity);
-    setScheduleFrequency(schedule.frequency);
+    setScheduleDimension(normalizeReportEnum(schedule.dimension, 'REPORT_DIMENSION'));
+    setScheduleRelativeRange(normalizeReportEnum(schedule.relativeRange, 'RELATIVE_RANGE'));
+    setScheduleGranularity(normalizeReportEnum(schedule.granularity, 'REPORT_GRANULARITY'));
+    setScheduleFrequency(normalizeReportEnum(schedule.frequency, 'REPORT_FREQUENCY'));
     setScheduleTimezone(schedule.timezone);
+    setEditingScheduleId(schedule.scheduleId);
     setTab('schedules');
   };
 
@@ -500,7 +588,7 @@ export default function UserBillingReportsPage() {
                       <td>{r.name}</td>
                       <td>{dimensionLabel(r.dimension, t)}</td>
                       <td>{rangeLabel(r)}</td>
-                      <td>{r.granularity}</td>
+                      <td>{granularityLabel(r.granularity, t)}</td>
                       <td data-testid={`report-status-${r.reportId}`}>
                         <StateBadge state={r.status} />
                         {generatingId === r.reportId && (
@@ -513,6 +601,13 @@ export default function UserBillingReportsPage() {
                       <td data-testid={`report-rows-${r.reportId}`}>{r.rowCount}</td>
                       <td>{formatTime(r.createdAt)}</td>
                       <td>
+                        <button
+                          className="link"
+                          data-testid={`report-view-${r.reportId}`}
+                          onClick={() => void openReport(r)}
+                        >
+                          {t('reports.view')}
+                        </button>
                         <button
                           className="link"
                           data-testid={`report-download-${r.reportId}`}
@@ -543,7 +638,12 @@ export default function UserBillingReportsPage() {
       {tab === 'schedules' && (
         <>
           <div className="panel" data-testid="schedule-builder">
-            <h3>{t('reports.scheduleBuilderTitle')}</h3>
+            <h3>{t(editingScheduleId ? 'reports.editScheduleTitle' : 'reports.scheduleBuilderTitle')}</h3>
+            {editingScheduleId && (
+              <div className="muted small" data-testid="schedule-edit-hint">
+                {t('reports.editScheduleHint')}
+              </div>
+            )}
             <div className="form-row">
               <label>{t('reports.fieldName')}</label>
               <input
@@ -563,6 +663,7 @@ export default function UserBillingReportsPage() {
                       name="schedule-dimension"
                       data-testid={`schedule-dimension-${d.id}`}
                       checked={scheduleDimension === d.id}
+                      disabled={editingScheduleId !== null}
                       onChange={() => setScheduleDimension(d.id)}
                     />
                     {t(d.labelKey)}
@@ -594,6 +695,7 @@ export default function UserBillingReportsPage() {
                       name="schedule-granularity"
                       data-testid={`schedule-granularity-${g.id}`}
                       checked={scheduleGranularity === g.id}
+                      disabled={editingScheduleId !== null}
                       onChange={() => setScheduleGranularity(g.id)}
                     />
                     {t(g.labelKey)}
@@ -623,6 +725,7 @@ export default function UserBillingReportsPage() {
               <select
                 data-testid="schedule-timezone"
                 value={scheduleTimezone}
+                disabled={editingScheduleId !== null}
                 onChange={(e) => setScheduleTimezone(e.target.value)}
               >
                 {TIMEZONES.map((tz) => (
@@ -637,10 +740,22 @@ export default function UserBillingReportsPage() {
                 className="primary"
                 data-testid="create-schedule"
                 disabled={creatingSchedule}
-                onClick={() => void createSchedule()}
+                onClick={() => void submitSchedule()}
               >
-                {creatingSchedule ? t('reports.creatingSchedule') : t('reports.createSchedule')}
+                {creatingSchedule
+                  ? t(editingScheduleId ? 'reports.savingSchedule' : 'reports.creatingSchedule')
+                  : t(editingScheduleId ? 'reports.saveSchedule' : 'reports.createSchedule')}
               </button>
+              {editingScheduleId && (
+                <button
+                  className="secondary"
+                  data-testid="cancel-schedule-edit"
+                  disabled={creatingSchedule}
+                  onClick={cancelScheduleEdit}
+                >
+                  {t('reports.cancel')}
+                </button>
+              )}
             </div>
           </div>
 
@@ -672,8 +787,8 @@ export default function UserBillingReportsPage() {
                     <tr key={sc.scheduleId} data-testid={`schedule-row-${sc.scheduleId}`}>
                       <td>{sc.name}</td>
                       <td>{dimensionLabel(sc.dimension, t)}</td>
-                      <td>{t(`reports.rel${sc.relativeRange.replace(/_/g, '')}`)}</td>
-                      <td>{sc.frequency}</td>
+                      <td>{relativeRangeLabel(sc.relativeRange, t)}</td>
+                      <td>{frequencyLabel(sc.frequency, t)}</td>
                       <td>
                         <StateBadge state={sc.status} />
                       </td>
@@ -729,6 +844,85 @@ export default function UserBillingReportsPage() {
             </button>
             <button className="primary danger" data-testid="confirm-delete-schedule" disabled={deleting} onClick={() => void confirmDelete()}>
               {deleting ? t('common.deleting') : t('common.delete')}
+            </button>
+          </div>
+        </Dialog>
+      )}
+
+      {detailReport && (
+        <Dialog
+          title={t('reports.detailTitle')}
+          onClose={() => setDetailReport(null)}
+          testId="report-detail-dialog"
+        >
+          {detailError && <ErrorBanner message={detailError} />}
+          {detailLoading && <div className="muted small" data-testid="report-detail-loading">{t('common.loading')}</div>}
+          <div className="detail-grid" data-testid="report-detail">
+            <div className="detail-item">
+              <div className="muted">{t('reports.colName')}</div>
+              <div data-testid="report-detail-name">{detailReport.name}</div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.detailId')}</div>
+              <div data-testid="report-detail-id">{detailReport.reportId}</div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.colDimension')}</div>
+              <div data-testid="report-detail-dimension">
+                {dimensionLabel(detailReport.dimension, t)}
+              </div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.colRange')}</div>
+              <div data-testid="report-detail-range">{rangeLabel(detailReport)}</div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.colGranularity')}</div>
+              <div data-testid="report-detail-granularity">
+                {granularityLabel(detailReport.granularity, t)}
+              </div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.fieldTimezone')}</div>
+              <div data-testid="report-detail-timezone">{detailReport.timezone || 'UTC'}</div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.colStatus')}</div>
+              <div data-testid="report-detail-status">
+                <StateBadge state={detailReport.status} />
+              </div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.colRows')}</div>
+              <div data-testid="report-detail-rows">{detailReport.rowCount}</div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.detailDataThrough')}</div>
+              <div data-testid="report-detail-data-through">
+                {detailReport.dataThrough ? formatTime(detailReport.dataThrough) : '—'}
+              </div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.colCreated')}</div>
+              <div data-testid="report-detail-created">{formatTime(detailReport.createdAt)}</div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.detailSchedule')}</div>
+              <div data-testid="report-detail-schedule">{detailReport.scheduleId || '—'}</div>
+            </div>
+          </div>
+          <div className="dialog-actions">
+            <button className="secondary" data-testid="report-detail-close" onClick={() => setDetailReport(null)}>
+              {t('common.close')}
+            </button>
+            <button
+              className="primary"
+              data-testid="report-detail-download"
+              disabled={detailReport.status !== 'ready'}
+              title={detailReport.status !== 'ready' ? t('reports.downloadNotReady') : undefined}
+              onClick={() => void download(detailReport.reportId)}
+            >
+              {t('reports.download')}
             </button>
           </div>
         </Dialog>

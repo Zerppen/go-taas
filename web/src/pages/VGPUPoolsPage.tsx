@@ -10,6 +10,7 @@ import { useOrg } from '../org';
 import { useI18n } from '../i18n';
 import { FieldLabel, FormLegend, FormSection, RequiredStatus } from '../components/FormField';
 import { navigate } from '../router';
+import { offsetFromParam, useDebouncedValue, useUrlState } from '../url-state';
 import {
   type ListVGPUPoolsResponse,
   type VGPUPool,
@@ -27,15 +28,28 @@ export default function VGPUPoolsPage() {
   const api = useApi();
   const { orgId } = useOrg();
   const { t, tOr } = useI18n();
+  const url = useUrlState();
+  const name = url.get('name');
+  const policy = url.get('policy');
+  const offset = offsetFromParam(url.get('page.offset'), PAGE_SIZE);
+  const [nameInput, setNameInput] = useState(name);
+  const debouncedName = useDebouncedValue(nameInput, 300);
   const [pools, setPools] = useState<VGPUPool[]>([]);
   const [total, setTotal] = useState(0);
-  const [offset, setOffset] = useState(0);
-  const [name, setName] = useState('');
-  const [policy, setPolicy] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [permissionDenied, setPermissionDenied] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
+
+  useEffect(() => {
+    setNameInput(name);
+  }, [name]);
+  useEffect(() => {
+    if (debouncedName !== name) {
+      url.update({ name: debouncedName || null, 'page.offset': null });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedName, name]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -114,18 +128,14 @@ export default function VGPUPoolsPage() {
         <input
           data-testid="vgpu-pool-search"
           placeholder={t('vgpu.search')}
-          value={name}
-          onChange={(e) => {
-            setName(e.target.value);
-            setOffset(0);
-          }}
+          value={nameInput}
+          onChange={(e) => setNameInput(e.target.value)}
         />
         <select
           data-testid="vgpu-pool-filter-policy"
           value={policy}
           onChange={(e) => {
-            setPolicy(e.target.value);
-            setOffset(0);
+            url.update({ policy: e.target.value || null, 'page.offset': null });
           }}
         >
           <option value="">{t('vgpu.allPolicies')}</option>
@@ -162,6 +172,10 @@ export default function VGPUPoolsPage() {
                 key={p.poolId}
                 data-testid={`vgpu-pool-row-${p.poolId}`}
                 onClick={() => navigate(`/admin/vgpu-pools/${p.poolId}`)}
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') navigate(`/admin/vgpu-pools/${p.poolId}`);
+                }}
                 style={{ cursor: 'pointer' }}
               >
                 <td data-testid={`vgpu-pool-name-${p.poolId}`}>{p.name}</td>
@@ -193,7 +207,7 @@ export default function VGPUPoolsPage() {
         total={total}
         offset={offset}
         limit={PAGE_SIZE}
-        onPageChange={setOffset}
+        onPageChange={url.setOffset}
       />
 
       {showCreate && (

@@ -1,22 +1,31 @@
 // RecommendationDrawer renders the full recommendation detail
 // (feature #50, design D8): the What (suggestion), the Why (inputs
 // table), the arithmetic line, the R1 alternatives with prices, the
-// one-click acting link and the dismiss/restore controls.
+// one-click acting link and the dismiss/restore controls. It also shows
+// the estimate's savings basis, beneficiary, explicit assumptions, and
+// the per-card arithmetic so an aggregate saving is not mistaken for a
+// guaranteed or additive one.
 
 import { useMemo } from 'react';
+import { formatTime } from '../../api';
 import { navigate } from '../../router';
 import { useI18n } from '../../i18n';
 import type { OptimizationRecommendation } from '../../api';
 import { formatMajor } from '../../display';
 
-// INPUT_LABELS maps the rule-specific inputs keys to i18n labels; the
-// values render verbatim (numbers, booleans, nested objects as JSON).
+// INPUT_LABEL_KEYS maps the rule-specific inputs keys to i18n labels; the
+// values render as readable text (objects as JSON, per-card rows as a
+// list).
 const INPUT_LABEL_KEYS: Record<string, string> = {
   window_days: 'optimization.inputs.windowDays',
   requests: 'optimization.inputs.requests',
   prompt_tokens: 'optimization.inputs.promptTokens',
   completion_tokens: 'optimization.inputs.completionTokens',
   spend: 'optimization.inputs.spend',
+  window_spend: 'optimization.inputs.windowSpend',
+  current_monthly_cost: 'optimization.inputs.currentMonthlyCost',
+  candidate_monthly_cost: 'optimization.inputs.candidateMonthlyCost',
+  monthly_infrastructure_cost: 'optimization.inputs.monthlyInfrastructureCost',
   offline_ratio: 'optimization.inputs.offlineRatio',
   large_prompt_ratio: 'optimization.inputs.largePromptRatio',
   batch_discount: 'optimization.inputs.batchDiscount',
@@ -33,9 +42,42 @@ const INPUT_LABEL_KEYS: Record<string, string> = {
   model_a_context_length: 'optimization.inputs.modelAContextLength',
   model_b_context_length: 'optimization.inputs.modelBContextLength',
   model_b_grant: 'optimization.inputs.modelBGrant',
+  compatibility_checked: 'optimization.inputs.compatibilityChecked',
   service_id: 'optimization.inputs.serviceId',
   service_name: 'optimization.inputs.serviceName',
 };
+
+// PER_CARD_LABEL_KEYS labels the per_card row fields.
+const PER_CARD_LABEL_KEYS: Record<string, string> = {
+  card: 'optimization.inputs.card',
+  requests: 'optimization.inputs.requests',
+  prompt_tokens: 'optimization.inputs.promptTokens',
+  completion_tokens: 'optimization.inputs.completionTokens',
+  current_monthly_cost: 'optimization.inputs.currentMonthlyCost',
+  candidate_monthly_cost: 'optimization.inputs.candidateMonthlyCost',
+  candidate_input_price_per_million: 'optimization.inputs.candidateInputPrice',
+  candidate_output_price_per_million: 'optimization.inputs.candidateOutputPrice',
+  input_price_per_million: 'optimization.inputs.inputPrice',
+  cached_price_per_million: 'optimization.inputs.cachedPrice',
+  cached_tokens: 'optimization.inputs.cachedTokens',
+  assumed_cached_tokens: 'optimization.inputs.assumedCachedTokens',
+  spend: 'optimization.inputs.spend',
+  candidate_spend: 'optimization.inputs.candidateSpend',
+  saving: 'optimization.inputs.saving',
+};
+
+const KNOWN_BASIS = new Set([
+  'billable_spend',
+  'batch_discount',
+  'idle_infrastructure_cost',
+  'assumed_cache_discount',
+]);
+
+function textValue(value: unknown): string {
+  if (value === null || value === undefined) return '—';
+  if (typeof value === 'object') return JSON.stringify(value);
+  return String(value);
+}
 
 export default function RecommendationDrawer({
   rec,
@@ -59,7 +101,21 @@ export default function RecommendationDrawer({
     }
   }, [rec.inputsJson]);
 
+  const perCard = Array.isArray(inputs.per_card)
+    ? (inputs.per_card.filter((v) => v && typeof v === 'object') as Array<Record<string, unknown>>)
+    : [];
+  const scalarInputs = Object.entries(inputs).filter(([k]) => k !== 'per_card');
+
   const acting = rec.actingPage;
+  const basisLabel = rec.savingsBasis
+    ? KNOWN_BASIS.has(rec.savingsBasis)
+      ? t(`optimization.basis.${rec.savingsBasis}`)
+      : rec.savingsBasis
+    : '—';
+  const beneficiaryLabel =
+    rec.beneficiary === 'customer' || rec.beneficiary === 'platform'
+      ? t(`optimization.beneficiary.${rec.beneficiary}`)
+      : rec.beneficiary || '—';
 
   return (
     <div className="dialog-backdrop" data-testid="optimization-drawer-backdrop">
@@ -82,23 +138,61 @@ export default function RecommendationDrawer({
         <p className="card-value">
           ≈ {formatMajor(rec.estimatedMonthlySaving)} / {t('optimization.month')}
         </p>
+        <p className="card-note" data-testid="optimization-drawer-basis">
+          {t('optimization.savingsBasis')}: {basisLabel} · {t('optimization.beneficiary')}: {beneficiaryLabel}
+        </p>
 
         {/* Why — the rule inputs */}
         <h3>{t('optimization.why')}</h3>
         <table className="data" data-testid="optimization-drawer-inputs">
           <tbody>
-            {Object.entries(inputs)
-              .filter(([k]) => INPUT_LABEL_KEYS[k])
-              .map(([k, v]) => (
-                <tr key={k}>
-                  <td>{t(INPUT_LABEL_KEYS[k])}</td>
-                  <td className="mono">
-                    {typeof v === 'object' ? JSON.stringify(v) : String(v)}
-                  </td>
-                </tr>
-              ))}
+            {scalarInputs.map(([k, v]) => (
+              <tr key={k}>
+                <td>{INPUT_LABEL_KEYS[k] ? t(INPUT_LABEL_KEYS[k]) : k}</td>
+                <td className="mono">{textValue(v)}</td>
+              </tr>
+            ))}
           </tbody>
         </table>
+
+        {/* Per-card arithmetic: the aggregate saving is the sum of these
+            rows, which are the authoritative detail. */}
+        {perCard.length > 0 && (
+          <>
+            <h3>{t('optimization.perCardTitle')}</h3>
+            <div data-testid="optimization-drawer-per-card">
+              {perCard.map((row, idx) => (
+                <div className="per-card-row" key={`${String(row.card ?? idx)}-${idx}`}>
+                  <strong className="mono">{String(row.card ?? `#${idx + 1}`)}</strong>
+                  <table className="data">
+                    <tbody>
+                      {Object.entries(row)
+                        .filter(([k]) => k !== 'card')
+                        .map(([k, v]) => (
+                          <tr key={k}>
+                            <td>{PER_CARD_LABEL_KEYS[k] ? t(PER_CARD_LABEL_KEYS[k]) : k}</td>
+                            <td className="mono">{textValue(v)}</td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+
+        {/* Explicit estimator assumptions / limits */}
+        {(rec.assumptions || []).length > 0 && (
+          <>
+            <h3>{t('optimization.assumptionsTitle')}</h3>
+            <ul className="muted" data-testid="optimization-drawer-assumptions">
+              {rec.assumptions.map((a) => (
+                <li key={a}>{a}</li>
+              ))}
+            </ul>
+          </>
+        )}
 
         {/* The arithmetic line */}
         <h3>{t('optimization.arithmeticTitle')}</h3>
@@ -171,6 +265,9 @@ export default function RecommendationDrawer({
             </button>
           )}
         </div>
+        <p className="muted" data-testid="optimization-drawer-last-computed">
+          {t('optimization.lastComputed')} {formatTime(rec.lastComputedAt)}
+        </p>
       </div>
     </div>
   );

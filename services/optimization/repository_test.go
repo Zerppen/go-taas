@@ -59,7 +59,6 @@ func exec(t *testing.T, db *gorm.DB, sql string, args ...any) {
 // fingerprints and records the run row.
 func TestEngineSwapPreservesIdentity(t *testing.T) {
 	db := newRepoDB(t)
-	engine := NewEngine(db, config.OptimizationConfig{WindowDays: 30, TopNPerOrg: 50, Currency: "CNY"}, nil)
 
 	// Seed one row directly, as an earlier snapshot would have left it.
 	firstSeen := time.Now().UTC().Add(-2 * time.Hour)
@@ -104,16 +103,10 @@ func TestEngineSwapPreservesIdentity(t *testing.T) {
 		LastComputedAt:         firstSeen,
 	}).Error)
 
-	// One pass that recomputes the same condition (a drifted saving)
-	// plus one new condition.
+	// One swap that recomputes the same condition (a drifted saving)
+	// plus one new condition. The empty pass is covered separately by
+	// TestRepositorySnapshotClearsWhenEmpty.
 	ctx := context.Background()
-	emitted, err := engine.Run(ctx, TriggerTicker)
-	require.NoError(t, err)
-	// The engine reads the (empty) sibling tables, so the pass emits
-	// nothing; the swap must still delete the vanished rows and keep
-	// the run log correct. To exercise the upsert path, run the swap
-	// directly with the computed entries.
-	_ = emitted
 
 	repo := NewRepository(db)
 	require.NoError(t, repo.UpsertSnapshot(ctx, []ComputedRecommendation{seed, entry(RuleBatch, "org-1", "migrate to batch", 250)}, "CNY", time.Now().UTC(), time.Now().UTC(), TriggerAdmin))
@@ -135,6 +128,33 @@ func TestEngineSwapPreservesIdentity(t *testing.T) {
 	assert.EqualValues(t, 1, count)
 }
 
+// TestRepositorySnapshotClearsWhenEmpty covers the other half of the
+// atomic swap when a successful pass emits nothing: the previous rows
+// are vanished conditions, so all of them must be removed and the run
+// row still recorded. An empty "keep" list must not make the DELETE a
+// no-op.
+func TestRepositorySnapshotClearsWhenEmpty(t *testing.T) {
+	db := newRepoDB(t)
+	repo := NewRepository(db)
+	ctx := context.Background()
+
+	require.NoError(t, repo.UpsertSnapshot(ctx, []ComputedRecommendation{
+		entry(RuleCache, "org-1", "cache prompts", 300),
+		entry(RuleBatch, "org-2", "batch jobs", 200),
+	}, "CNY", time.Now().UTC(), time.Now().UTC(), TriggerAdmin))
+
+	started := time.Now().UTC()
+	require.NoError(t, repo.UpsertSnapshot(ctx, nil, "CNY", started, started.Add(time.Second), TriggerAdmin))
+
+	var remaining int64
+	require.NoError(t, db.Model(&Recommendation{}).Count(&remaining).Error)
+	assert.Zero(t, remaining, "a successful empty pass must clear the vanished snapshot")
+
+	var runs int64
+	require.NoError(t, db.Model(&Run{}).Where("success = ? AND recommendations_emitted = ?", true, 0).Count(&runs).Error)
+	assert.EqualValues(t, 1, runs, "the empty swap still records its run row")
+}
+
 // TestEngineRunDeterminism covers AC6: the same settled fixture yields
 // the same set and numbers on repeated passes, and the run row is
 // recorded.
@@ -146,6 +166,8 @@ func TestEngineRunDeterminism(t *testing.T) {
 	exec(t, db, `INSERT INTO models (id, name) VALUES ('m-big', 'qwen-72b'), ('m-small', 'qwen-7b')`)
 	exec(t, db, `CREATE TABLE model_authorizations (id TEXT PRIMARY KEY, model_id TEXT, organization_id TEXT, granted_by TEXT, created_at DATETIME)`)
 	exec(t, db, `CREATE TABLE organizations (id TEXT PRIMARY KEY, display_name TEXT)`)
+	exec(t, db, `CREATE TABLE projects (id TEXT PRIMARY KEY, display_name TEXT)`)
+	exec(t, db, `CREATE TABLE users (id TEXT PRIMARY KEY, display_name TEXT, username TEXT)`)
 	exec(t, db, `INSERT INTO organizations (id, display_name) VALUES ('org-1', 'Acme')`)
 	exec(t, db, `CREATE TABLE price_entries (id TEXT PRIMARY KEY, model_id TEXT, accelerator_type TEXT,
 		input_price_per_million REAL, output_price_per_million REAL, cached_price_per_million REAL,
@@ -155,7 +177,8 @@ func TestEngineRunDeterminism(t *testing.T) {
 		VALUES ('p1', 'm-big', 'default', 20, 60, 2, 'CNY', ?, '[]')`, now-86400)
 	exec(t, db, `INSERT INTO price_entries (id, model_id, accelerator_type, input_price_per_million, output_price_per_million, cached_price_per_million, currency, effective_from, tiers_json)
 		VALUES ('p2', 'm-small', 'default', 2, 6, 0.2, 'CNY', ?, '[]')`, now-86400)
-	exec(t, db, `CREATE TABLE charge_records (id TEXT PRIMARY KEY, organization_id TEXT, api_key_id TEXT, model_id TEXT,
+	exec(t, db, `CREATE TABLE charge_records (id TEXT PRIMARY KEY, organization_id TEXT, api_key_id TEXT,
+		project_id TEXT, owner_user_id TEXT, model_id TEXT,
 		accelerator_type TEXT, period_start INTEGER, period_end INTEGER, prompt_tokens INTEGER, completion_tokens INTEGER,
 		cached_tokens INTEGER, reasoning_tokens INTEGER, request_count INTEGER, amount REAL, currency TEXT, price_id TEXT,
 		tier_index INTEGER, priced BOOLEAN, month_to_date_tokens INTEGER)`)
@@ -345,6 +368,31 @@ func TestRepositoryOverviewAggregates(t *testing.T) {
 	assert.EqualValues(t, 2, ovUser.ActiveCount)
 	assert.EqualValues(t, 0, ovUser.DismissedCount)
 	assert.Empty(t, ovUser.TopOrgID) // the top-org card is admin-only
+}
+
+// TestRepositoryOverviewSavingsByBeneficiary covers the customer /
+// platform split and the empty-beneficiary fallback to customer. The
+// grouping uses the raw beneficiary column so the query is valid under
+// PostgreSQL's GROUP BY rules.
+func TestRepositoryOverviewSavingsByBeneficiary(t *testing.T) {
+	db := newRepoDB(t)
+	repo := NewRepository(db)
+	ctx := context.Background()
+
+	customer := entry(RuleSubstitution, "org-1", "switch to b", 500)
+	customer.Beneficiary = BeneficiaryCustomer
+	platform := entry(RuleCache, "org-1", "cache prompts", 300)
+	platform.Beneficiary = BeneficiaryPlatform
+	unknown := entry(RuleBatch, "org-2", "batch jobs", 100)
+	unknown.Beneficiary = ""
+
+	require.NoError(t, repo.UpsertSnapshot(ctx, []ComputedRecommendation{customer, platform, unknown}, "CNY", time.Now().UTC(), time.Now().UTC(), TriggerAdmin))
+
+	ov, err := repo.Overview(ctx, SurfaceAdmin, "")
+	require.NoError(t, err)
+	assert.InDelta(t, 600.0, ov.CustomerSaving, 0.001)
+	assert.InDelta(t, 300.0, ov.PlatformSaving, 0.001)
+	assert.InDelta(t, 900.0, ov.TotalSaving, 0.001)
 }
 
 // TestRepositoryListPaginationAndOrder covers the ranking order and

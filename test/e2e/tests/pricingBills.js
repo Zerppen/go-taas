@@ -23,6 +23,16 @@
 
 const api = require('../page-objects/api.js');
 
+// selectAdminScope persists the admin console scope the pages read.
+function selectAdminScope(browser, scopeType, org) {
+  browser.execute(function (scopeType, org) {
+    localStorage.setItem(
+      'go-taas.admin.scope',
+      JSON.stringify({ scopeType, organizationId: org, projectId: '' }),
+    );
+  }, [scopeType, org]);
+}
+
 module.exports = {
   '@tags': ['pricing', 'feature-05'],
 
@@ -81,6 +91,13 @@ module.exports = {
     browser.setValue('[data-testid="set-price-card"]', 'A800');
     browser.setValue('[data-testid="set-price-input-rate"]', '-1');
     browser.setValue('[data-testid="set-price-output-rate"]', '2');
+    // The model field is a free-text input with a catalog datalist, so an
+    // id outside the catalog is allowed and visibly flagged as unresolved.
+    browser.waitForElementPresent(
+      '[data-testid="pricing-model-unresolved"]',
+      5000,
+      'AC14: an unlisted model id is surfaced as unresolved'
+    );
     browser.click('[data-testid="set-price-save"]');
 
     // AC2: the inline error banner shows the 10507 message.
@@ -216,9 +233,45 @@ module.exports = {
     );
   },
 
+  'AC14: a future effective price is marked scheduled in the matrix': function (browser) {
+    const org = browser.globals.orgA;
+    const model = `model-e2e-scheduled-${browser.globals.runId}`;
+    const future = Math.floor(Date.now() / 1000) + 86400;
+
+    api.request(browser, {
+      method: 'PUT',
+      path: '/api/v1/admin/billing/prices',
+      org,
+      body: {
+        modelId: model,
+        acceleratorType: 'A800',
+        inputPricePerMillion: 3,
+        outputPricePerMillion: 6,
+        effectiveFrom: future
+      }
+    }, (res) => {
+      api.assertOk(browser, res, 'AC14: create scheduled price');
+
+      browser.url(browser.globals.baseUrl + '/admin/pricing');
+      browser.waitForElementPresent(
+        `[data-testid="pricing-scheduled-${model}-A800"]`,
+        10000,
+        'AC14: future-effective price is labelled scheduled'
+      );
+    });
+  },
+
   'AC15: bills page renders table and empty state': function (browser) {
+    const org = browser.globals.orgA;
+    // A platform administrator also works inside an organization context;
+    // the Bills entry must be reachable in the platform navigation and the
+    // billing category, not fall back to the first category.
+    selectAdminScope(browser, 'platform', org);
+    browser.execute(`localStorage.setItem('go-taas.admin.org-id', '${org}')`);
     browser.url(browser.globals.baseUrl + '/admin/billing');
     browser.waitForElementPresent('[data-testid="bills-table"], [data-testid="bills-empty"]', 10000, 'AC15: bills page renders');
+    browser.waitForElementPresent('[data-testid="nav-cat-billing"]', 10000, 'AC15: billing category renders');
+    browser.waitForElementPresent('[data-testid="nav-bills"]', 10000, 'AC15: platform nav exposes Bills');
   },
 
   'AC12: bills and charges queries validate ranges and answer empty': function (browser) {

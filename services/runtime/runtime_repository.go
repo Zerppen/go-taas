@@ -94,7 +94,10 @@ func (r *RuntimeRepository) GetPlatformSettings(ctx context.Context) (*PlatformS
 	var row PlatformSetting
 	err := r.db.DB(ctx).Where("id = ?", platformSettingID).First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return &PlatformSetting{ID: platformSettingID, InferenceGatewayScheme: GatewaySchemeHTTPS}, nil
+		return &PlatformSetting{
+			ID: platformSettingID, InferenceGatewayScheme: GatewaySchemeHTTPS,
+			DefaultBillingMode: BillingModePrepaid,
+		}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -143,6 +146,55 @@ func (r *RuntimeRepository) UpdatePlatformDisplaySettings(ctx context.Context, t
 				"currency":         currency,
 				"updated_by":       actor,
 				"updated_at":       now,
+			}).Error; err != nil {
+			return err
+		}
+		stored, err := r.GetPlatformSettings(ctx)
+		if err != nil {
+			return err
+		}
+		out = stored
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// UpdatePlatformBillingSettings writes only the default billing mode of
+// the singleton row, so the billing page cannot blank the gateway or the
+// display preferences it never showed.
+func (r *RuntimeRepository) UpdatePlatformBillingSettings(ctx context.Context, mode, actor string) (*PlatformSetting, error) {
+	now := time.Now().UTC()
+	var out *PlatformSetting
+	err := r.db.WithinTx(ctx, func(ctx context.Context) error {
+		var existing PlatformSetting
+		err := r.db.DB(ctx).Where("id = ?", platformSettingID).First(&existing).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			row := &PlatformSetting{
+				ID:                     platformSettingID,
+				DefaultBillingMode:     mode,
+				UpdatedBy:              actor,
+				UpdatedAt:              now,
+				CreatedAt:              now,
+				InferenceGatewayScheme: GatewaySchemeHTTPS,
+			}
+			if err := r.db.DB(ctx).Create(row).Error; err != nil {
+				return err
+			}
+			out = row
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := r.db.DB(ctx).Model(&PlatformSetting{}).
+			Where("id = ?", platformSettingID).
+			Updates(map[string]any{
+				"default_billing_mode": mode,
+				"updated_by":           actor,
+				"updated_at":           now,
 			}).Error; err != nil {
 			return err
 		}

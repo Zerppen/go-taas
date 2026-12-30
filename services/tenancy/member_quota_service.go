@@ -28,7 +28,7 @@ import (
 // quota. Requires project admin or org admin/owner.
 func (s *Service) ListProjectMemberQuotas(ctx context.Context, req *tenancyv1.ListProjectMemberQuotasRequest) (*tenancyv1.ListProjectMemberQuotasResponse, error) {
 	projectID := req.GetProjectId()
-	if err := s.requireProjectAdmin(ctx, projectID); err != nil {
+	if err := s.ensureProjectAdmin(ctx, projectID); err != nil {
 		return nil, err
 	}
 	repo, err := s.repository()
@@ -76,7 +76,7 @@ func (s *Service) ListProjectMemberQuotas(ctx context.Context, req *tenancyv1.Li
 // unlimited.
 func (s *Service) UpdateProjectMemberQuota(ctx context.Context, req *tenancyv1.UpdateProjectMemberQuotaRequest) (*tenancyv1.UpdateProjectMemberQuotaResponse, error) {
 	projectID := req.GetProjectId()
-	if err := s.requireProjectAdmin(ctx, projectID); err != nil {
+	if err := s.ensureProjectAdmin(ctx, projectID); err != nil {
 		return nil, err
 	}
 	userID := req.GetUserId()

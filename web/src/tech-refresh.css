@@ -1274,7 +1274,7 @@ textarea {
 .dialog > label input,
 .dialog > label select,
 .dialog > label textarea {
-  background: #0d0d11;
+  background-color: #0d0d11;
   color: #e4e4e7;
   border-color: #2c2c34;
   border-radius: 7px;
@@ -1313,7 +1313,7 @@ textarea {
 }
 
 .member-role-select {
-  background: #0d0d11;
+  background-color: #0d0d11;
   border-color: #2c2c34;
   color: #e4e4e7;
 }
@@ -1326,7 +1326,7 @@ textarea {
 .filters input[type='search'],
 .usage-filter select,
 .usage-filter-bar input[type='datetime-local'] {
-  background: #0d0d11;
+  background-color: #0d0d11;
   border-color: #2c2c34;
   color: #e4e4e7;
 }
@@ -2622,6 +2622,22 @@ svg text[fill='#5A6B72'] {
   margin-bottom: 16px;
 }
 
+/* A labelled segmented control: the time range and the distribution
+   dimension sit next to each other with the same pill geometry. */
+.usage-filter-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.usage-filter-label {
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
 .usage-range-pills {
   display: inline-flex;
   gap: 2px;
@@ -2938,11 +2954,11 @@ svg text[fill='#5A6B72'] {
 }
 
 .usage-dim-select select {
-  background: var(--bg);
+  background-color: var(--bg);
   border: 1px solid var(--border-strong);
   border-radius: 7px;
   color: var(--text);
-  padding: 6px 10px;
+  padding: 6px 30px 6px 10px;
   font-size: 12.5px;
 }
 

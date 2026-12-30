@@ -86,6 +86,39 @@ func (r *InvoiceRepository) ListInvoices(ctx context.Context, orgID string, offs
 	return rows, total, nil
 }
 
+// MarkPaid transitions an issued invoice to paid. It returns the invoice
+// and whether this call performed the transition; replaying a paid invoice is
+// a no-op. A void invoice is returned unchanged and the caller rejects it.
+func (r *InvoiceRepository) MarkPaid(ctx context.Context, id string) (*Invoice, bool, error) {
+	return r.transition(ctx, id, "paid", true)
+}
+
+// Void transitions an issued invoice to void. Replaying a void invoice is a
+// no-op; a paid invoice is returned unchanged and the caller rejects it.
+func (r *InvoiceRepository) Void(ctx context.Context, id string) (*Invoice, bool, error) {
+	return r.transition(ctx, id, "void", false)
+}
+
+func (r *InvoiceRepository) transition(ctx context.Context, id, target string, stampPaidAt bool) (*Invoice, bool, error) {
+	now := time.Now().UTC()
+	updates := map[string]any{"status": target}
+	if stampPaidAt {
+		updates["paid_at"] = now
+	}
+	res := r.DB(ctx).Model(&Invoice{}).
+		Where("id = ? AND status = ?", id, "issued").
+		Updates(updates)
+	if res.Error != nil {
+		return nil, false, res.Error
+	}
+	changed := res.RowsAffected > 0
+	row, err := r.FindInvoiceByID(ctx, id)
+	if err != nil || row == nil {
+		return row, changed, err
+	}
+	return row, changed, nil
+}
+
 // DownloadContent renders an invoice as a presentable JSON document.
 func DownloadContent(inv *Invoice) string {
 	return "{\"invoice_id\":\"" + inv.ID + "\",\"bill_id\":\"" + inv.BillID +

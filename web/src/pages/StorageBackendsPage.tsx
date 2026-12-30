@@ -2,10 +2,10 @@
 // from and how inference pods read each one.
 
 import { useCallback, useEffect, useState } from 'react';
-import { api, type StorageBackend } from '../api';
+import { api, isPermissionDenied, type StorageBackend } from '../api';
 import { useOrg } from '../org';
 import { useI18n } from '../i18n';
-import { ErrorBanner } from '../components';
+import { ErrorBanner, PermissionDenied } from '../components';
 
 interface ListResponse {
   response: { code: number; message: string };
@@ -20,6 +20,7 @@ export default function StorageBackendsPage() {
   const [defaultBackend, setDefaultBackend] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [permissionDenied, setPermissionDenied] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -29,7 +30,8 @@ export default function StorageBackendsPage() {
       setBackends(data.backends || []);
       setDefaultBackend(data.defaultBackend || '');
     } catch (e) {
-      setError(e instanceof Error ? e.message : t('storageBackends.loadFailed'));
+      if (isPermissionDenied(e)) setPermissionDenied(true);
+      else setError(e instanceof Error ? e.message : t('storageBackends.loadFailed'));
     } finally {
       setLoading(false);
     }
@@ -38,6 +40,10 @@ export default function StorageBackendsPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  if (permissionDenied) {
+    return <PermissionDenied title={t('storageBackends.title')} testId="storage-backends-page" />;
+  }
 
   return (
     <div>

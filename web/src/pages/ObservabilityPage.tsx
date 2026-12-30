@@ -9,8 +9,13 @@ import { useOrg } from '../org';
 import { useI18n } from '../i18n';
 import { navigate } from '../router';
 import { ErrorBanner, Pagination } from '../components';
+import OpsRangeControls from '../components/OpsRangeControls';
 import ObservabilityChart, { type ObservabilityMetric } from '../components/ObservabilityChart';
 import ObservabilityCards from '../components/ObservabilityCards';
+import { BaselinePanel, CapacityPanel, SloPanel } from '../components/OpsPanels';
+import { SavedViews } from '../components/SavedViews';
+import { offsetFromParam } from '../url-state';
+import { opsLink, useOpsOptions, useOpsRange } from '../ops';
 import {
   formatTime,
   type GetObservabilityOverviewResponse,
@@ -18,27 +23,8 @@ import {
 } from '../api';
 
 const PAGE_SIZE = 20;
-const RANGE_PRESETS = [
-  { id: '24h', labelKey: 'observability.range24h', hours: 24 },
-  { id: '7d', labelKey: 'observability.range7d', hours: 7 * 24 },
-  { id: '30d', labelKey: 'observability.range30d', hours: 30 * 24 },
-  { id: 'custom', labelKey: 'observability.customRange', hours: 0 },
-];
+const SORT_KEYS = ['modelName', 'requestCount', 'errorCount', 'avgLatencyMs', 'p95LatencyMs', 'p99LatencyMs', 'outputTokensPerSec'];
 
-function rangeFor(preset: string, customSince: string, customUntil: string): { since: number; until: number } {
-  const now = Math.floor(Date.now() / 1000);
-  if (preset === 'custom') {
-    const until = customUntil ? Math.floor(new Date(customUntil).getTime() / 1000) : now;
-    const since = customSince
-      ? Math.floor(new Date(customSince).getTime() / 1000)
-      : until - 24 * 3600;
-    return { since, until };
-  }
-  const hours = RANGE_PRESETS.find((p) => p.id === preset)?.hours || 24;
-  return { since: now - hours * 3600, until: now };
-}
-
-// errorRatePercent derives the error rate as a percentage.
 function errorRatePercent(row: ModelObservabilityRow): string {
   const req = parseInt(row.requestCount || '0', 10);
   if (req === 0) return '0.0%';
@@ -49,23 +35,22 @@ export default function ObservabilityPage() {
   const api = useApi();
   const { orgId } = useOrg();
   const { t } = useI18n();
-  const [preset, setPreset] = useState('24h');
-  const [customSince, setCustomSince] = useState('');
-  const [customUntil, setCustomUntil] = useState('');
-  const [modelFilter, setModelFilter] = useState('');
-  const [metric, setMetric] = useState<ObservabilityMetric>('latency');
+  const { url, preset, since, until, range, setPreset, setCustom } = useOpsRange();
+  const options = useOpsOptions(api, orgId);
+  const modelFilter = url.get('model_id');
+  const metric = url.get('metric', 'latency') as ObservabilityMetric;
+  const sortParam = url.get('sort', 'requestCount');
+  const sortKey = SORT_KEYS.includes(sortParam) ? sortParam : 'requestCount';
+  const sortDir = url.get('dir', 'desc') === 'asc' ? 'asc' : 'desc';
+  const offset = offsetFromParam(url.get('page.offset'), PAGE_SIZE);
+  const compare = url.get('compare') === '1';
+
   const [data, setData] = useState<GetObservabilityOverviewResponse | null>(null);
+  const [previous, setPrevious] = useState<GetObservabilityOverviewResponse | null>(null);
+  const [previousLoading, setPreviousLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [stale, setStale] = useState(false);
-  const [offset, setOffset] = useState(0);
-  const [sortKey, setSortKey] = useState('requestCount');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
-
-  const range = useMemo(
-    () => rangeFor(preset, customSince, customUntil),
-    [preset, customSince, customUntil],
-  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -94,11 +79,46 @@ export default function ObservabilityPage() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    if (!compare) {
+      setPrevious(null);
+      return;
+    }
+    let cancelled = false;
+    setPreviousLoading(true);
+    const span = range.until - range.since;
+    const params = new URLSearchParams({
+      since: String(range.since - span),
+      until: String(range.since),
+    });
+    if (modelFilter) params.set('model_id', modelFilter);
+    api
+      .get<GetObservabilityOverviewResponse>(
+        `/api/v1/admin/observability?${params.toString()}`,
+        orgId,
+      )
+      .then((res) => {
+        if (!cancelled) setPrevious(res);
+      })
+      .catch(() => {
+        if (!cancelled) setPrevious(null);
+      })
+      .finally(() => {
+        if (!cancelled) setPreviousLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, orgId, compare, modelFilter, range.since, range.until]);
+
   const cards = data?.cards || null;
   const series = data?.series || [];
   const models = data?.models || [];
+  const serviceOptions = options.services;
+  const scopedServices = modelFilter
+    ? serviceOptions.filter((s) => s.modelId === modelFilter)
+    : serviceOptions;
 
-  // Sort the per-model table.
   const sortedModels = useMemo(() => {
     const arr = [...models];
     arr.sort((a, b) => {
@@ -113,13 +133,8 @@ export default function ObservabilityPage() {
   const pageRows = sortedModels.slice(offset, offset + PAGE_SIZE);
 
   const toggleSort = (key: string) => {
-    if (sortKey === key) {
-      setSortDir(sortDir === 'asc' ? 'desc' : 'asc');
-    } else {
-      setSortKey(key);
-      setSortDir('desc');
-    }
-    setOffset(0);
+    const nextDir = sortKey === key ? (sortDir === 'asc' ? 'desc' : 'asc') : 'desc';
+    url.update({ sort: key === 'requestCount' ? null : key, dir: nextDir === 'desc' ? null : nextDir, 'page.offset': null });
   };
 
   const dataThrough = cards ? parseInt(cards.dataThrough || '0', 10) : 0;
@@ -154,33 +169,16 @@ export default function ObservabilityPage() {
         </div>
       )}
 
-      <div className="toolbar" style={{ marginBottom: 14 }} data-testid="observability-filter-range">
-        {RANGE_PRESETS.map((p) => (
-          <button
-            key={p.id}
-            className={preset === p.id ? '' : 'secondary'}
-            data-testid={`observability-range-${p.id}`}
-            onClick={() => setPreset(p.id)}
-          >
-            {t(p.labelKey)}
-          </button>
-        ))}
-        {preset === 'custom' && (
-          <>
-            <input
-              type="datetime-local"
-              data-testid="observability-custom-since"
-              value={customSince}
-              onChange={(e) => setCustomSince(e.target.value)}
-            />
-            <input
-              type="datetime-local"
-              data-testid="observability-custom-until"
-              value={customUntil}
-              onChange={(e) => setCustomUntil(e.target.value)}
-            />
-          </>
-        )}
+      <OpsRangeControls
+        preset={preset}
+        since={since}
+        until={until}
+        labelPrefix="observability"
+        testIdPrefix="observability"
+        testId="observability-filter-range"
+        onPreset={setPreset}
+        onCustom={setCustom}
+      >
         <span className="toolbar-spacer" />
         <label className="muted" htmlFor="observability-model-filter">
           {t('observability.modelFilter')}
@@ -189,24 +187,72 @@ export default function ObservabilityPage() {
           id="observability-model-filter"
           data-testid="observability-filter-model"
           value={modelFilter}
-          onChange={(e) => {
-            setModelFilter(e.target.value);
-            setOffset(0);
-          }}
+          onChange={(e) => url.update({ model_id: e.target.value || null, 'page.offset': null })}
         >
           <option value="">{t('observability.allModels')}</option>
-          {models.map((m) => (
+          {options.models.map((m) => (
             <option key={m.modelId} value={m.modelId}>
-              {m.modelName || m.modelId}
+              {m.name || m.modelId}
             </option>
           ))}
         </select>
+      </OpsRangeControls>
+
+      <div className="toolbar" style={{ marginBottom: 14 }} data-testid="observability-investigate">
+        <span className="muted">{t('ops.investigate.title')}</span>
+        <button
+          className="secondary"
+          data-testid="observability-open-request-logs"
+          onClick={() => navigate(opsLink('/admin/request-logs', range, { model_id: modelFilter || null }))}
+        >
+          {t('reqlogs.title')}
+        </button>
+        <button
+          className="secondary"
+          data-testid="observability-open-traces"
+          onClick={() => navigate(opsLink('/admin/traces', range, { model_id: modelFilter || null }))}
+        >
+          {t('traces.title')}
+        </button>
+        <button
+          className="secondary"
+          data-testid="observability-open-errors"
+          onClick={() => navigate(opsLink('/admin/errors', range, { model_id: modelFilter || null }))}
+        >
+          {t('errors.title')}
+        </button>
+        <button
+          className="secondary"
+          data-testid="observability-open-faults"
+          onClick={() => navigate(modelFilter ? `/admin/faults?search=${encodeURIComponent(modelFilter)}` : '/admin/faults')}
+        >
+          {t('nav.faults')}
+        </button>
+        <button
+          className="secondary"
+          data-testid="observability-open-notifications"
+          onClick={() => navigate('/admin/notifications')}
+        >
+          {t('nav.notifications')}
+        </button>
+        <span className="toolbar-spacer" />
+        <SavedViews storageKey="observability" testId="observability-saved-views" />
       </div>
 
       <ObservabilityCards
         cards={cards}
         dataThroughLabel={t('observability.dataThrough')}
       />
+
+      <BaselinePanel
+        enabled={compare}
+        onToggle={() => url.update({ compare: compare ? null : '1' })}
+        current={cards}
+        previous={previous?.cards || null}
+        loading={previousLoading}
+      />
+
+      <SloPanel cards={cards} storageKey="global" />
 
       <div className="panel" style={{ marginTop: 16 }}>
         <div className="toolbar" style={{ marginBottom: 8 }}>
@@ -219,7 +265,7 @@ export default function ObservabilityPage() {
                 className={metric === m ? '' : 'secondary'}
                 data-testid={`observability-metric-${m}`}
                 disabled={loading}
-                onClick={() => setMetric(m)}
+                onClick={() => url.update({ metric: m === 'latency' ? null : m })}
               >
                 {t(`observability.metric.${m}`)}
               </button>
@@ -228,6 +274,14 @@ export default function ObservabilityPage() {
         </div>
         <ObservabilityChart series={series} metric={metric} />
       </div>
+
+      <CapacityPanel
+        range={range}
+        cards={cards}
+        series={series}
+        services={scopedServices}
+        modelId={modelFilter || undefined}
+      />
 
       <div className="panel" style={{ marginTop: 16 }}>
         <h3 style={{ marginTop: 0 }}>{t('observability.modelsTitle')}</h3>
@@ -262,6 +316,12 @@ export default function ObservabilityPage() {
                     </button>
                   </th>
                   <th>
+                    <button className="sortable" data-testid="observability-sort-p99" onClick={() => toggleSort('p99LatencyMs')}>
+                      {t('observability.colP99')}
+                    </button>
+                  </th>
+                  <th>{t('observability.colServices')}</th>
+                  <th>
                     <button className="sortable" data-testid="observability-sort-tokens" onClick={() => toggleSort('outputTokensPerSec')}>
                       {t('observability.colTokensSec')}
                     </button>
@@ -271,43 +331,64 @@ export default function ObservabilityPage() {
                 </tr>
               </thead>
               <tbody>
-                {pageRows.map((m) => (
-                  <tr key={m.modelId} data-testid={`observability-row-${m.modelId}`}>
-                    <td>
-                      <a
-                        href={`/admin/observability/models/${m.modelId}`}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          navigate(`/admin/observability/models/${m.modelId}`);
-                        }}
-                      >
-                        {m.modelName || m.modelId}
-                      </a>
-                    </td>
-                    <td>{parseInt(m.requestCount || '0', 10).toLocaleString()}</td>
-                    <td>{errorRatePercent(m)}</td>
-                    <td>{m.avgLatencyMs || '0'} ms</td>
-                    <td>{m.p95LatencyMs || '0'} ms</td>
-                    <td>{(m.outputTokensPerSec || '0').toLocaleString()}</td>
-                    <td>{m.dataThrough ? formatTime(m.dataThrough) : '—'}</td>
-                    <td>
-                      <button
-                        className="link"
-                        data-testid={`observability-view-${m.modelId}`}
-                        onClick={() => navigate(`/admin/observability/models/${m.modelId}`)}
-                      >
-                        {t('observability.view')}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {pageRows.map((m) => {
+                  const modelServices = serviceOptions.filter((s) => s.modelId === m.modelId);
+                  return (
+                    <tr key={m.modelId} data-testid={`observability-row-${m.modelId}`}>
+                      <td>
+                        <a
+                          href={`/admin/observability/models/${m.modelId}`}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            navigate(`/admin/observability/models/${m.modelId}`);
+                          }}
+                        >
+                          {m.modelName || m.modelId}
+                        </a>
+                      </td>
+                      <td>{parseInt(m.requestCount || '0', 10).toLocaleString()}</td>
+                      <td>{errorRatePercent(m)}</td>
+                      <td>{m.avgLatencyMs || '0'} ms</td>
+                      <td>{m.p95LatencyMs || '0'} ms</td>
+                      <td>{m.p99LatencyMs || '0'} ms</td>
+                      <td>
+                        <button
+                          className="link"
+                          data-testid={`observability-services-${m.modelId}`}
+                          onClick={() => navigate(`/admin/observability/models/${m.modelId}#services`)}
+                        >
+                          {modelServices.length}
+                        </button>
+                      </td>
+                      <td>{(m.outputTokensPerSec || '0').toLocaleString()}</td>
+                      <td>{m.dataThrough ? formatTime(m.dataThrough) : '—'}</td>
+                      <td>
+                        <button
+                          className="link"
+                          data-testid={`observability-logs-${m.modelId}`}
+                          onClick={() => navigate(opsLink('/admin/request-logs', range, { model_id: m.modelId }))}
+                        >
+                          {t('nav.requestLogs')}
+                        </button>
+                        {' / '}
+                        <button
+                          className="link"
+                          data-testid={`observability-view-${m.modelId}`}
+                          onClick={() => navigate(`/admin/observability/models/${m.modelId}`)}
+                        >
+                          {t('observability.view')}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
             <Pagination
               offset={offset}
               limit={PAGE_SIZE}
               total={sortedModels.length}
-              onPageChange={setOffset}
+              onPageChange={(next) => url.update({ 'page.offset': next > 0 ? String(next) : null })}
             />
           </>
         )}

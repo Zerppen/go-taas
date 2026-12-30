@@ -121,3 +121,47 @@ func TestServiceRequestLogOrgScoping(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, resp.GetRequestLogs(), 0)
 }
+
+// The list filter treats an unspecified status as "all statuses", while
+// ingestion still defaults an omitted status to success.
+func TestServiceListRequestLogsStatusFilter(t *testing.T) {
+	svc := newServiceTestEnv(t)
+	ctx := withOrg(context.Background(), "org-1")
+	now := time.Now().UTC()
+	for i, status := range []string{"success", "error"} {
+		require.NoError(t, svc.repo.IngestRequestLog(ctx, &RequestLog{
+			RequestID:      "req-" + status,
+			OrganizationID: "org-1",
+			APIKeyID:       "key-1",
+			ModelID:        "model-a",
+			Status:         status,
+			CreatedAt:      now.Add(time.Duration(i) * time.Minute),
+		}))
+	}
+	since := now.Add(-time.Hour).Unix()
+	until := now.Add(time.Hour).Unix()
+
+	all, err := svc.ListRequestLogs(ctx, &meteringv1.ListRequestLogsRequest{
+		Since: since, Until: until,
+	})
+	require.NoError(t, err)
+	assert.Len(t, all.GetRequestLogs(), 2, "unspecified status lists every row")
+
+	errorsOnly, err := svc.ListRequestLogs(ctx, &meteringv1.ListRequestLogsRequest{
+		Since:  since,
+		Until:  until,
+		Status: meteringv1.RequestLogStatus_REQUEST_LOG_STATUS_ERROR,
+	})
+	require.NoError(t, err)
+	require.Len(t, errorsOnly.GetRequestLogs(), 1)
+	assert.Equal(t, meteringv1.RequestLogStatus_REQUEST_LOG_STATUS_ERROR, errorsOnly.GetRequestLogs()[0].GetStatus())
+
+	successOnly, err := svc.ListRequestLogs(ctx, &meteringv1.ListRequestLogsRequest{
+		Since:  since,
+		Until:  until,
+		Status: meteringv1.RequestLogStatus_REQUEST_LOG_STATUS_SUCCESS,
+	})
+	require.NoError(t, err)
+	require.Len(t, successOnly.GetRequestLogs(), 1)
+	assert.Equal(t, meteringv1.RequestLogStatus_REQUEST_LOG_STATUS_SUCCESS, successOnly.GetRequestLogs()[0].GetStatus())
+}

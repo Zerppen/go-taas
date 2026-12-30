@@ -42,15 +42,22 @@ if (typeof window !== 'undefined') {
   window.addEventListener('popstate', emit);
 }
 
-function subscribe(listener: Listener): () => void {
+/** Subscribe to any location change, including query-only updates. */
+export function subscribeLocation(listener: Listener): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
   };
 }
 
+const subscribe = subscribeLocation;
+
 function getSnapshot(): string {
   return window.location.pathname;
+}
+
+function getSearchSnapshot(): string {
+  return window.location.search;
 }
 
 // useRoute subscribes through useSyncExternalStore. Unlike a useEffect
@@ -60,6 +67,13 @@ function getSnapshot(): string {
 // runs before their parent's effect would have subscribed.
 export function useRoute(): string {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+// useLocationSearch subscribes to the query string. The pathname snapshot
+// alone does not change when only the query changes, so list pages that keep
+// their filters and paging in the URL need this separate subscription.
+export function useLocationSearch(): string {
+  return useSyncExternalStore(subscribe, getSearchSnapshot, getSearchSnapshot);
 }
 
 // Router renders its children; children use <Route> to match segments.

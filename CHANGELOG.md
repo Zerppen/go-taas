@@ -1,3 +1,135 @@
+## [1.158.1](https://github.com/go-taas/go-taas/compare/v1.158.0...v1.158.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **billing:** bucket reports by report timezone ([31d3e32](https://github.com/go-taas/go-taas/commit/31d3e3206362fc9d8d8e564ad2362addc23a4f5c))
+* **billing:** resolve report names and apply timezone ([fdbc427](https://github.com/go-taas/go-taas/commit/fdbc427c7d1fbcd0f48ce55c68b114c1f816fd9d))
+* **web:** expose bills in the platform billing navigation ([8924fba](https://github.com/go-taas/go-taas/commit/8924fba4917d5b491a95a757d1109ad3f953d34d))
+* **web:** improve invoice organization selection and download ([2bdf456](https://github.com/go-taas/go-taas/commit/2bdf45625c39034e648c085af8a3df62ae501f53))
+
+# [1.158.0](https://github.com/go-taas/go-taas/compare/v1.157.0...v1.158.0) (2026-12-30)
+
+
+### Bug Fixes
+
+* **billing:** keep unfiltered admin reports fleet-wide ([6ede055](https://github.com/go-taas/go-taas/commit/6ede0558875d99201a9f3c96a57da9b1f43df3aa))
+* **billing:** let platform admins manage any account ([df175ad](https://github.com/go-taas/go-taas/commit/df175add1bc92d1e4a0a5be3099dd9ef48cce71d))
+* **billing:** load bill history beyond the default range ([1cd3466](https://github.com/go-taas/go-taas/commit/1cd34668a8322c3660eb65aab30552ce9b0913c7))
+* **billing:** preserve spend limit when it is omitted ([92192da](https://github.com/go-taas/go-taas/commit/92192da005831bda2256de951dd80a4e11aa9bea))
+* **billing:** run schedules on their configured cadence ([6715213](https://github.com/go-taas/go-taas/commit/6715213c068d223fb5c9c5b2896cf477e9cca0da))
+* **web:** edit billing report schedules ([4c60f47](https://github.com/go-taas/go-taas/commit/4c60f4736fe29ddd91dfd1b4244289cc8c1b40f6))
+
+
+### Features
+
+* **sglang:** add native SGLang support ([12b1d24](https://github.com/go-taas/go-taas/commit/12b1d24748943201ba5d27999b8a8d2c67768e09))
+* **sglang:** fix lint errors ([e474207](https://github.com/go-taas/go-taas/commit/e4742073d363ea04863388598d1be10163f03a0a))
+* **web:** view billing report details ([9cd76ac](https://github.com/go-taas/go-taas/commit/9cd76acde256724281d7a49dadeffc08732c1718))
+
+# [1.157.0](https://github.com/go-taas/go-taas/compare/v1.156.0...v1.157.0) (2026-12-30)
+
+
+### Bug Fixes
+
+* **admin:** refine forecast and billing console UX ([7f929c4](https://github.com/go-taas/go-taas/commit/7f929c4997d1bde9244ec95e74c31c77a73cd957))
+* **billing:** store invoice bill id as text ([e726eec](https://github.com/go-taas/go-taas/commit/e726eec757de5758b7a40961c6ee65d029ff256d))
+* **web:** filter request logs from a trace to the exact request ([8e899e7](https://github.com/go-taas/go-taas/commit/8e899e7ffb15c1e58a3f38613d2f7006fa9fa738))
+* **web:** keep the admin request logs route ([bf32f9a](https://github.com/go-taas/go-taas/commit/bf32f9abec4d0bc3084c99059b9be516d25c253a))
+
+
+### Features
+
+* **billing:** support WeChat Pay and Alipay channels ([f7d4cfb](https://github.com/go-taas/go-taas/commit/f7d4cfbc6dc88b6b206a9ea379225893c6f752f0))
+* **metering:** filter request logs by request id and status ([6564b7e](https://github.com/go-taas/go-taas/commit/6564b7e051bb98e1359b5bf389c6c5c9f97e6409))
+* **notification:** deep link service events to the affected service ([ed11273](https://github.com/go-taas/go-taas/commit/ed112737468f5f9c75dd43f90a4eff3a57bbae3f))
+* **observability:** add P99 latency and TTFT summaries ([7ef1c35](https://github.com/go-taas/go-taas/commit/7ef1c35f652e1d47b70b3846e0c9a34191cb0f87))
+* **web:** add shareable observability investigation workspace ([0574cab](https://github.com/go-taas/go-taas/commit/0574cab46b74e1663ae62dc258e8fcbda9727a65))
+
+# [1.156.0](https://github.com/go-taas/go-taas/compare/v1.155.2...v1.156.0) (2026-12-29)
+
+
+### Features
+
+* **admin:** refine scope context card ([220f752](https://github.com/go-taas/go-taas/commit/220f752386886f3163a1ef7c6009351847bfc44d))
+
+## [1.155.2](https://github.com/go-taas/go-taas/compare/v1.155.1...v1.155.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* **admin:** scope impact counts to the active boundary ([468d8d5](https://github.com/go-taas/go-taas/commit/468d8d5629ca69f9c8097a9ec076b150a0432586))
+
+## [1.155.1](https://github.com/go-taas/go-taas/compare/v1.155.0...v1.155.1) (2026-12-29)
+
+
+### Reverts
+
+* Revert "docs(maintainers): add functional maintainer areas" ([8dcf89a](https://github.com/go-taas/go-taas/commit/8dcf89aa6a6c0a2c0e25dedd6c99ac5bcc9f2b7d))
+
+# [1.155.0](https://github.com/go-taas/go-taas/compare/v1.154.0...v1.155.0) (2026-12-29)
+
+
+### Features
+
+* **admin:** surface alert triage and scoped task navigation ([b5fa3bb](https://github.com/go-taas/go-taas/commit/b5fa3bbf63f828fffb84fb1cfae7d787be2feea1))
+* **fault:** add alert triage workflow ([c4aca33](https://github.com/go-taas/go-taas/commit/c4aca33b4bddfb0f81bb9a9e5c878d83c72d383a))
+
+# [1.154.0](https://github.com/go-taas/go-taas/compare/v1.153.1...v1.154.0) (2026-12-29)
+
+
+### Features
+
+* **admin:** complete operations workspace review items ([90d7f68](https://github.com/go-taas/go-taas/commit/90d7f68c3338e3f73e61ab717877a7fa05e7004f))
+
+## [1.153.1](https://github.com/go-taas/go-taas/compare/v1.153.0...v1.153.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **auth:** isolate admission limits per quota scope ([dc5b05e](https://github.com/go-taas/go-taas/commit/dc5b05e19e2194cc3dc09de3ce13d350f5d50705))
+* **auth:** reserve funds after quota admission ([55afbea](https://github.com/go-taas/go-taas/commit/55afbeace58fcc111d7c5c082e215f86ea94fe67))
+* **auth:** size admission from the effective output cap ([09c4f3f](https://github.com/go-taas/go-taas/commit/09c4f3fc9a561831b3bb5ff9f3608221101eb6e1))
+* **auth:** use rolling token buckets for TPM admission ([bc3ca61](https://github.com/go-taas/go-taas/commit/bc3ca6125a71ee5162412fe805a6175911a00c67))
+* **gateway:** count tools and images in prompt estimates ([de55c59](https://github.com/go-taas/go-taas/commit/de55c59d3335f9e7226048132c66b1601765d887))
+* **gateway:** enforce output cap when max_tokens is omitted ([33869c2](https://github.com/go-taas/go-taas/commit/33869c201d33ce4d3bdddcf3ad10af42d581b7f7))
+* **gateway:** issue admission ids on the platform ([91eb9c8](https://github.com/go-taas/go-taas/commit/91eb9c844e4c5aa11a54c40098688884bddd4fb3))
+
+# [1.153.0](https://github.com/go-taas/go-taas/compare/v1.152.0...v1.153.0) (2026-12-28)
+
+
+### Features
+
+* **billing:** provision default accounts for new organizations ([71eee7b](https://github.com/go-taas/go-taas/commit/71eee7bac180dddb41527107bcb94b02cc2e5a16))
+* **console:** consolidate usage and billing surfaces ([994d533](https://github.com/go-taas/go-taas/commit/994d533e6c9c1860f182db57807aaed98c7e4935))
+* **optimization:** scope recommendations by console level ([10b2a5b](https://github.com/go-taas/go-taas/commit/10b2a5b50324ebce712a4bd8cdd545321a7722fa))
+
+# [1.152.0](https://github.com/go-taas/go-taas/compare/v1.151.4...v1.152.0) (2026-12-28)
+
+
+### Features
+
+* **billing:** add encrypted Stripe Checkout payment channels ([630d4ef](https://github.com/go-taas/go-taas/commit/630d4efd0450548c87b40fca59e12bc2fcb0a786))
+* **console:** configure Stripe payment channels and checkout ([80c5d58](https://github.com/go-taas/go-taas/commit/80c5d58e382d469192b344a83523cbdccac5d313))
+
+## [1.151.4](https://github.com/go-taas/go-taas/compare/v1.151.3...v1.151.4) (2026-12-27)
+
+
+### Bug Fixes
+
+* **billing:** use admin balance endpoint on billing page ([0e19932](https://github.com/go-taas/go-taas/commit/0e19932281c672920c71802c8a457f048583fcd8))
+* **optimization:** clear vanished snapshot on empty refresh ([e71213a](https://github.com/go-taas/go-taas/commit/e71213a950ca6bc4e7e7451a621ca0ad8292c188))
+* **optimization:** make savings split PostgreSQL-safe ([d70f3ff](https://github.com/go-taas/go-taas/commit/d70f3ffadc06eb7e64297fbd74dd24377baeec42))
+
+## [1.151.3](https://github.com/go-taas/go-taas/compare/v1.151.2...v1.151.3) (2026-12-27)
+
+
+### Bug Fixes
+
+* **billing:** align cost totals and add fleet account views ([689cb74](https://github.com/go-taas/go-taas/commit/689cb74173ab152281a04691bce8ff2122e1c0eb))
+* **billing:** complete reasoning pricing and billing console flows ([3e4b650](https://github.com/go-taas/go-taas/commit/3e4b6504004798c59a3bea604f5701195b748603))
+* **billing:** harden payments, invoices and auto-recharge ([472886b](https://github.com/go-taas/go-taas/commit/472886b5633f782aa563baa7118f3e5b5a3bd88f))
+
 ## [1.151.2](https://github.com/go-taas/go-taas/compare/v1.151.1...v1.151.2) (2026-12-24)
 
 

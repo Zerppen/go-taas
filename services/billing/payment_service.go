@@ -9,9 +9,10 @@ import (
 	billingv1 "github.com/go-taas/go-taas/proto/taas/billing/v1"
 	commonv1 "github.com/go-taas/go-taas/proto/taas/common/v1"
 
+	"github.com/go-taas/go-taas/pkg/config"
+	"github.com/go-taas/go-taas/pkg/database"
 	apierrors "github.com/go-taas/go-taas/pkg/errors"
 	"github.com/go-taas/go-taas/pkg/server"
-	"github.com/go-taas/go-taas/services/webhook"
 )
 
 // paymentRepository lazily wires and returns the payment repository.
@@ -42,6 +43,9 @@ func (s *Service) invoiceRepository() (*InvoiceRepository, error) {
 
 // CreatePaymentChannel registers a payment channel (feature-14 FR1.1).
 func (s *Service) CreatePaymentChannel(ctx context.Context, req *billingv1.CreatePaymentChannelRequest) (*billingv1.CreatePaymentChannelResponse, error) {
+	if err := requirePlatformAdmin(ctx); err != nil {
+		return nil, err
+	}
 	repo, err := s.paymentRepository()
 	if err != nil {
 		return nil, err
@@ -55,6 +59,39 @@ func (s *Service) CreatePaymentChannel(ctx context.Context, req *billingv1.Creat
 	if ch.ID == "" || ch.Type == "" || ch.DisplayName == "" {
 		return nil, apierrors.New(apierrors.CodePaymentChannelInvalid)
 	}
+	switch ch.Type {
+	case paymentChannelTypeMock:
+		// The mock adapter has no provider configuration.
+	case paymentChannelTypeStripe:
+		encoded, err := s.encodeStripeChannelConfig(req.GetStripe())
+		if err != nil {
+			if apierrors.CodeOf(err) != 0 {
+				return nil, err
+			}
+			return nil, apierrors.Wrap(apierrors.CodeInternal, err, "billing: encrypt payment channel config")
+		}
+		ch.Config = encoded
+	case paymentChannelTypeWeChat:
+		encoded, err := s.encodeWeChatChannelConfig(req.GetWechat())
+		if err != nil {
+			if apierrors.CodeOf(err) != 0 {
+				return nil, err
+			}
+			return nil, apierrors.Wrap(apierrors.CodeInternal, err, "billing: encrypt payment channel config")
+		}
+		ch.Config = encoded
+	case paymentChannelTypeAlipay:
+		encoded, err := s.encodeAlipayChannelConfig(req.GetAlipay())
+		if err != nil {
+			if apierrors.CodeOf(err) != 0 {
+				return nil, err
+			}
+			return nil, apierrors.Wrap(apierrors.CodeInternal, err, "billing: encrypt payment channel config")
+		}
+		ch.Config = encoded
+	default:
+		return nil, apierrors.New(apierrors.CodePaymentChannelInvalid)
+	}
 	if err := repo.CreateChannel(ctx, ch); err != nil {
 		return nil, err
 	}
@@ -66,6 +103,9 @@ func (s *Service) CreatePaymentChannel(ctx context.Context, req *billingv1.Creat
 
 // ListPaymentChannels returns the channel registry (feature-14 FR1.1).
 func (s *Service) ListPaymentChannels(ctx context.Context, req *billingv1.ListPaymentChannelsRequest) (*billingv1.ListPaymentChannelsResponse, error) {
+	if err := requirePlatformAdmin(ctx); err != nil {
+		return nil, err
+	}
 	repo, err := s.paymentRepository()
 	if err != nil {
 		return nil, err
@@ -88,6 +128,9 @@ func (s *Service) ListPaymentChannels(ctx context.Context, req *billingv1.ListPa
 
 // EnablePaymentChannel activates a channel (feature-14 FR1.1).
 func (s *Service) EnablePaymentChannel(ctx context.Context, req *billingv1.EnablePaymentChannelRequest) (*billingv1.EnablePaymentChannelResponse, error) {
+	if err := requirePlatformAdmin(ctx); err != nil {
+		return nil, err
+	}
 	repo, err := s.paymentRepository()
 	if err != nil {
 		return nil, err
@@ -101,6 +144,9 @@ func (s *Service) EnablePaymentChannel(ctx context.Context, req *billingv1.Enabl
 
 // DisablePaymentChannel pauses a channel (feature-14 FR1.1).
 func (s *Service) DisablePaymentChannel(ctx context.Context, req *billingv1.DisablePaymentChannelRequest) (*billingv1.DisablePaymentChannelResponse, error) {
+	if err := requirePlatformAdmin(ctx); err != nil {
+		return nil, err
+	}
 	repo, err := s.paymentRepository()
 	if err != nil {
 		return nil, err
@@ -115,6 +161,9 @@ func (s *Service) DisablePaymentChannel(ctx context.Context, req *billingv1.Disa
 // CreatePaymentIntent creates a payment intent for a prepaid account
 // (feature-14 FR1.2).
 func (s *Service) CreatePaymentIntent(ctx context.Context, req *billingv1.CreatePaymentIntentRequest) (*billingv1.CreatePaymentIntentResponse, error) {
+	if err := requirePlatformAdmin(ctx); err != nil {
+		return nil, err
+	}
 	amount := req.GetAmountCents()
 	if amount <= 0 {
 		return nil, apierrors.New(apierrors.CodePaymentIntentInvalid)
@@ -126,6 +175,22 @@ func (s *Service) CreatePaymentIntent(ctx context.Context, req *billingv1.Create
 	key := strings.TrimSpace(req.GetIdempotencyKey())
 	if key == "" {
 		return nil, apierrors.New(apierrors.CodePaymentIntentInvalid)
+	}
+	payRepo, err := s.paymentRepository()
+	if err != nil {
+		return nil, err
+	}
+	channelRow, err := payRepo.FindChannel(ctx, channel)
+	if err != nil {
+		return nil, err
+	}
+	if channelRow == nil || !channelRow.Enabled || (channelRow.Type == paymentChannelTypeMock && !s.mockPaymentsEnabled()) {
+		return nil, apierrors.New(apierrors.CodePaymentChannelInvalid)
+	}
+	switch channelRow.Type {
+	case paymentChannelTypeMock, paymentChannelTypeStripe, paymentChannelTypeWeChat, paymentChannelTypeAlipay:
+	default:
+		return nil, apierrors.New(apierrors.CodePaymentChannelInvalid)
 	}
 	accountRepo, err := s.accountRepository()
 	if err != nil {
@@ -141,18 +206,42 @@ func (s *Service) CreatePaymentIntent(ctx context.Context, req *billingv1.Create
 	if account.Mode != AccountModePrepaid {
 		return nil, apierrors.New(apierrors.CodePaymentIntentInvalid)
 	}
-	payRepo, err := s.paymentRepository()
+	currency, err := paymentIntentCurrency(account)
 	if err != nil {
 		return nil, err
 	}
+	// Idempotent replay: the same key returns the original intent when the
+	// request matches, and is rejected when it tries to reuse the key for a
+	// different payment. The unique index closes the concurrent-create race.
 	intent := &PaymentIntent{
 		AccountID:      account.ID,
 		AmountCents:    amount,
 		Channel:        channel,
+		Currency:       currency,
 		IdempotencyKey: key,
 		Reference:      strings.TrimSpace(req.GetReference()),
 	}
+	if existing, err := payRepo.FindIntentByIdempotencyKey(ctx, key); err != nil {
+		return nil, err
+	} else if existing != nil {
+		return s.replayPaymentIntent(ctx, channelRow, existing, intent)
+	}
 	if err := payRepo.CreateIntent(ctx, intent); err != nil {
+		if existing, lookupErr := payRepo.FindIntentByIdempotencyKey(ctx, key); lookupErr == nil && existing != nil {
+			return s.replayPaymentIntent(ctx, channelRow, existing, intent)
+		}
+		return nil, err
+	}
+	if channelRow.Type == paymentChannelTypeMock {
+		intent.PayURL = mockPaymentIntentPayURL(intent.ID)
+		if err := payRepo.UpdateIntentCheckout(ctx, intent.ID, intent.PayURL, ""); err != nil {
+			return nil, err
+		}
+	} else if err := s.startProviderCheckout(ctx, channelRow, intent); err != nil {
+		// Keep the pending row. Retrying the same idempotency key reuses the
+		// same intent id and therefore sends the provider the identical checkout
+		// parameters, so the provider's idempotency layer can converge on the
+		// session of an ambiguous network failure.
 		return nil, err
 	}
 	return &billingv1.CreatePaymentIntentResponse{
@@ -161,22 +250,138 @@ func (s *Service) CreatePaymentIntent(ctx context.Context, req *billingv1.Create
 	}, nil
 }
 
+// replayPaymentIntent covers an idempotent create for a real PSP as well. A
+// pending row without a checkout URL is the residue of a response lost after
+// the provider call; recreate the session with the same idempotency key and
+// store the provider's answer. The provider's idempotency layer makes this
+// converge on the original session.
+func (s *Service) replayPaymentIntent(ctx context.Context, channel *PaymentChannel, existing, requested *PaymentIntent) (*billingv1.CreatePaymentIntentResponse, error) {
+	if existing.AccountID != requested.AccountID ||
+		existing.AmountCents != requested.AmountCents ||
+		existing.Channel != requested.Channel ||
+		existing.Reference != requested.Reference {
+		return nil, apierrors.New(apierrors.CodePaymentIntentInvalid)
+	}
+	if channel.Type == paymentChannelTypeMock {
+		if existing.PayURL == "" {
+			existing.PayURL = mockPaymentIntentPayURL(existing.ID)
+			if err := s.paymentRepo.UpdateIntentCheckout(ctx, existing.ID, existing.PayURL, ""); err != nil {
+				return nil, err
+			}
+		}
+	} else if existing.Status == IntentStatusPending && existing.PayURL == "" {
+		if err := s.startProviderCheckout(ctx, channel, existing); err != nil {
+			return nil, err
+		}
+	}
+	return &billingv1.CreatePaymentIntentResponse{
+		Response: okResponse(),
+		Intent:   summarizeIntent(existing),
+	}, nil
+}
+
+// startProviderCheckout creates the hosted-checkout session for a pending
+// real-channel intent and persists its URL and provider reference.
+func (s *Service) startProviderCheckout(ctx context.Context, channel *PaymentChannel, intent *PaymentIntent) error {
+	payRepo, err := s.paymentRepository()
+	if err != nil {
+		return err
+	}
+	cfg, err := s.runtimeForChannel(channel)
+	if err != nil {
+		return err
+	}
+	provider, err := s.providerFor(channel.Type)
+	if err != nil {
+		return err
+	}
+	checkout, err := provider.createCheckout(ctx, cfg, &paymentCheckoutRequest{
+		IntentID:       intent.ID,
+		ChannelID:      channel.ID,
+		AmountCents:    intent.AmountCents,
+		Currency:       intent.Currency,
+		IdempotencyKey: intent.IdempotencyKey,
+		Reference:      intent.Reference,
+	})
+	if err != nil {
+		if apierrors.CodeOf(err) != 0 {
+			return err
+		}
+		return apierrors.Wrap(apierrors.CodePaymentProviderError, err, "billing: create payment checkout")
+	}
+	intent.PayURL = checkout.PayURL
+	intent.ProviderRef = checkout.ProviderRef
+	return payRepo.UpdateIntentCheckout(ctx, intent.ID, intent.PayURL, intent.ProviderRef)
+}
+
+// paymentIntentCurrency picks the currency used to create the provider
+// session. The account already carries the platform currency at creation; a
+// missing value falls back to the configured platform currency.
+func paymentIntentCurrency(account *Account) (string, error) {
+	currency := strings.ToUpper(strings.TrimSpace(account.Currency))
+	if currency == "" {
+		if cfg := config.GetConfig(); cfg != nil {
+			currency = strings.ToUpper(strings.TrimSpace(cfg.Billing.Currency))
+		}
+	}
+	if currency == "" {
+		return "", apierrors.New(apierrors.CodePaymentIntentInvalid)
+	}
+	return currency, nil
+}
+
+func mockPaymentIntentPayURL(intentID string) string {
+	return "/api/v1/admin/billing/payment-intents/" + intentID + ":pay"
+}
+
 // PayPaymentIntent completes a payment intent via the mock channel and
-// credits the account exactly once (feature-14 FR1.3, AC2).
+// credits the account exactly once (feature-14 FR1.3, AC2). The status
+// transition and the ledger credit share one database transaction.
 func (s *Service) PayPaymentIntent(ctx context.Context, req *billingv1.PayPaymentIntentRequest) (*billingv1.PayPaymentIntentResponse, error) {
+	if err := requirePlatformAdmin(ctx); err != nil {
+		return nil, err
+	}
+	return s.completePaymentIntent(ctx, req.GetIntentId(), MoneyMovement{Source: SourcePayment})
+}
+
+// completePaymentIntent is the shared payment implementation. The movement source
+// distinguishes a console/API payment from an auto-recharge top-up.
+func (s *Service) completePaymentIntent(ctx context.Context, intentID string, movement MoneyMovement) (*billingv1.PayPaymentIntentResponse, error) {
 	payRepo, err := s.paymentRepository()
 	if err != nil {
 		return nil, err
 	}
-	intent, err := payRepo.FindIntentByID(ctx, req.GetIntentId())
+	intent, err := payRepo.FindIntentByID(ctx, intentID)
 	if err != nil {
 		return nil, err
 	}
 	if intent == nil {
 		return nil, apierrors.New(apierrors.CodePaymentIntentInvalid)
 	}
-	if intent.Status == IntentStatusPaid {
-		return &billingv1.PayPaymentIntentResponse{Response: okResponse(), Intent: summarizeIntent(intent)}, nil
+	channel, err := payRepo.FindChannel(ctx, intent.Channel)
+	if err != nil {
+		return nil, err
+	}
+	if channel == nil || !channel.Enabled || channel.Type != paymentChannelTypeMock || !s.mockPaymentsEnabled() {
+		return nil, apierrors.New(apierrors.CodePaymentChannelInvalid)
+	}
+	paid, err := s.creditPaymentIntent(ctx, intent, movement, false)
+	if err != nil {
+		return nil, err
+	}
+	// billing.invoice_paid is reserved for an invoice transitioning to paid;
+	// a prepaid top-up is not an invoice, so it publishes no invoice event.
+	return &billingv1.PayPaymentIntentResponse{Response: okResponse(), Intent: summarizeIntent(paid)}, nil
+}
+
+// creditPaymentIntent marks the intent paid and credits the account with the
+// payment-scoped idempotency key in one transaction. provider is true for a
+// real PSP callback, whose signed success event may arrive after the intent
+// was marked failed/expired; the mock path retains the pending-only rule.
+func (s *Service) creditPaymentIntent(ctx context.Context, intent *PaymentIntent, movement MoneyMovement, provider bool) (*PaymentIntent, error) {
+	payRepo, err := s.paymentRepository()
+	if err != nil {
+		return nil, err
 	}
 	accountRepo, err := s.accountRepository()
 	if err != nil {
@@ -189,40 +394,39 @@ func (s *Service) PayPaymentIntent(ctx context.Context, req *billingv1.PayPaymen
 	if account == nil {
 		return nil, apierrors.New(apierrors.CodeAccountNotFound)
 	}
-	// Mark paid and credit the account (idempotent via the intent guard
-	// and the recharge idempotency key).
-	paid, err := payRepo.MarkIntentPaid(ctx, intent, account, intent.AmountCents)
+	if movement.Note == "" {
+		movement.Note = "payment intent " + intent.ID
+	}
+	var paid *PaymentIntent
+	err = database.NewManager(payRepo.db).WithinTx(ctx, func(txCtx context.Context) error {
+		var txErr error
+		if provider {
+			paid, _, txErr = payRepo.MarkIntentPaidAtomicFromProvider(txCtx, intent)
+		} else {
+			paid, _, txErr = payRepo.MarkIntentPaidAtomic(txCtx, intent)
+		}
+		if txErr != nil {
+			return txErr
+		}
+		// Credit with a payment-scoped idempotency key. Running it for a
+		// replay converges on the existing ledger row; running it inside the
+		// same transaction means a crash can never leave a paid intent
+		// without its credit.
+		_, _, txErr = accountRepo.Recharge(txCtx, account, intent.AmountCents,
+			"payment:"+intent.ID, movement, TransactionTypeRecharge)
+		return txErr
+	})
 	if err != nil {
 		return nil, err
 	}
-	// Credit the account via the recharge path with a payment-scoped key.
-	_, _, err = accountRepo.Recharge(ctx, account, intent.AmountCents,
-		"payment:"+intent.ID,
-		MoneyMovement{Note: "payment intent " + intent.ID, Source: SourcePayment},
-		TransactionTypeRecharge)
-	if err != nil {
-		return nil, err
-	}
-	// Feature #23 (AD10): publish the billing.invoice_paid webhook event
-	// best-effort.
-	s.publishWebhookEvent(ctx, account.OrganizationID, webhook.EventInvoicePaid, "pay-"+intent.ID,
-		map[string]any{
-			"intent_id":       intent.ID,
-			"organization_id": account.OrganizationID,
-			"amount_cents":    intent.AmountCents,
-		})
-	// Feature #26 (AD9): publish the same event to notification.events.
-	s.publishNotificationEvent(ctx, account.OrganizationID, webhook.EventInvoicePaid, "pay-"+intent.ID,
-		map[string]any{
-			"intent_id":       intent.ID,
-			"organization_id": account.OrganizationID,
-			"amount_cents":    intent.AmountCents,
-		})
-	return &billingv1.PayPaymentIntentResponse{Response: okResponse(), Intent: summarizeIntent(paid)}, nil
+	return paid, nil
 }
 
 // ListPaymentIntents returns payment intents (feature-14 FR1).
 func (s *Service) ListPaymentIntents(ctx context.Context, req *billingv1.ListPaymentIntentsRequest) (*billingv1.ListPaymentIntentsResponse, error) {
+	if err := requirePlatformAdmin(ctx); err != nil {
+		return nil, err
+	}
 	payRepo, err := s.paymentRepository()
 	if err != nil {
 		return nil, err
@@ -245,12 +449,17 @@ func (s *Service) ListPaymentIntents(ctx context.Context, req *billingv1.ListPay
 
 // summarizeChannel maps a channel row to the proto summary.
 func summarizeChannel(ch *PaymentChannel) *billingv1.PaymentChannel {
+	webhookPath := ""
+	if ch.Type != paymentChannelTypeMock {
+		webhookPath = paymentChannelWebhookPath(ch.ID)
+	}
 	return &billingv1.PaymentChannel{
 		ChannelId:   ch.ID,
 		Type:        ch.Type,
 		DisplayName: ch.DisplayName,
 		Enabled:     ch.Enabled,
 		CreatedAt:   ch.CreatedAt.Unix(),
+		WebhookPath: webhookPath,
 	}
 }
 
@@ -261,8 +470,10 @@ func summarizeIntent(in *PaymentIntent) *billingv1.PaymentIntent {
 		paidAt = in.PaidAt.Unix()
 	}
 	payURL := ""
-	if in.Channel == mockChannelID {
-		payURL = "/api/v1/admin/billing/payment-intents/" + in.ID + ":pay"
+	if in.PayURL != "" {
+		payURL = in.PayURL
+	} else if in.Channel == mockChannelID {
+		payURL = mockPaymentIntentPayURL(in.ID)
 	}
 	return &billingv1.PaymentIntent{
 		IntentId:       in.ID,
@@ -275,6 +486,8 @@ func summarizeIntent(in *PaymentIntent) *billingv1.PaymentIntent {
 		CreatedAt:      in.CreatedAt.Unix(),
 		PaidAt:         paidAt,
 		PayUrl:         payURL,
+		Currency:       in.Currency,
+		ProviderRef:    in.ProviderRef,
 	}
 }
 

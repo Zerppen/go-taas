@@ -435,6 +435,9 @@ func main() {
 			// RPCs by the caller's role (AD6).
 			billingSvc.SetSessionUserResolver(authSvc)
 			billingSvc.SetRoleGuard(roleGuard)
+			// New organizations open their billing account in the
+			// platform's configured default mode.
+			billingSvc.SetPlatformBillingModeProvider(runtimeSvc)
 			// The funds check applies the project and personal monthly
 			// spend caps on top of the account cap.
 			billingSvc.SetSpendLimitResolver(tenancySvc)
@@ -468,6 +471,7 @@ func main() {
 			// (feature #10, AD7); the SessionResolver lets the tenancy
 			// service resolve the authenticated caller (feature #10).
 			tenancySvc.SetRoleGuard(roleGuard)
+			tenancySvc.SetBillingAccountProvisioner(billingSvc)
 			tenancySvc.SetSessionResolver(authSvc)
 			// The user resolver lets member management accept a username
 			// or id (feature #10); auth owns the users table.
@@ -738,6 +742,7 @@ func main() {
 			optimizationSvc.SetSessionOrgResolver(authSvc)
 			optimizationSvc.SetSessionUserResolver(authSvc)
 			optimizationSvc.SetRoleGuard(roleGuard)
+			optimizationSvc.SetProjectAdminChecker(tenancySvc)
 			optimizationSvc.SetAuditRecorder(auditRecorder)
 			optimizationSvc.SetCardTypeLister(accelerator.NewCardTypeListerAdapter(acceleratorCache))
 
@@ -997,7 +1002,7 @@ func main() {
 	}
 	// Feature-14 auto-recharge runner: tops up prepaid accounts whose
 	// balance falls below their threshold (bounded by the daily cap).
-	if cfg.Billing.AutoRecharge.Enabled {
+	if cfg.Billing.AutoRecharge.Enabled && cfg.Billing.Payment.MockEnabled {
 		srv.AddRunner(billing.NewAutoRechargeRunner(billingSvc, cfg.Billing.AutoRecharge.Interval))
 	}
 	// Feature-25 billing-reports runners: the generator picks up pending

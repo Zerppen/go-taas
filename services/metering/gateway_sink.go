@@ -64,8 +64,8 @@ func (s *Service) RecordGatewayUsage(ctx context.Context, req *server.GatewayUsa
 		// what makes per-user and per-project attribution possible.
 		OwnerUserID: req.OwnerUserID,
 		ProjectID:   req.ProjectID,
-		ModelID:        modelID,
-		ServiceID:      serviceID,
+		ModelID:     modelID,
+		ServiceID:   serviceID,
 		Usage: tokenUsage{
 			PromptTokens:     req.Usage.PromptTokens,
 			CompletionTokens: req.Usage.CompletionTokens,

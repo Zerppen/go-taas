@@ -1,11 +1,17 @@
-// Request Logs page: per-request metadata with filters and drill-down.
-// Implements docs/design/request-logs-playground.md Increment A.
+// Admin Request Logs page: per-request metadata with URL-backed filters,
+// full model/API-key options, drill-down and links into traces/errors.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { api, formatTime, type PageMeta, type RequestLog } from '../api';
+import { useCallback, useEffect, useState } from 'react';
+import { useApi } from '../surface';
+import { formatTime, requestLogStatusParam, type PageMeta, type RequestLog } from '../api';
+import { navigate } from '../router';
+import { Dialog, ErrorBanner, Pagination, StateBadge, usePolling } from '../components';
+import OpsRangeControls from '../components/OpsRangeControls';
+import { SavedViews } from '../components/SavedViews';
 import { useOrg } from '../org';
 import { useI18n } from '../i18n';
-import { Dialog, ErrorBanner, Pagination, StateBadge, usePolling } from '../components';
+import { offsetFromParam, useDebouncedValue } from '../url-state';
+import { opsLink, useOpsOptions, useOpsRange } from '../ops';
 
 interface ListResponse {
   response: { code: number; message: string };
@@ -14,33 +20,44 @@ interface ListResponse {
 }
 
 const PAGE_SIZE = 20;
-const RANGE_PRESETS = [
-  { id: '24h', labelKey: 'reqlogs.range24h', hours: 24 },
-  { id: '7d', labelKey: 'reqlogs.range7d', hours: 7 * 24 },
-  { id: '30d', labelKey: 'reqlogs.range30d', hours: 30 * 24 },
-];
-
-function rangeFor(preset: string): { since: number; until: number } {
-  const now = Math.floor(Date.now() / 1000);
-  const hours = RANGE_PRESETS.find((p) => p.id === preset)?.hours || 24;
-  return { since: now - hours * 3600, until: now };
-}
 
 export default function RequestLogsPage() {
+  const api = useApi();
   const { orgId } = useOrg();
   const { t } = useI18n();
+  const { url, preset, since, until, range, setPreset, setCustom } = useOpsRange();
+  const options = useOpsOptions(api, orgId);
+  const statusFilter = url.get('status');
+  const keyFilter = url.get('api_key_id');
+  const modelFilter = url.get('model_id');
+  const requestIdFilter = url.get('request_id');
+  const offset = offsetFromParam(url.get('page.offset'), PAGE_SIZE);
+
+  const [keyInput, setKeyInput] = useState(keyFilter);
+  const [modelInput, setModelInput] = useState(modelFilter);
+  const debouncedKey = useDebouncedValue(keyInput, 300);
+  const debouncedModel = useDebouncedValue(modelInput, 300);
   const [logs, setLogs] = useState<RequestLog[]>([]);
   const [total, setTotal] = useState(0);
-  const [offset, setOffset] = useState(0);
-  const [preset, setPreset] = useState('24h');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [keyFilter, setKeyFilter] = useState('');
-  const [modelFilter, setModelFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [detail, setDetail] = useState<RequestLog | null>(null);
 
-  const range = useMemo(() => rangeFor(preset), [preset]);
+  useEffect(() => setKeyInput(keyFilter), [keyFilter]);
+  useEffect(() => setModelInput(modelFilter), [modelFilter]);
+
+  useEffect(() => {
+    if (debouncedKey !== keyFilter) {
+      url.update({ api_key_id: debouncedKey || null, 'page.offset': null });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedKey]);
+  useEffect(() => {
+    if (debouncedModel !== modelFilter) {
+      url.update({ model_id: debouncedModel || null, 'page.offset': null });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedModel]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -52,9 +69,11 @@ export default function RequestLogsPage() {
         'page.offset': String(offset),
         'page.limit': String(PAGE_SIZE),
       });
-      if (statusFilter) params.set('status', statusFilter);
+      const status = requestLogStatusParam(statusFilter);
+      if (status) params.set('status', status);
       if (keyFilter) params.set('api_key_id', keyFilter);
       if (modelFilter) params.set('model_id', modelFilter);
+      if (requestIdFilter) params.set('request_id', requestIdFilter);
       const data = await api.get<ListResponse>(
         `/api/v1/admin/metering/request-logs?${params.toString()}`,
         orgId,
@@ -66,7 +85,7 @@ export default function RequestLogsPage() {
     } finally {
       setLoading(false);
     }
-  }, [orgId, range.since, range.until, offset, statusFilter, keyFilter, modelFilter, t]);
+  }, [api, orgId, range.since, range.until, offset, statusFilter, keyFilter, modelFilter, requestIdFilter, t]);
 
   useEffect(() => {
     void load();
@@ -85,21 +104,20 @@ export default function RequestLogsPage() {
 
       {error && <ErrorBanner message={error} />}
 
-      <div className="toolbar" style={{ marginBottom: 14 }} data-testid="request-log-filters">
-        {RANGE_PRESETS.map((p) => (
-          <button
-            key={p.id}
-            className={preset === p.id ? '' : 'secondary'}
-            data-testid={`request-log-range-${p.id}`}
-            onClick={() => setPreset(p.id)}
-          >
-            {t(p.labelKey)}
-          </button>
-        ))}
+      <OpsRangeControls
+        preset={preset}
+        since={since}
+        until={until}
+        labelPrefix="reqlogs"
+        testIdPrefix="request-log"
+        testId="request-log-filters"
+        onPreset={setPreset}
+        onCustom={setCustom}
+      >
         <select
           data-testid="request-log-filter-status"
           value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
+          onChange={(e) => url.update({ status: e.target.value || null, 'page.offset': null })}
         >
           <option value="">{t('common.allStatuses')}</option>
           <option value="success">{t('reqlogs.filterSuccess')}</option>
@@ -107,17 +125,60 @@ export default function RequestLogsPage() {
           <option value="streaming">{t('reqlogs.filterStreaming')}</option>
         </select>
         <input
+          list="request-log-key-options"
           data-testid="request-log-filter-key"
           placeholder={t('reqlogs.placeholderApiKey')}
-          value={keyFilter}
-          onChange={(e) => setKeyFilter(e.target.value)}
+          value={keyInput}
+          onChange={(e) => setKeyInput(e.target.value)}
         />
+        <datalist id="request-log-key-options">
+          {options.keys.map((k) => (
+            <option key={k.keyId} value={k.keyId}>{k.name}</option>
+          ))}
+        </datalist>
         <input
+          list="request-log-model-options"
           data-testid="request-log-filter-model"
           placeholder={t('reqlogs.placeholderModel')}
-          value={modelFilter}
-          onChange={(e) => setModelFilter(e.target.value)}
+          value={modelInput}
+          onChange={(e) => setModelInput(e.target.value)}
         />
+        <datalist id="request-log-model-options">
+          {options.models.map((m) => (
+            <option key={m.modelId} value={m.modelId}>{m.name}</option>
+          ))}
+        </datalist>
+      </OpsRangeControls>
+
+      <div className="toolbar" style={{ marginBottom: 14 }} data-testid="request-log-investigate">
+        <span className="muted">{t('ops.investigate.title')}</span>
+        <button
+          className="secondary"
+          data-testid="request-log-open-traces"
+          onClick={() => navigate(opsLink('/admin/traces', range, {
+            model_id: modelFilter || null,
+            api_key_id: keyFilter || null,
+            status: statusFilter || null,
+          }))}
+        >
+          {t('traces.title')}
+        </button>
+        <button
+          className="secondary"
+          data-testid="request-log-open-errors"
+          onClick={() => navigate(opsLink('/admin/errors', range, { model_id: modelFilter || null }))}
+        >
+          {t('errors.title')}
+        </button>
+        <button
+          className="secondary"
+          data-testid="request-log-open-observability"
+          onClick={() => navigate(opsLink('/admin/observability', range, { model_id: modelFilter || null }))}
+        >
+          {t('observability.title')}
+        </button>
+        <span className="toolbar-spacer" />
+        <SavedViews storageKey="request-logs" testId="request-log-saved-views" />
       </div>
 
       <div className="panel">
@@ -145,7 +206,17 @@ export default function RequestLogsPage() {
               {logs.map((log) => (
                 <tr key={log.requestLogId} data-testid={`request-log-row-${log.requestLogId}`}>
                   <td>{formatTime(log.createdAt)}</td>
-                  <td className="mono">{log.requestId}</td>
+                  <td className="mono">
+                    <a
+                      href={`/admin/traces/${encodeURIComponent(log.requestId)}`}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigate(`/admin/traces/${encodeURIComponent(log.requestId)}`);
+                      }}
+                    >
+                      {log.requestId}
+                    </a>
+                  </td>
                   <td className="mono">{log.apiKeyId}</td>
                   <td className="mono">{log.modelId}</td>
                   <td>
@@ -174,7 +245,7 @@ export default function RequestLogsPage() {
             offset={offset}
             limit={PAGE_SIZE}
             total={total}
-            onPageChange={setOffset}
+            onPageChange={(next) => url.update({ 'page.offset': next > 0 ? String(next) : null })}
           />
         )}
       </div>

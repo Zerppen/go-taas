@@ -17,10 +17,17 @@ func (s *Service) projectMemberRepo() (*MembershipRepository, error) {
 	return s.membershipRepo()
 }
 
-// requireProjectAdmin gates a project member or quota operation on the
+// RequireProjectAdmin is the exported seam for sibling modules that
+// expose a project-admin console (optimization, for example): it accepts
+// a project admin or an admin/owner of the owning organization.
+func (s *Service) RequireProjectAdmin(ctx context.Context, projectID string) error {
+	return s.ensureProjectAdmin(ctx, projectID)
+}
+
+// ensureProjectAdmin gates a project member or quota operation on the
 // caller being a project admin, or an admin/owner of the owning
 // organization. The project must exist (else CodeProjectNotFound).
-func (s *Service) requireProjectAdmin(ctx context.Context, projectID string) error {
+func (s *Service) ensureProjectAdmin(ctx context.Context, projectID string) error {
 	repo, err := s.repository()
 	if err != nil {
 		return err
@@ -63,7 +70,7 @@ func (s *Service) requireProjectAdmin(ctx context.Context, projectID string) err
 // ListProjectMembers returns the project's roster.
 func (s *Service) ListProjectMembers(ctx context.Context, req *tenancyv1.ListProjectMembersRequest) (*tenancyv1.ListProjectMembersResponse, error) {
 	projectID := req.GetProjectId()
-	if err := s.requireProjectAdmin(ctx, projectID); err != nil {
+	if err := s.ensureProjectAdmin(ctx, projectID); err != nil {
 		return nil, err
 	}
 	repo, err := s.projectMemberRepo()
@@ -90,7 +97,7 @@ func (s *Service) ListProjectMembers(ctx context.Context, req *tenancyv1.ListPro
 // AddProjectMember adds a member with a role.
 func (s *Service) AddProjectMember(ctx context.Context, req *tenancyv1.AddProjectMemberRequest) (*tenancyv1.AddProjectMemberResponse, error) {
 	projectID := req.GetProjectId()
-	if err := s.requireProjectAdmin(ctx, projectID); err != nil {
+	if err := s.ensureProjectAdmin(ctx, projectID); err != nil {
 		return nil, err
 	}
 	userID := strings.TrimSpace(req.GetUserId())
@@ -139,7 +146,7 @@ func (s *Service) AddProjectMember(ctx context.Context, req *tenancyv1.AddProjec
 // SetProjectMemberRole changes a project member's role.
 func (s *Service) SetProjectMemberRole(ctx context.Context, req *tenancyv1.SetProjectMemberRoleRequest) (*tenancyv1.SetProjectMemberRoleResponse, error) {
 	projectID := req.GetProjectId()
-	if err := s.requireProjectAdmin(ctx, projectID); err != nil {
+	if err := s.ensureProjectAdmin(ctx, projectID); err != nil {
 		return nil, err
 	}
 	userID := req.GetUserId()
@@ -179,7 +186,7 @@ func (s *Service) SetProjectMemberRole(ctx context.Context, req *tenancyv1.SetPr
 // RemoveProjectMember removes a project member.
 func (s *Service) RemoveProjectMember(ctx context.Context, req *tenancyv1.RemoveProjectMemberRequest) (*tenancyv1.RemoveProjectMemberResponse, error) {
 	projectID := req.GetProjectId()
-	if err := s.requireProjectAdmin(ctx, projectID); err != nil {
+	if err := s.ensureProjectAdmin(ctx, projectID); err != nil {
 		return nil, err
 	}
 	userID := req.GetUserId()

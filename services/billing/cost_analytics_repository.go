@@ -92,33 +92,52 @@ func (r *CostAnalyticsRepository) fetchCharges(ctx context.Context, orgFilter, d
 	if orgFilter != "" {
 		base = base.Where("organization_id = ?", orgFilter)
 	}
-	switch dimension {
-	case "organization":
-		if value != "" {
-			base = base.Where("organization_id = ?", value)
-		}
-	case "model":
-		if value != "" {
-			base = base.Where("model_id = ?", value)
-		}
-	case "api_key":
-		if value != "" {
-			base = base.Where("api_key_id = ?", value)
-		}
-	case "user":
-		if value != "" {
-			base = base.Where("owner_user_id = ?", value)
-		}
-	case "project":
-		if value != "" {
-			base = base.Where("project_id = ?", value)
-		}
-	}
+	base = applyChargeDimension(base, dimension, value)
 	var rows []costChargeRow
 	if err := base.Order("period_start ASC").Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	return rows, nil
+}
+
+// applyChargeDimension narrows a charge_records query to one dimension value.
+// An empty value leaves the query unrestricted so the overview can aggregate
+// every value of the dimension.
+func applyChargeDimension(base *gorm.DB, dimension, value string) *gorm.DB {
+	if value == "" {
+		return base
+	}
+	switch dimension {
+	case "organization":
+		return base.Where("organization_id = ?", value)
+	case "model":
+		return base.Where("model_id = ?", value)
+	case "api_key":
+		return base.Where("api_key_id = ?", value)
+	case "user":
+		return base.Where("owner_user_id = ?", value)
+	case "project":
+		return base.Where("project_id = ?", value)
+	}
+	return base
+}
+
+// HasHistoricalCharge reports whether a dimension value has ever appeared in
+// charge_records within the caller's scope. It lets a drill-down distinguish a
+// known value with no data in the selected window (empty success) from a value
+// the caller has never had charges for (unknown, 11302). The check deliberately
+// looks only at charges, so it cannot probe another tenant's entity registry.
+func (r *CostAnalyticsRepository) HasHistoricalCharge(ctx context.Context, orgFilter, dimension, value string) (bool, error) {
+	q := r.DB(ctx).Model(&costChargeRow{})
+	if orgFilter != "" {
+		q = q.Where("organization_id = ?", orgFilter)
+	}
+	q = applyChargeDimension(q, dimension, value)
+	var count int64
+	if err := q.Limit(1).Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
 }
 
 // aggregateCostBuckets groups rows into time buckets and computes each
@@ -171,6 +190,17 @@ func aggregateCostBreakdown(rows []costChargeRow, dimension string) []CostBreakd
 	return out
 }
 
+// costCents converts a micro-unit total to display minor units once, at the
+// aggregate boundary. Summing truncated per-row cents loses fractions and
+// makes the headline total disagree with the ledger and usage views.
+func costCents(micros int64) int64 {
+	half := MicrosPerCent / 2
+	if micros >= 0 {
+		return (micros + half) / MicrosPerCent
+	}
+	return (micros - half) / MicrosPerCent
+}
+
 // dimensionValue returns the dimension value of a charge row.
 func dimensionValue(row costChargeRow, dimension string) string {
 	switch dimension {
@@ -191,23 +221,21 @@ func dimensionValue(row costChargeRow, dimension string) string {
 // costBucketAccum accumulates one time bucket.
 type costBucketAccum struct {
 	bucket          int64
-	totalCostCents  int64
 	totalCostMicros int64
 	totalTokens     int64
 	requestCount    int64
 }
 
 func (a *costBucketAccum) add(row costChargeRow) {
-	a.totalCostCents += int64(row.Amount * 100)
 	a.totalCostMicros += AmountMicros(row.Amount)
-	a.totalTokens += row.PromptTokens + row.CompletionTokens + row.CachedTokens + row.ReasoningTokens
+	a.totalTokens += row.PromptTokens + row.CompletionTokens + row.ReasoningTokens
 	a.requestCount += row.RequestCount
 }
 
 func (a *costBucketAccum) row(bucketSize int64) CostBucketRow {
 	return CostBucketRow{
 		Bucket:          a.bucket,
-		TotalCostCents:  a.totalCostCents,
+		TotalCostCents:  costCents(a.totalCostMicros),
 		TotalCostMicros: a.totalCostMicros,
 		TotalTokens:     a.totalTokens,
 		RequestCount:    a.requestCount,
@@ -218,23 +246,21 @@ func (a *costBucketAccum) row(bucketSize int64) CostBucketRow {
 // costBreakdownAccum accumulates one dimension value's aggregate.
 type costBreakdownAccum struct {
 	dimensionValue  string
-	totalCostCents  int64
 	totalCostMicros int64
 	totalTokens     int64
 	requestCount    int64
 }
 
 func (a *costBreakdownAccum) add(row costChargeRow) {
-	a.totalCostCents += int64(row.Amount * 100)
 	a.totalCostMicros += AmountMicros(row.Amount)
-	a.totalTokens += row.PromptTokens + row.CompletionTokens + row.CachedTokens + row.ReasoningTokens
+	a.totalTokens += row.PromptTokens + row.CompletionTokens + row.ReasoningTokens
 	a.requestCount += row.RequestCount
 }
 
 func (a *costBreakdownAccum) row() CostBreakdownAggRow {
 	return CostBreakdownAggRow{
 		DimensionValue:  a.dimensionValue,
-		TotalCostCents:  a.totalCostCents,
+		TotalCostCents:  costCents(a.totalCostMicros),
 		TotalCostMicros: a.totalCostMicros,
 		TotalTokens:     a.totalTokens,
 		RequestCount:    a.requestCount,

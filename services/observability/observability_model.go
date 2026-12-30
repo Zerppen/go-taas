@@ -36,9 +36,15 @@ type BucketRow struct {
 	ErrorCount    int64
 	AvgLatencyMs  int64
 	P95LatencyMs  int64
+	P99LatencyMs  int64
 	OutputTokens  int64
 	InputTokens   int64
 	BucketSeconds int64
+	// latencies keeps the raw per-request latencies for the range-level
+	// percentile summary. It is unexported so it never reaches a wire
+	// shape; buildCards uses it instead of approximating from bucket
+	// averages.
+	latencies []int64
 }
 
 // ModelRow is one model's aggregate in the fleet table.
@@ -48,6 +54,7 @@ type ModelRow struct {
 	ErrorCount    int64
 	AvgLatencyMs  int64
 	P95LatencyMs  int64
+	P99LatencyMs  int64
 	OutputTokens  int64
 	BucketSeconds int64
 	DataThrough   int64
@@ -60,8 +67,18 @@ type KeyRow struct {
 	ErrorCount    int64
 	AvgLatencyMs  int64
 	P95LatencyMs  int64
+	P99LatencyMs  int64
 	OutputTokens  int64
 	BucketSeconds int64
+}
+
+// TTFTStats is the time-to-first-token summary over the range, read from
+// the tracing module's best-effort traces. Trace rows are written next to
+// the request log, so the count can be lower than the request count.
+type TTFTStats struct {
+	Count int64
+	P50Ms int64
+	P95Ms int64
 }
 
 // requestLogRow is the read-only projection of metering's request_logs

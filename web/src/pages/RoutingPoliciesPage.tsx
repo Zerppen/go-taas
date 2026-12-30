@@ -9,7 +9,9 @@ import { useApi } from '../surface';
 import { useOrg } from '../org';
 import { formatTime, type PageMeta } from '../api';
 import { Dialog, ErrorBanner, Pagination } from '../components';
+import { SavedViews } from '../components/SavedViews';
 import { navigate } from '../router';
+import { offsetFromParam, useDebouncedValue, useUrlState } from '../url-state';
 import { useI18n } from '../i18n';
 import { useFleetAccelerators } from '../hooks/useFleetAccelerators';
 
@@ -557,23 +559,36 @@ export default function RoutingPoliciesPage() {
   const api = useApi();
   const { orgId } = useOrg();
   const { t, tEnum } = useI18n();
+  const url = useUrlState();
+  const search = url.get('search');
+  const stateFilter = url.get('state');
+  const accelerator = url.get('accelerator') || 'all';
+  const sort = url.get('sort') || '-updated';
+  const offset = offsetFromParam(url.get('page.offset'), PAGE_SIZE);
+  const [searchInput, setSearchInput] = useState(search);
+  const debouncedSearch = useDebouncedValue(searchInput, 300);
   const [policies, setPolicies] = useState<RoutingPolicySummary[]>([]);
   const [total, setTotal] = useState(0);
-  const [offset, setOffset] = useState(0);
-  const [search, setSearch] = useState('');
-  const [stateFilter, setStateFilter] = useState('');
-  const [accelerator, setAccelerator] = useState('all');
   // The vendor list comes from the live fleet inventory, so a cluster that
   // adds a vendor is filterable without a frontend release.
   const fleet = useFleetAccelerators(orgId);
   const acceleratorOptions = ['all', ...fleet.vendors];
-  const [sort, setSort] = useState('-updated');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [stale, setStale] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<number | null>(null);
   const [permissionDenied, setPermissionDenied] = useState(false);
   const [drawerModel, setDrawerModel] = useState<RoutingPolicySummary | null>(null);
+
+  useEffect(() => {
+    setSearchInput(search);
+  }, [search]);
+  useEffect(() => {
+    if (debouncedSearch !== search) {
+      url.update({ search: debouncedSearch || null, 'page.offset': null });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedSearch, search]);
 
   const load = useCallback(
     async (showLoading: boolean) => {
@@ -620,7 +635,7 @@ export default function RoutingPoliciesPage() {
   const sortButton = (key: string, label: string) => (
     <button
       className="link"
-      onClick={() => setSort(sort === key ? `-${key}` : key)}
+      onClick={() => url.update({ sort: sort === key ? `-${key}` : key, 'page.offset': null })}
       data-testid={`sort-${key}`}
     >
       {label} {sort === key ? '↑' : sort === `-${key}` ? '↓' : ''}
@@ -671,6 +686,20 @@ export default function RoutingPoliciesPage() {
         <div className="actions">
           <button
             className="secondary"
+            onClick={() => navigate('/admin/routing-groups/decisions')}
+            data-testid="routing-policies-decisions-link"
+          >
+            {t('routingPolicies.openDecisions')}
+          </button>
+          <button
+            className="secondary"
+            onClick={() => navigate('/admin/routing-groups')}
+            data-testid="routing-policies-groups-link"
+          >
+            {t('routingPolicies.openGroups')}
+          </button>
+          <button
+            className="secondary"
             onClick={() => void load(false)}
             disabled={loading}
             data-testid="routing-policies-refresh"
@@ -702,19 +731,15 @@ export default function RoutingPoliciesPage() {
         <div className="filters">
           <input
             placeholder={t('routingPolicies.searchPlaceholder')}
-            value={search}
-            onChange={(e) => {
-              setOffset(0);
-              setSearch(e.target.value);
-            }}
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
             disabled={loading}
             data-testid="routing-policy-search"
           />
           <select
             value={stateFilter}
             onChange={(e) => {
-              setOffset(0);
-              setStateFilter(e.target.value);
+              url.update({ state: e.target.value || null, 'page.offset': null });
             }}
             disabled={loading}
             data-testid="routing-policy-state-filter"
@@ -729,8 +754,7 @@ export default function RoutingPoliciesPage() {
           <select
             value={accelerator}
             onChange={(e) => {
-              setOffset(0);
-              setAccelerator(e.target.value);
+              url.update({ accelerator: e.target.value === 'all' ? null : e.target.value, 'page.offset': null });
             }}
             disabled={loading}
             data-testid="routing-policy-accelerator-filter"
@@ -741,6 +765,7 @@ export default function RoutingPoliciesPage() {
               </option>
             ))}
           </select>
+          <SavedViews storageKey="routing-policies" testId="routing-policies-saved-views" />
         </div>
 
         {loading ? (
@@ -812,7 +837,7 @@ export default function RoutingPoliciesPage() {
               offset={offset}
               limit={PAGE_SIZE}
               total={total}
-              onPageChange={setOffset}
+              onPageChange={url.setOffset}
             />
           </>
         )}

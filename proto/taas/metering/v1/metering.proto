@@ -624,6 +624,9 @@ message ListRequestLogsRequest {
   string model_id = 5;
   // status filters by outcome; unspecified = all.
   RequestLogStatus status = 6;
+  // request_id narrows the list to one gateway request, e.g. when drilling
+  // down from a trace or an error detail page.
+  string request_id = 7;
 }
 
 message ListRequestLogsResponse {

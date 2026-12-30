@@ -9,6 +9,7 @@ import { useOrg } from '../org';
 import { formatTime, type ListRoutingGroupsResponse, type RoutingGroup } from '../api';
 import { Dialog, ErrorBanner, Pagination, RowActionsMenu } from '../components';
 import { navigate } from '../router';
+import { offsetFromParam, useDebouncedValue, useUrlState } from '../url-state';
 import { useI18n } from '../i18n';
 
 const PAGE_SIZE = 20;
@@ -32,12 +33,15 @@ export default function RoutingGroupsPage() {
   const api = useApi();
   const { orgId } = useOrg();
   const { t } = useI18n();
+  const url = useUrlState();
+  const search = url.get('search');
+  const strategyFilter = url.get('strategy');
+  const enabledFilter = url.get('enabled');
+  const offset = offsetFromParam(url.get('page.offset'), PAGE_SIZE);
+  const [searchInput, setSearchInput] = useState(search);
+  const debouncedSearch = useDebouncedValue(searchInput, 300);
   const [groups, setGroups] = useState<RoutingGroup[]>([]);
   const [total, setTotal] = useState(0);
-  const [offset, setOffset] = useState(0);
-  const [search, setSearch] = useState('');
-  const [strategyFilter, setStrategyFilter] = useState('');
-  const [enabledFilter, setEnabledFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [stale, setStale] = useState(false);
@@ -48,6 +52,16 @@ export default function RoutingGroupsPage() {
   const [toggling, setToggling] = useState('');
   const [toggleError, setToggleError] = useState('');
   const [toast, setToast] = useState('');
+
+  useEffect(() => {
+    setSearchInput(search);
+  }, [search]);
+  useEffect(() => {
+    if (debouncedSearch !== search) {
+      url.update({ search: debouncedSearch || null, 'page.offset': null });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedSearch, search]);
 
   const load = useCallback(
     async (showLoading: boolean) => {
@@ -224,19 +238,15 @@ export default function RoutingGroupsPage() {
         <div className="filters">
           <input
             placeholder={t('routingGroups.searchPlaceholder')}
-            value={search}
-            onChange={(e) => {
-              setOffset(0);
-              setSearch(e.target.value);
-            }}
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
             disabled={loading}
             data-testid="routing-groups-search"
           />
           <select
             value={strategyFilter}
             onChange={(e) => {
-              setOffset(0);
-              setStrategyFilter(e.target.value);
+              url.update({ strategy: e.target.value || null, 'page.offset': null });
             }}
             disabled={loading}
             data-testid="routing-groups-strategy-filter"
@@ -251,8 +261,7 @@ export default function RoutingGroupsPage() {
           <select
             value={enabledFilter}
             onChange={(e) => {
-              setOffset(0);
-              setEnabledFilter(e.target.value);
+              url.update({ enabled: e.target.value || null, 'page.offset': null });
             }}
             disabled={loading}
             data-testid="routing-groups-enabled-filter"
@@ -351,7 +360,7 @@ export default function RoutingGroupsPage() {
               offset={offset}
               limit={PAGE_SIZE}
               total={total}
-              onPageChange={setOffset}
+              onPageChange={url.setOffset}
             />
           </>
         )}

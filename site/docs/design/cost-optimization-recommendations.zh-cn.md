@@ -7,6 +7,8 @@
 | 负责模块 | `optimization`（新增 — 负责建议引擎、建议存储与忽略/恢复生命周期）、`billing`（价格矩阵与扣费记录 — 只读）、`metering`（已结算用量记录 — 只读）、`infer`（推理服务状态与弹性伸缩策略 — 只读）、`model`（目录查询）、`batch`（批量任务历史 — 只读）、`audit`（忽略/恢复事件）、`pkg/server` 网关（管理 + 用户前缀绑定）、`web` 管理控制台 + 终端用户控制台 |
 | 相关文档 | [架构设计](./architecture.md) — §2.4 `billing`/`metering`、§3.1 控制网关 · [成本分析看板](./cost-analytics-dashboard.zh-cn.md) — 本功能将其成本归因转化为行动 · [用量与成本预测](./usage-cost-forecasting.zh-cn.md) — 前瞻视图；建议是其*行动*互补 · [定价](./pricing.zh-cn.md) — 廉价模型规则读取的价格矩阵 · [批量推理](./batch-inference.zh-cn.md) — 批量迁移规则量化的 50% 折扣 · [推理弹性伸缩](./inference-autoscaling.zh-cn.md) — 空闲服务规则链接的缩容至零策略 · [模型授权](./model-authorization.zh-cn.md) — 替换建议必须遵守的授权检查 · [智能模型路由](./intelligent-model-routing.zh-cn.md) — 路由分组是替换的*实现*手段，不是建议来源 · [控制台表面分离](./console-surface-separation.zh-cn.md) — 两个表面、脱敏投影规则 |
 | 状态 | 已实现 |
+ 
+> **2026-12 更新：** 成本优化已从平台控制台移出。`/admin/optimization` 归组织控制台与项目控制台所有，按当前组织或项目（管理接口 `project_id`）取数；终端用户 `/optimization` 只展示归属于本人 API Key 的建议。引擎现在为模型规则产出组织、项目、用户三层汇总，并把 Key 行归属到项目/所有者；服务级 R3 仍保留在组织层。仅平台会话直接打开该页面会看到无权限状态。详见 [控制台用量/计费整理](./console-billing-usage-consolidation.zh-cn.md)。
 
 ---
 
@@ -56,13 +58,16 @@
 | --- | --- | --- |
 | D1 | **两个表面各一个新板块**：管理面 `/admin/optimization` + `/api/v1/admin/optimization/*`（全平台，组织/模型过滤），终端用户面 `/optimization` + `/api/v1/optimization/*`（租户自己的，按组织限定）— **不是** `/admin/cost` 上的 Tab | 建议是带自身生命周期的可执行工作清单，不是分析；两个表面都需要（运营者优化全平台，租户优化自己的支出）— 对应 AWS Cost Optimization Hub 与账户级视图（§1.2） |
 | D2 | **新 `optimization` 模块**（`services/optimization`）负责规则引擎、建议存储与忽略/恢复生命周期，拥有独立错误块 **132xx**。它**只读** `billing` 价格/扣费、`metering` 用量、`infer` 服务状态与 `batch` 历史；不写自身表之外的任何数据 | 一个独立的关注点（规则、估算、工作清单生命周期）有自身节奏；专属模块保持分析模块只读、引擎可独立单元测试 |
-| D3 | **v1 四条确定性规则**：R1 **更廉价模型替换**（某组织在模型 A 上的流量，存在已授权或可授权的模型 B，B 的上下文长度 ≥ A 的 80% 且有效价格更低，月节省 ≥ ¥100），R2 **批量迁移**（某组织的 Key 月请求 ≥ 1000 且 ≥ 90% 呈非交互形态 — 观测不到延迟 SLO — 且模型支持批量），R3 **空闲服务缩容至零**（未开缩容至零且 7 天日均请求 < 10 的服务），R4 **缓存命中率提升**（某组织/模型对缓存命中率 < 5% 且月提示 token ≥ 1M、模型引擎支持缓存）。每条规则的阈值是**配置常量**，在抽屉中文档化 | 平台的成本杠杆少而已知；四条规则覆盖替换、负载形态、容量与缓存 — 与 AWS 二十种类型收敛后的轴相同。显式阈值保持引擎确定性与文案诚实（§1.2） |
-| D4 | **估算是算术，不是预测**：月节省 =（当前有效价格 − 替代有效价格）× 观测月量，所有规则统一使用**同一个 30 天已结算窗口**；抽屉展示输入与公式。无置信区间、无增长假设 — 预测是 #36 | 运营者可逐行验算的建议；把参谋与预言混在一起会让两者都失去信任 |
+| D3 | **v1 四条确定性规则**：R1 **更廉价模型替换**（某组织在模型 A 上的流量，存在已授权或可授权的模型 B，B 的上下文长度 ≥ A 的 80% 且计费支出总节省 ≥ ¥100），R2 **批量迁移**（某组织的 Key 月请求 ≥ 1000 且 ≥ 90% 呈非交互形态 — 观测不到延迟 SLO — 且模型支持批量），R3 **空闲服务缩容至零**（未开缩容至零且配置空闲窗口（默认 7 天）日均请求 < 10 的服务），R4 **缓存命中率提升**（某组织/模型对缓存命中率 < 5% 且月提示 token ≥ 1M、模型引擎支持缓存）。每条规则的阈值是**配置常量**，在抽屉中文档化 | 平台的成本杠杆少而已知；四条规则覆盖替换、负载形态、容量与缓存 — 与 AWS 二十种类型收敛后的轴相同。显式阈值保持引擎确定性与文案诚实（§1.2） |
+| D4 | **估算是算术，不是预测**：月节省 =（当前有效价格 − 替代有效价格）× 观测月量，使用配置观测窗口（`Optimization.WindowDays`）并归一到 30 天月（D10）；抽屉展示输入与公式。无置信区间、无增长假设 — 预测是 #36 | 运营者可逐行验算的建议；把参谋与预言混在一起会让两者都失去信任 |
 | D5 | **按预估月节省降序排序**；并列时按规则、目标名次序。列表展示前 50 条；汇总卡片展示预估月节省总额（活跃建议之和）与按规则计数 | 工作清单隐喻：最大的杠杆排最前；总额给出页面的头条数字，与用户看到的行同源计算 |
 | D6 | **建议周期性刷新**（默认每小时，`Optimization.RefreshIntervalMinutes`）并**快照化**：每次刷新从已结算数据重算并替换活跃集；**被忽略的建议按指纹持久化**（规则 + 目标 + 建议），指纹仍活跃期间被忽略的建议不会重现。忽略必须填理由（`not_applicable`、`planned`、`other` + ≤ 256 字自由文本）；恢复可撤销。所有忽略/恢复操作均审计 | 确定性重算保持估算诚实；指纹持久化尊重运营者判断而不冻结工作清单；审计轨迹与其他所有可变更表面一致（#22） |
 | D7 | **替换建议遵守授权**：R1 只提出该组织**已授权**或公开/可授权的模型 — 抽屉说明属于哪种情况，执行路径是授权页（#13）然后可选路由分组（#49）。引擎绝不提出组织无权调用的模型 | 租户无法执行的建议是噪音；授权检查是平台自身授权规则在建议上的应用（§1.4） |
 | D8 | **两个表面共享规则集与卡片/抽屉组件**；管理面增加组织/模型过滤与全平台总额；终端用户面按组织限定并脱敏投影 — 无服务 id、副本数或运营者内部信息（空闲服务规则**仅管理面**：服务是运营者资源）。用户 realm 会话访问管理路由得到 **10038**；无角色会话得到 **10036** | 与控制台表面分离及脱敏投影规则（#17）一致；租户看到自己的支出杠杆，运营者看到全平台的 |
 | D9 | **优化块新错误码（13201–13299）**：**13201 `CodeRecommendationNotFound`**、**13202 `CodeRecommendationDismissed`**（重复忽略）、**13203 `CodeRecommendationDismissReasonInvalid`**、**13204 `CodeRecommendationRestoreInvalid`**（恢复未忽略的建议）、**13205 `CodeOptimizationRangeInvalid`** | 新模块（D2）获得 routing 131xx 之后的新块；独立错误码让每种失败模式可操作 |
+| D10 | **按月归一与逐卡算术**：每条规则读取配置观测窗口（`Optimization.WindowDays`，默认 30，范围 7–90）的已结算数据，并将成本/节省算术归一为**30 天月**。R1 与 R4 暴露**逐卡**行，其和即建议节省；R2 说明批量折扣作用于归一后的支出；R3 说明其 30 天空闲成本算术。抽屉展示输入、公式以及适用时的逐卡行 | 运营者可逐行验算的建议；把参谋与预言混在一起会让两者都失去信任。逐卡行让混合 token 结构、价格与卡回退保持可见 |
+| D11 | **汇总按客户与平台拆分**：总览在总额之外报告 `customer_estimated_monthly_saving` 与 `platform_estimated_monthly_saving`。三者均为活跃估算之和，**可能重叠**，并非保证节省 — 卡片明确说明 | 工作清单隐喻：最大的杠杆排最前；总额与用户看到的行同源。拆分客户与平台，避免把基础设施节省误读为账单减免 |
+| D12 | **每条建议说明节省依据、受益方与假设**：`savings_basis` 取 `billable_spend`（R1）、`batch_discount`（R2）、`idle_infrastructure_cost`（R3）、`assumed_cache_discount`（R4）；`beneficiary` 对 R1/R2/R4 为 `customer`、对 R3 为 `platform`；`assumptions` 是非空显式限制列表（检查了什么、未检查什么、如何归一、建议可能重叠且仅为建议） | 单一"节省"数字会把租户账单降低与平台基础设施成本降低混在一起，并隐藏估算范围；标明依据、受益方与假设，让每个总额可读、可审计 |
 
 **范围内**：`optimization` 模块（规则引擎、存储、刷新循环、RPC）；管理页 `/admin/optimization`（汇总卡片、可过滤排序列表、带输入/算术/价格对比的建议抽屉、带理由的忽略对话框、恢复）；终端用户页 `/optimization`（租户自己的卡片/列表/抽屉、忽略/恢复）；执行页链接（授权、路由分组、弹性伸缩、批量提交、定价页）；忽略/恢复审计事件。
 
@@ -103,19 +108,19 @@
 
 ### FR1 — 建议模型与刷新
 
-- **FR1.1** 一条建议为 `{recommendation_id, rule (r1_substitution | r2_batch | r3_idle_service | r4_cache), target_type (org_model | api_key | service | org_model), target_id, target_display (组织名 + 模型名 / Key 名 / 服务名), suggestion (建议的变更，人类可读), estimated_monthly_saving (十进制，2 位小数，平台币种), inputs (按规则：用量窗口、token 数、请求数、价格、缓存率), arithmetic (代入数字后的公式), acting_page (路由 + 标签), status (active | dismissed), dismissed_reason?, dismissed_by?, dismissed_at?, fingerprint, first_seen_at, last_computed_at}`。
-- **FR1.2** 引擎按固定间隔运行（默认 60 分钟，`Optimization.RefreshIntervalMinutes`，10–1440），并可由 `RefreshOptimization` 管理触发器显式触发。每次运行从**最近 30 天已结算数据**重算（D4）并替换活跃建议集；被忽略的指纹持久化（D6）。运行是幂等的 — 相同已结算数据产出相同集合。
-- **FR1.3** 规则 R1 **更廉价模型替换**：对窗口内请求数 ≥ 1000 且计费 token ≥ 10M 的每个（组织, 模型 A），寻找满足以下条件的候选模型 B：B ≠ A；B 已授权给该组织或公开/可授权（D7）；B 的上下文长度 ≥ A 的 80%；B 的有效价格（按该组织观测 token 结构混合输入/输出）更低；且预估月节省 ≥ 配置下限（默认 ¥100）。建议指名 B；抽屉展示并排价格对比与观测 token 结构。多个 B 符合时建议最便宜的；其余列为备选。
-- **FR1.4** 规则 R2 **批量迁移**：对窗口内某（组织, API Key）在批量 API 支持的模型（#42）上请求数 ≥ 1000，且该 Key 的流量呈离线形态（≥ 90% 的请求在业务调整后的高峰时段之外**或** ≥ 90% 的请求提示 token ≥ 512 且无流式），建议迁移到批量 API；节省 = 该 Key/模型观测支出的 50%。抽屉链接到批量提交页。
-- **FR1.5** 规则 R3 **空闲服务缩容至零**（仅管理面，D8）：对弹性伸缩未开启或缩容至零关闭、且 7 天日均请求 < 10 的每个推理服务，建议开启缩容至零（#16）；节省 = 该服务的空闲 GPU 成本（副本数 × 卡价 × 24h × 30d，来自加速器清单 #18 与价格矩阵）。抽屉链接到弹性伸缩页。
-- **FR1.6** 规则 R4 **缓存命中率提升**：对窗口内提示 token ≥ 1M、缓存命中率 < 5%、且模型引擎支持前缀缓存的每个（组织, 模型），建议开启/组织提示词以利用缓存；节省 =（观测缓存未命中提示 token × 该模型价格的缓存折扣）按平台默认缓存命中假设（50%）估算。抽屉展示当前缓存命中率与定价页链接。
+- **FR1.1** 一条建议为 `{recommendation_id, rule (r1_substitution | r2_batch | r3_idle_service | r4_cache), target_type (org_model | api_key | service | org_model), target_id, target_display (组织名 + 模型名 / Key 名 / 服务名), suggestion (建议的变更，人类可读), estimated_monthly_saving (十进制，2 位小数，平台币种), savings_basis (billable_spend | batch_discount | idle_infrastructure_cost | assumed_cache_discount), beneficiary (customer | platform), assumptions (非空显式限制列表), inputs (按规则：用量窗口、token 数、请求数、价格、缓存率，R1/R4 含逐卡行), arithmetic (代入数字后的公式，归一到 30 天), acting_page (路由 + 标签), status (active | dismissed), dismissed_reason?, dismissed_by?, dismissed_at?, fingerprint, first_seen_at, last_computed_at}`。
+- **FR1.2** 引擎按固定间隔运行（默认 60 分钟，`Optimization.RefreshIntervalMinutes`，10–1440），并可由 `RefreshOptimization` 管理触发器显式触发。每次运行从配置观测窗口（`Optimization.WindowDays`，默认 30 天）内**已结算数据**重算，并将月度估算归一到 30 天（D10）；随后替换活跃建议集；被忽略的指纹持久化（D6）。运行是幂等的 — 相同已结算数据产出相同集合。汇总总额与客户/平台拆分对活跃行求和，可能重叠。
+- **FR1.3** 规则 R1 **更廉价模型替换**：对窗口内请求数 ≥ 1000 且计费 token（提示 + 补全 + 推理）≥ 10M 的每个（组织, 模型 A），寻找候选模型 B：B ≠ A；B 已授权给该组织或公开/可授权（D7）；B 的上下文长度 ≥ A 的 80%；且至少一张卡有候选价格。对每张卡，当前计费支出 × 月系数 减去候选成本（缓存提示按缓存价、缺失回退输入价；补全 + 推理按输出价），跳过无候选价格的卡，汇总逐卡节省（负值分组相抵），总额须达到配置下限（默认 ¥100）。建议指名总节省最高的候选；其余列为备选。输入含归一后的当前/候选月成本与逐卡行；依据为 `billable_spend`，受益方为 `customer`。
+- **FR1.4** 规则 R2 **批量迁移**：对窗口内某（组织, API Key, 模型）请求数 ≥ 1000，且该 Key 的流量呈离线形态（≥ 90% 的请求在业务调整后的高峰时段之外**或** ≥ 90% 的请求提示 token ≥ 512 且无流式），建议迁移到批量 API；节省 = 该 Key/模型支出按 30 天归一后的 50%。抽屉链接到批量提交页。依据 `batch_discount`，受益方 `customer`；假设说明折扣作用于全部映射支出，且延迟、功能兼容性与队列限制未评估。
+- **FR1.5** 规则 R3 **空闲服务缩容至零**（仅管理面，D8）：对弹性伸缩未开启或缩容至零关闭、且配置空闲窗口（默认 7 天）日均请求 < 10 的每个推理服务，建议开启缩容至零（#16）；节省 = 副本数 × 配置的每小时卡成本 × 24 × 30（卡型须已定价且存在于集群）。抽屉链接到弹性伸缩页。依据 `idle_infrastructure_cost`，受益方 `platform`；假设说明这是平台侧空闲基础设施成本，不是客户账单减免。
+- **FR1.6** 规则 R4 **缓存命中率提升**：对窗口内提示 token ≥ 1M、缓存命中率 < 5%、且模型引擎支持前缀缓存的每个（组织, 模型），建议开启/组织提示词以利用缓存；节省按每张卡以缓存未命中提示 token × 配置默认命中假设（默认 50%）× 缓存 token 价格折扣计算，归一到 30 天后求和。抽屉展示当前缓存命中率与定价页链接。依据 `assumed_cache_discount`，受益方 `customer`；假设说明配置默认命中率被假定可达成，实际命中率、提示结构与流量结构可能变化。
 - **FR1.7** 所有刷新运行在 info 级别记录摘要（求值规则数、产出建议数、耗时）；失败在 error 级别记录并保留上一个活跃集（刷新失败绝不清空工作清单）。
 
 ### FR2 — 管理面：列表与过滤
 
 - **FR2.1** `ListOptimizationRecommendations`（`GET /api/v1/admin/optimization/recommendations`）返回排序后的活跃建议（D5），支持 `page_size`/`page_token` 分页与过滤：`rule`、`status`（active | dismissed | all，默认 active）、`organization_id`、`model_id`、`min_saving`。每行携带完整 FR1.1 投影。
-- **FR2.2** `GetOptimizationOverview`（`GET /api/v1/admin/optimization`）返回汇总卡片：预估月节省总额（活跃）、按规则计数、忽略计数、上次刷新时间、按预估节省排序的第一名组织。
-- **FR2.3** `GetOptimizationRecommendation`（`GET /api/v1/admin/optimization/recommendations/{recommendation_id}`）返回单条建议及其完整输入、算术、备选（R1）与忽略状态。未知 id 返回 **13201 `CodeRecommendationNotFound`**。
+- **FR2.2** `GetOptimizationOverview`（`GET /api/v1/admin/optimization`）返回汇总卡片：预估月节省总额（活跃）、`customer_estimated_monthly_saving` / `platform_estimated_monthly_saving` 拆分、按规则计数、忽略计数、上次刷新时间、按预估节省排序的第一名组织。总额与拆分对活跃行求和，可能重叠，并非保证节省。
+- **FR2.3** `GetOptimizationRecommendation`（`GET /api/v1/admin/optimization/recommendations/{recommendation_id}`）返回单条建议及其完整输入（含逐卡行）、算术、`savings_basis`、`beneficiary`、`assumptions`、备选（R1）与忽略状态。未知 id 返回 **13201 `CodeRecommendationNotFound`**。
 - **FR2.4** `RefreshOptimization`（`POST /api/v1/admin/optimization:refresh`）触发立即刷新（FR1.2）并返回新摘要。审计（`optimization.refreshed`）。
 
 ### FR3 — 忽略与恢复生命周期
@@ -127,14 +132,14 @@
 
 ### FR4 — 终端用户面（脱敏投影）
 
-- **FR4.1** `GetMyOptimization`（`GET /api/v1/optimization`）返回调用者组织的汇总卡片与排序活跃建议：仅 R1、R2、R4（R3 仅管理面，D8）。任何字段不含服务 id、副本数、卡价或运营者内部信息；规则过滤中无空闲服务规则。
+- **FR4.1** `GetMyOptimization`（`GET /api/v1/optimization`）返回调用者组织的汇总卡片（含客户/平台拆分，其中客户部分是该租户自己的活跃行）与排序活跃建议：仅 R1、R2、R4（R3 仅管理面，D8）。任何字段不含服务 id、副本数、卡价或运营者内部信息；规则过滤中无空闲服务规则。
 - **FR4.2** `GetMyOptimizationRecommendation`（`GET /api/v1/optimization/recommendations/{recommendation_id}`）返回本组织的一条建议（属于其他组织的 id 返回 **13201**）；抽屉投影与管理面相同，仅去除运营者内部信息。
 - **FR4.3** 终端用户执行链接只指向终端用户页面：模型目录（`/models`）、批量提交页（`/batch`）、定价视图（`/pricing`）与 playground — 绝不指向 `/admin/*`。
 
 ### FR5 — 表面、realm 与 API 绑定
 
 - **FR5.1** 引擎管理（刷新触发）与全平台视图仅限管理面（`/admin/optimization` + `/api/v1/admin/optimization/*`）；租户视图是终端用户面（`/optimization` + `/api/v1/optimization/*`）。用户 realm 会话访问管理路由得到 **10038 `CodeRealmMismatch`**；无 platform-admin 角色的会话得到 **10036 `CodeForbidden`**。
-- **FR5.2** 两个页面渲染：汇总卡片（预估月节省总额、按规则计数、上次刷新）、排序表格/卡片（规则徽章、目标、建议、预估月节省、状态、首次发现）、过滤（规则、状态、组织 [管理面]、模型 [管理面]、最低节省）、**立即刷新**按钮（管理面）、行抽屉（输入、算术、价格对比 [R1]、备选 [R1]、执行链接、忽略/恢复）。
+- **FR5.2** 两个页面渲染：汇总卡片（预估月节省总额、**客户 · 平台拆分**、重叠/非保证声明、按规则计数、上次刷新）、排序表格/卡片（规则徽章、目标、建议、预估月节省、状态、首次发现）、过滤（规则、状态、组织 [管理面]、模型 [管理面]、最低节省）、**立即刷新**按钮（管理面）、行抽屉（依据 + 受益方、含逐卡行的输入、显式假设、算术、价格对比 [R1]、备选 [R1]、执行链接、忽略/恢复）。
 - **FR5.3** 每个页面提供加载、空态（"暂无建议 — 引擎在最近 30 天未发现省钱机会"）、错误与无权限状态；用户面空态附加"下次刷新后再来看看"。
 - **FR5.4** 所有忽略/恢复/刷新变更均审计并记录操作身份（FR3.1–FR3.4、FR2.4）；列表/读取调用不审计，与平台读路径惯例一致。
 
@@ -158,7 +163,7 @@
 
 ### 5.3 页面：`/admin/optimization` — 成本优化（管理面）
 
-**汇总卡片**（顶部）："预估月节省"（头条总额，活跃建议）、"活跃建议"（计数，带按规则徽标）、"已忽略"（计数，链接到已忽略过滤）、"上次刷新"（相对时间 + 立即刷新按钮）。
+**汇总卡片**（顶部）："预估月节省"（头条总额，活跃建议，含**客户 X · 平台 Y**拆分与声明"活跃估算直接相加，可能重叠，并非保证节省。"）、"活跃建议"（计数，带按规则徽标）、"已忽略"（计数，链接到已忽略过滤）、"上次刷新"（相对时间 + 立即刷新按钮）。
 
 **过滤栏**：规则（全部 / 替换 / 批量 / 空闲服务 / 缓存）、状态（活跃 / 已忽略 / 全部）、组织（下拉）、模型（下拉）、最低节省（数字）。过滤即时生效。
 
@@ -166,10 +171,11 @@
 
 **抽屉**（右侧）：完整建议 —
 1. **是什么**：通俗语言的建议（"将 `<组织>` 在 `<模型 A>` 上的流量切换到 `<模型 B>`"）。
-2. **为什么（可验算）**：输入表（用量窗口、请求数、提示/补全 token、观测 token 结构、两个模型的价格 [R1]、缓存命中率 [R4]、空闲 GPU 成本 [R3]）与算术行（"(¥A − ¥B) × 12.4M token ≈ ¥X/月"）。
-3. **备选**（仅 R1）：其他符合条件模型及其价格与节省。
-4. **执行**：执行页链接（"配置授权" → `/admin/models/{id}/authorizations`、"编辑路由分组" → `/admin/routing-groups`、"开启缩容至零" → `/admin/autoscaling`、"提交批量任务" → `/admin/batch`、"查看定价" → `/admin/pricing`）。
-5. **忽略**：忽略按钮打开理由对话框（`not_applicable` / `planned` / `other` + 备注）；已忽略建议展示理由与恢复按钮。
+2. **为什么（可验算）**：输入表（用量窗口、请求数、提示/补全 token、观测 token 结构、两个模型的价格 [R1]、缓存命中率 [R4]、空闲 GPU 成本 [R3]）、逐卡行（如有）与算术行（"(¥A − ¥B) × 12.4M token ≈ ¥X/月"）。
+3. **依据与限制**：`savings_basis` 与 `beneficiary` 标签（如"计费支出 · 客户"），随后是显式 `assumptions` 列表；汇总节省是所展示逐卡行之和。
+4. **备选**（仅 R1）：其他符合条件模型及其价格与节省。
+5. **执行**：执行页链接（"配置授权" → `/admin/models/{id}/authorizations`、"编辑路由分组" → `/admin/routing-groups`、"开启缩容至零" → `/admin/autoscaling`、"提交批量任务" → `/admin/batch`、"查看定价" → `/admin/pricing`）。
+6. **忽略**：忽略按钮打开理由对话框（`not_applicable` / `planned` / `other` + 备注）；已忽略建议展示理由与恢复按钮。
 
 **状态**：加载骨架屏；空态（"暂无建议 — 引擎在最近 30 天未发现省钱机会"）；错误（数据过期带重试）；无权限（标准样式，链接到 `/admin`）。
 
@@ -208,10 +214,10 @@
 **给架构师 agent 的契约说明**：
 
 1. 引擎是 `optimization` 服务内的**周期性批处理任务**（ticker，沿用结算节奏模式）；除 `RefreshOptimization` 外不由请求触发。
-2. 30 天窗口、所有规则阈值（FR1.3–FR1.6）与刷新间隔是**配置常量**（`Optimization.*`），在抽屉中文档化；v1 无运行时阈值编辑。
-3. `estimated_monthly_saving` 是十进制数，以 JSON **字符串**序列化、保留 2 位小数（int64/十进制转字符串惯例）；币种为平台单一结算币种。
+2. 观测窗口（`Optimization.WindowDays`，默认 30，范围 7–90；所有月度估算归一到 30 天）、所有规则阈值（FR1.3–FR1.6）与刷新间隔是**配置常量**（`Optimization.*`），在抽屉中文档化；v1 无运行时阈值编辑。
+3. `estimated_monthly_saving` 是十进制数，以 JSON **字符串**序列化、保留 2 位小数（int64/十进制转字符串惯例）；币种为平台单一结算币种。每条建议另含 `savings_basis`、`beneficiary` 与非空 `assumptions` 列表（D12）；总览含客户/平台拆分（D11），并明确活跃估算可能重叠、并非保证节省。
 4. 指纹为 `sha256(rule | target_type | target_id | suggestion)`；忽略状态按 `(surface, fingerprint)` 键控（FR3.4）。
-5. R3 的空闲 GPU 成本读取加速器清单（#18）与价格矩阵（#25）；任一缺少某服务卡型的数据时，规则**跳过该服务**（绝不产出零节省或无价格的建议）。
+5. R3 的空闲 GPU 成本使用配置的每小时卡成本；卡型还须存在于加速器清单，任一缺失时规则**跳过该服务**（绝不产出零节省或无价格的建议）。
 6. 序列化惯例不变：成功 HTTP 200，业务错误为 `{"code": <int>, "message": "..."}`，int64 字段为 JSON 字符串。
 7. 终端用户 RPC 必须在服务层强制组织限定（从会话取调用者组织），绝不信任客户端传入的组织 id。
 
@@ -248,6 +254,7 @@
 | AC13 | **空态与错误态**：无符合条件时页面展示指定空态文案；后端故障展示带重试的过期横幅 | Nightwatch E2E |
 | AC14 | **审计轨迹**：`optimization.refreshed`、`optimization.recommendation_dismissed` 与 `optimization.recommendation_restored` 事件携带操作身份、目标与（忽略时的）理由 | FVT |
 | AC15 | 管理端成本优化页渲染四个 KPI、规则分布面板、包含规则/状态/组织/模型（按名称）/最低节省的筛选面板，以及排序后的建议卡片；组织与模型筛选显示名称而非 ID | Nightwatch E2E |
+| AC16 | 建议读取返回 `savings_basis` ∈ `{billable_spend, batch_discount, idle_infrastructure_cost, assumed_cache_discount}`、`beneficiary` ∈ `{customer, platform}`（R1/R2/R4 为客户，R3 为平台）与非空 `assumptions` 列表；总览暴露 `customer_estimated_monthly_saving` 与 `platform_estimated_monthly_saving`，两者之和为总额；两个页面渲染客户 · 平台拆分与重叠/非保证声明；抽屉渲染依据/受益方行、显式假设，以及 R1/R4 的逐卡行（其和为建议节省） | FVT + Nightwatch E2E |
 
 ---
 

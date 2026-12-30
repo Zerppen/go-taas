@@ -24,6 +24,7 @@ type fakeUploadTasks struct {
 	listed    []*ImageUploadTaskView
 	total     int64
 	cancelled string
+	cancelErr error
 }
 
 func (f *fakeUploadTasks) BeginImageUpload(_ context.Context, req ImageUploadBeginRequest) (string, error) {
@@ -54,7 +55,7 @@ func (f *fakeUploadTasks) ListImageUploadTasks(_ context.Context, _, _ int) ([]*
 
 func (f *fakeUploadTasks) CancelImageUploadTask(_ context.Context, taskID string) error {
 	f.cancelled = taskID
-	return nil
+	return f.cancelErr
 }
 
 // TestImageUploadHandlerRecordsTask proves the multipart upload opens a

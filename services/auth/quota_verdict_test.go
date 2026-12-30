@@ -52,9 +52,9 @@ func TestVerifyAPIKeyQuotaFields(t *testing.T) {
 	assert.Equal(t, int64(8192), resp.GetMaxOutputTokensPerRequest())
 }
 
-// TestVerifyAPIKeyQuotaReaderNilAndError covers the fail-open rule
-// (AD12): a nil reader or a read error degrades to unlimited (0) and
-// never fails VerifyAPIKey.
+// TestVerifyAPIKeyQuotaReaderNilAndError covers the transitional nil reader
+// and the fail-closed read-error rule: a missing seam means unlimited, but a
+// configured seam that cannot answer must not silently disable the cap.
 func TestVerifyAPIKeyQuotaReaderNilAndError(t *testing.T) {
 	env := newTestService(t)
 	ctx := orgCtx("org-a")
@@ -69,10 +69,13 @@ func TestVerifyAPIKeyQuotaReaderNilAndError(t *testing.T) {
 	assert.Equal(t, int64(0), resp.GetMaxConcurrentRequests())
 	assert.Equal(t, int64(0), resp.GetMaxOutputTokensPerRequest())
 
-	// Read error -> unlimited, still succeeds.
-	env.svc.SetOrgQuotaReader(fakeOrgQuotaReader{err: assert.AnError})
-	resp, err = env.svc.VerifyAPIKey(context.Background(), &authv1.VerifyAPIKeyRequest{KeyDigest: digest})
+	// Read error -> fail closed, never an implicit unlimited.
+	// Use a fresh key so the verdict cache does not mask the read.
+	other, err := env.svc.CreateAPIKey(ctx, &authv1.CreateAPIKeyRequest{Name: "quota-key-2"})
 	require.NoError(t, err)
-	assert.Equal(t, int64(0), resp.GetMaxConcurrentRequests())
-	assert.Equal(t, int64(0), resp.GetMaxOutputTokensPerRequest())
+	env.svc.SetOrgQuotaReader(fakeOrgQuotaReader{err: assert.AnError})
+	_, err = env.svc.VerifyAPIKey(context.Background(), &authv1.VerifyAPIKeyRequest{
+		KeyDigest: KeyDigest(other.GetApiKey()),
+	})
+	require.Error(t, err)
 }

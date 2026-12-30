@@ -219,6 +219,18 @@ func TestFailsClosedOnAnUnparsableVerdict(t *testing.T) {
 	assert.Equal(t, 503, status)
 }
 
+// The tick clock and trailer callbacks are deliberately no-ops on the
+// request path, but Envoy still invokes them; pin that they stay harmless.
+func TestLifecycleCallbacksAreHarmless(t *testing.T) {
+	host, reset := newHost(t, pluginConfigJSON(""))
+	defer reset()
+	id := host.InitializeHttpContext()
+
+	assert.Equal(t, types.ActionContinue, host.CallOnRequestTrailers(id, nil))
+	assert.Equal(t, types.ActionContinue, host.CallOnResponseTrailers(id, nil))
+	host.Tick()
+}
+
 // TestMapsBusinessCodesToStatuses pins the table an SDK's retry logic reads:
 // a bad key is a 401 (do not retry), a rate limit is a 429 (retry later).
 func TestMapsBusinessCodesToStatuses(t *testing.T) {
@@ -252,6 +264,45 @@ func TestMapsBusinessCodesToStatuses(t *testing.T) {
 	}
 }
 
+// A 429 from the platform carries the server's Retry-After advice.
+func TestRetryAfterHeaderFromServerDenial(t *testing.T) {
+	host, reset := newHost(t, pluginConfigJSON(""))
+	defer reset()
+	id := host.InitializeHttpContext()
+
+	host.CallOnRequestHeaders(id, requestHeaders("/v1/chat/completions", "Bearer "+testKey), false)
+	host.CallOnRequestBody(id, []byte(`{"model":"m"}`), true)
+	host.CallOnHttpCallResponse(0, [][2]string{{":status", "200"}}, nil,
+		[]byte(`{"allowed":false,"code":10037,"message":"token-per-minute limit exceeded","retry_after":7}`))
+
+	resp := host.GetSentLocalResponse(id)
+	require.NotNil(t, resp)
+	assert.Equal(t, uint32(429), resp.StatusCode)
+	assert.Equal(t, "7", headerValue(resp.Headers, "retry-after"))
+}
+
+// The locally enforced key RPM bucket also advises how long to wait.
+func TestRetryAfterHeaderFromLocalRPM(t *testing.T) {
+	host, reset := newHost(t, pluginConfigJSON(""))
+	defer reset()
+
+	first := host.InitializeHttpContext()
+	host.CallOnRequestHeaders(first, requestHeaders("/v1/chat/completions", "Bearer "+testKey), false)
+	host.CallOnRequestBody(first, []byte(`{"model":"m"}`), true)
+	host.CallOnHttpCallResponse(0, [][2]string{{":status", "200"}}, nil,
+		verifyOK(`"rate_limit_rpm":1`))
+
+	second := host.InitializeHttpContext()
+	host.CallOnRequestHeaders(second, requestHeaders("/v1/chat/completions", "Bearer "+testKey), false)
+	host.CallOnRequestBody(second, []byte(`{"model":"m"}`), true)
+	resp := host.GetSentLocalResponse(second)
+	require.NotNil(t, resp)
+	assert.Equal(t, uint32(429), resp.StatusCode)
+	wait := headerValue(resp.Headers, "retry-after")
+	assert.NotEmpty(t, wait)
+	assert.NotEqual(t, "0", wait)
+}
+
 // TestAllowsAValidRequest covers the happy path and that the request is
 // resumed so it can reach a backend.
 func TestAllowsAValidRequest(t *testing.T) {
@@ -280,9 +331,9 @@ func TestPropagatesARequestID(t *testing.T) {
 		"a request id must be propagated for metering")
 }
 
-// TestKeepsTheCallersRequestID proves an inbound id is reused rather than
-// replaced: a caller correlating its own logs must keep working.
-func TestKeepsTheCallersRequestID(t *testing.T) {
+// TestIgnoresCallerSuppliedRequestID keeps the caller id out of the
+// idempotency keys: reusing one must not merge two leases or vouchers.
+func TestIgnoresCallerSuppliedRequestID(t *testing.T) {
 	host, reset := newHost(t, pluginConfigJSON(""))
 	defer reset()
 	id := host.InitializeHttpContext()
@@ -293,11 +344,37 @@ func TestKeepsTheCallersRequestID(t *testing.T) {
 
 	for _, kv := range host.GetCurrentRequestHeaders(id) {
 		if kv[0] == headerRequestID {
-			assert.Equal(t, "caller-supplied-id", kv[1])
+			assert.NotEqual(t, "caller-supplied-id", kv[1])
+			assert.NotEmpty(t, kv[1])
 			return
 		}
 	}
 	t.Fatal("the request id header was dropped")
+}
+
+// TestServerAdmissionIDBecomesTheRequestID proves the platform-issued
+// identity replaces the gateway's provisional id after verification, so the
+// upstream and usage report both use the duplicate-safe admission key.
+func TestServerAdmissionIDBecomesTheRequestID(t *testing.T) {
+	host, reset := newHost(t, pluginConfigJSON(""))
+	defer reset()
+	id := host.InitializeHttpContext()
+
+	headers := append(requestHeaders("/v1/chat/completions", "Bearer "+testKey),
+		[2]string{headerRequestID, "caller-supplied-id"})
+	host.CallOnRequestHeaders(id, headers, false)
+	host.CallOnRequestBody(id, []byte(`{"model":"m","max_tokens":10}`), true)
+	host.CallOnHttpCallResponse(0, [][2]string{{":status", "200"}}, nil,
+		verifyOK(`"admission_id":"srv-1","reserve":true`))
+
+	host.CallOnResponseHeaders(id, [][2]string{{":status", "200"}}, false)
+	host.CallOnResponseBody(id,
+		[]byte(`{"usage":{"prompt_tokens":1,"completion_tokens":2}}`), true)
+	callouts := host.GetCalloutAttributesFromContext(id)
+	require.Len(t, callouts, 2)
+	body := string(callouts[1].Body)
+	assert.Contains(t, body, `"request_id":"srv-1"`)
+	assert.NotContains(t, body, "caller-supplied-id")
 }
 
 // TestEmitsUsageFromANonStreamingResponse is the metering half: the engine's
@@ -447,6 +524,22 @@ func TestLeavesMaxTokensAloneWhenUnderTheCap(t *testing.T) {
 		verifyOK(`"max_output_tokens_per_request":512`))
 
 	assert.Equal(t, original, string(host.GetCurrentRequestBody(id)))
+}
+
+// Omitting max_tokens must not escape the platform's output cap: the
+// gateway inserts it before dispatch.
+func TestInjectsMaxTokensWhenTheRequestOmitsIt(t *testing.T) {
+	host, reset := newHost(t, pluginConfigJSON(""))
+	defer reset()
+	id := host.InitializeHttpContext()
+
+	host.CallOnRequestHeaders(id, requestHeaders("/v1/chat/completions", "Bearer "+testKey), false)
+	host.CallOnRequestBody(id, []byte(`{"model":"m"}`), true)
+	host.CallOnHttpCallResponse(0, [][2]string{{":status", "200"}}, nil,
+		verifyOK(`"max_output_tokens_per_request":512`))
+
+	body := string(host.GetCurrentRequestBody(id))
+	assert.Contains(t, body, `"max_tokens":512`)
 }
 
 // TestRefusesToStartWithoutAToken covers the dangerous misconfiguration: with
@@ -738,7 +831,8 @@ func TestVerifyCarriesTheRequestIdentity(t *testing.T) {
 	callout := host.GetCalloutAttributesFromContext(id)
 	require.Len(t, callout, 1)
 	body := string(callout[0].Body)
-	assert.Contains(t, body, `"request_id":"req-identity"`)
+	assert.Contains(t, body, `"request_id":"gw-`)
+	assert.NotContains(t, body, `"request_id":"req-identity"`)
 	assert.Contains(t, body, `"max_tokens":640`)
 }
 

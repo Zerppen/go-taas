@@ -516,3 +516,82 @@ func TestUpdatePlatformDisplaySettingsCreatesTheRow(t *testing.T) {
 	assert.Equal(t, "JPY", resp.GetCurrency())
 	assert.Equal(t, int32(0), resp.GetResponse().GetCode())
 }
+
+// TestPlatformBillingSettingsDefaults verifies an installation that never
+// chose a default opens new organizations in the prepaid mode.
+func TestPlatformBillingSettingsDefaults(t *testing.T) {
+	cfg := &config.Configuration{}
+	cfg.Billing.Currency = "USD"
+	config.SetConfigForTest(cfg)
+	t.Cleanup(func() { config.SetConfigForTest(&config.Configuration{}) })
+	svc := newPlatformSettingService(t)
+	resp, err := svc.GetPlatformBillingSettings(context.Background(), &runtimev1.GetPlatformBillingSettingsRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, BillingModePrepaid, resp.GetDefaultBillingMode())
+	assert.Equal(t, "USD", resp.GetBillingCurrency())
+}
+
+// TestUpdatePlatformBillingSettings covers the round trip, the closed
+// value set, the reading seam and the independence from the other
+// platform-setting pages.
+func TestUpdatePlatformBillingSettings(t *testing.T) {
+	svc := newPlatformSettingService(t)
+	ctx := context.Background()
+
+	resp, err := svc.UpdatePlatformBillingSettings(ctx, &runtimev1.UpdatePlatformBillingSettingsRequest{
+		DefaultBillingMode: BillingModePostpaid,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, BillingModePostpaid, resp.GetDefaultBillingMode())
+
+	got, err := svc.GetPlatformBillingSettings(ctx, &runtimev1.GetPlatformBillingSettingsRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, BillingModePostpaid, got.GetDefaultBillingMode())
+
+	// The billing module's seam reads the same value.
+	mode, err := svc.PlatformDefaultBillingMode(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, BillingModePostpaid, mode)
+
+	// Display and gateway saves must not reset the billing default.
+	_, err = svc.UpdatePlatformDisplaySettings(ctx, &runtimev1.UpdatePlatformDisplaySettingsRequest{
+		Timezone: "UTC", DefaultLanguage: "en", Currency: "USD",
+	})
+	require.NoError(t, err)
+	_, err = svc.UpdatePlatformSettings(ctx, &runtimev1.UpdatePlatformSettingsRequest{
+		InferenceGatewayHostname: "api.example.com",
+	})
+	require.NoError(t, err)
+	got, err = svc.GetPlatformBillingSettings(ctx, &runtimev1.GetPlatformBillingSettingsRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, BillingModePostpaid, got.GetDefaultBillingMode())
+
+	// An invalid mode is rejected and writes nothing.
+	_, err = svc.UpdatePlatformBillingSettings(ctx, &runtimev1.UpdatePlatformBillingSettingsRequest{
+		DefaultBillingMode: "hybrid",
+	})
+	require.Error(t, err)
+	assert.EqualValues(t, apierrors.CodeRuntimeSettingInvalid, apierrors.CodeOf(err))
+	got, err = svc.GetPlatformBillingSettings(ctx, &runtimev1.GetPlatformBillingSettingsRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, BillingModePostpaid, got.GetDefaultBillingMode())
+}
+
+// TestUpdatePlatformBillingSettingsIsAudited records who changed the
+// default, with before/after values.
+func TestUpdatePlatformBillingSettingsIsAudited(t *testing.T) {
+	svc := newPlatformSettingService(t)
+	recorder := &fakeAudit{}
+	svc.SetAuditRecorder(recorder)
+	svc.SetSessionUserResolver(fakeSessionUser{user: "user-1"})
+
+	_, err := svc.UpdatePlatformBillingSettings(context.Background(), &runtimev1.UpdatePlatformBillingSettingsRequest{
+		DefaultBillingMode: BillingModePostpaid,
+	})
+	require.NoError(t, err)
+	require.Len(t, recorder.events, 1)
+	ev := recorder.events[0]
+	assert.Equal(t, "platform.billing_settings_changed", ev.Action)
+	assert.Equal(t, "user-1", ev.ActorUserID)
+	assert.Contains(t, ev.Metadata, BillingModePostpaid)
+}

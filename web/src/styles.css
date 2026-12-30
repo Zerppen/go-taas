@@ -887,6 +887,164 @@ th.sortable:hover {
   margin-left: auto;
 }
 
+.topbar-command-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--panel-solid);
+  color: var(--muted-strong);
+  cursor: pointer;
+}
+
+.topbar-command-button:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.topbar-command-button kbd {
+  font-size: 10.5px;
+  font-family: var(--mono);
+  color: var(--muted);
+}
+
+/* Command palette: a search box and a dense, keyboard-driven destination
+   list. The layout is deliberately simpler than a menu so arrow keys and
+   Enter behave predictably. */
+.command-palette {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.command-search {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--panel-solid);
+  color: var(--muted);
+}
+
+.command-search:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-ring);
+}
+
+.command-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.command-search kbd {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 1px 5px;
+}
+
+.command-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: min(48vh, 420px);
+  overflow-y: auto;
+}
+
+.command-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.command-item:hover,
+.command-item.active {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.command-item-label {
+  flex: 1;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.command-item-path {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.command-empty {
+  padding: 18px 10px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.command-hint {
+  font-size: 11px;
+  color: var(--muted);
+  border-top: 1px solid var(--border);
+  padding-top: 9px;
+}
+
+.saved-views {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+
+.saved-views select {
+  max-width: 220px;
+}
+
+/* Selection summary above a table. It appears only when something is
+   selected, so it never reserves space in the normal list. */
+.batch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel-solid);
+}
+
+.batch-count {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.batch-select-cell {
+  width: 30px;
+  padding-right: 4px;
+}
+
+.batch-select-cell input {
+  cursor: pointer;
+}
+
 /* ============================================================
    Sidebar
    ============================================================ */
@@ -964,6 +1122,23 @@ th.sortable:hover {
   gap: 2px;
 }
 
+/* Task groups inside one category: a quiet label above the first item of
+   each group so a long operations list stays scannable. */
+.sidebar-group-label {
+  margin: 10px 0 2px;
+  padding: 0 12px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--sidebar-muted);
+  opacity: 0.72;
+}
+
+.sidebar-group-label:first-child {
+  margin-top: 2px;
+}
+
 .nav-item {
   color: var(--sidebar-muted);
   text-decoration: none;
@@ -986,6 +1161,27 @@ th.sortable:hover {
   background: var(--sidebar-active);
   color: #fff;
   box-shadow: 0 4px 14px rgba(29, 92, 255, 0.32);
+}
+
+/* Counts next to navigation entries. Kept small and low-contrast until the
+   count is non-zero, because the shell only renders them when there is
+   something to look at. */
+.nav-badge {
+  margin-left: auto;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.nav-item.active .nav-badge {
+  background: rgba(255, 255, 255, 0.25);
 }
 
 .org-switcher {
@@ -1980,7 +2176,7 @@ button.primary:hover {
   padding: 10px 12px;
   font-size: 13.5px;
   font-family: var(--font-body);
-  background: var(--panel-solid);
+  background-color: var(--panel-solid);
   color: var(--text);
   transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
 }
@@ -2083,10 +2279,10 @@ button.primary:hover {
 .member-role-select {
   border: 1px solid var(--border-strong);
   border-radius: 8px;
-  padding: 6px 10px;
+  padding: 6px 30px 6px 10px;
   font-size: 12.5px;
   font-family: var(--font-body);
-  background: var(--panel-solid);
+  background-color: var(--panel-solid);
   color: var(--text);
   cursor: pointer;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
@@ -2197,7 +2393,7 @@ button.primary:hover {
   padding: 10px 12px;
   font-size: 13.5px;
   font-family: var(--font-body);
-  background: var(--panel-solid);
+  background-color: var(--panel-solid);
   color: var(--text);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
@@ -2452,10 +2648,10 @@ button.primary:hover {
 .toolbar select {
   border: 1px solid var(--border-strong);
   border-radius: 10px;
-  padding: 9px 12px;
+  padding: 9px 34px 9px 12px;
   font-size: 13.5px;
   min-width: 220px;
-  background: var(--panel-solid);
+  background-color: var(--panel-solid);
   font-family: var(--font-body);
   color: var(--text);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
@@ -2500,7 +2696,7 @@ button.primary:hover {
   border-radius: 10px;
   padding: 9px 12px;
   font-size: 13.5px;
-  background: var(--panel-solid);
+  background-color: var(--panel-solid);
   font-family: var(--font-body);
   color: var(--text);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
@@ -2508,6 +2704,7 @@ button.primary:hover {
 
 .filters select {
   min-width: 160px;
+  padding-right: 34px;
 }
 
 .filters input[type='text'],
@@ -3774,10 +3971,10 @@ button.primary:hover {
 
 .usage-filter select,
 .usage-filter-bar input[type='datetime-local'] {
-  padding: 7px 12px;
+  padding: 7px 30px 7px 12px;
   border-radius: 9px;
   border: 1px solid var(--border);
-  background: #fff;
+  background-color: #fff;
   color: var(--text);
   font: inherit;
   font-size: 13px;
@@ -4471,4 +4668,232 @@ table.table tbody tr.row-link:hover {
   .provider-summary-row {
     grid-template-columns: 1fr;
   }
+}
+
+/* Admin scope context and quick navigation. */
+.scope-context {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin: 0 0 22px;
+  padding: 14px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+.scope-context::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: linear-gradient(180deg, var(--primary), var(--accent));
+  opacity: 0.85;
+  pointer-events: none;
+}
+.scope-context-main {
+  display: flex;
+  align-items: center;
+  flex: 1 1 320px;
+  gap: 12px;
+  min-width: 260px;
+  padding-left: 2px;
+}
+.scope-context-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.scope-context-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  font-weight: 600;
+}
+.scope-context-type,
+.scope-context-role {
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.scope-context-boundary {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.scope-context-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--muted-strong);
+  font-size: 12px;
+}
+.scope-context-metrics span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  white-space: nowrap;
+}
+.scope-context-metrics span svg {
+  color: var(--muted);
+}
+.scope-context-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+  height: 34px;
+  margin-left: auto;
+  padding: 0 12px;
+  white-space: nowrap;
+}
+.nav-quick {
+  margin: 10px 8px 4px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.nav-quick-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.nav-quick-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  color: inherit;
+  text-decoration: none;
+  font-size: 12px;
+}
+.nav-quick-item:hover {
+  background: var(--primary-soft);
+}
+.nav-item-row {
+  display: flex;
+  align-items: center;
+}
+.nav-item-row .nav-item {
+  flex: 1;
+  min-width: 0;
+}
+.nav-pin-button {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-right: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  opacity: 0;
+  cursor: pointer;
+}
+.nav-item-row:hover .nav-pin-button,
+.nav-pin-button:focus-visible,
+.nav-pin-button.active {
+  opacity: 1;
+}
+.nav-pin-button.active {
+  color: var(--primary);
+}
+
+/* Forecast and other compact filter selects keep exactly one chevron. */
+.forecast-method {
+  margin-bottom: 16px;
+}
+
+/* Give every form select room for the single chevron icon. */
+.form-field select,
+.form select,
+.form-row select,
+.dialog > label select {
+  padding-right: 34px;
+}
+
+/* The organization balance summary uses the same content-card geometry as
+   the panels below it. */
+.summary-strip.org-balances-summary {
+  align-items: center;
+  gap: 16px 36px;
+  margin-bottom: 12px;
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+}
+.summary-strip.org-balances-summary > span {
+  min-width: 120px;
+  gap: 5px;
+}
+.summary-strip.org-balances-summary strong {
+  font-size: 18px;
+  line-height: 1.2;
+}
+.org-balances-summary-scope {
+  margin-bottom: 16px;
+}
+
+.kv-value-row {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.inline-link {
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.inline-link:hover {
+  text-decoration: underline;
+}
+.billing-settings-save {
+  margin-top: 16px;
+}
+.tier-add {
+  margin-top: 8px;
+}
+
+/* Radio choices inside a form row read as options, not as the field label. */
+.form-row .radio-group .radio {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
 }

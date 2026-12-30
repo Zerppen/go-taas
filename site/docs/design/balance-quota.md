@@ -7,6 +7,8 @@
 | Owning modules | `billing` (accounts, transactions, deduction, cycle reset, gating check), with `infer` (gateway enforcement point); `metering` unchanged |
 | Related documents | [Architecture Design](./architecture.md) — §2.6 `billing` · [Token Metering Vouchers & Async Settlement](./metering.md) — the settlement pipeline · [Model × Card-Type Price Matrix & Tiered Pricing](./pricing.md) — the charge engine this feature hooks into (its D9 defers accounts here) · [Multi-Tenancy Isolation](./multi-tenancy.md) — org scoping |
 | Status | Implemented |
+ 
+> **2026-12 update:** creating an organization now opens its billing account automatically in the platform default mode (`platform_settings.default_billing_mode`, prepaid or postpaid), configured in the Platform console's **Billing settings** page through `Get/UpdatePlatformBillingSettings`. The organization row and account commit in one transaction; a failed provisioning rolls the organization back, and an existing account makes the step idempotent. See [Console Usage/Billing Consolidation](./console-billing-usage-consolidation.md).
 
 ---
 

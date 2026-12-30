@@ -49,6 +49,13 @@ const (
 	StepResolved          = "resolved"
 	StepOverridden        = "overridden"
 	StepManualAction      = "manual_action"
+	// Alert-workflow steps (triage trail).
+	StepAcknowledged  = "acknowledged"
+	StepAssigned      = "assigned"
+	StepSilenced      = "silenced"
+	StepUnsilenced    = "unsilenced"
+	StepEscalated     = "escalated"
+	StepFalsePositive = "false_positive"
 )
 
 // Recovery actions (AD14).
@@ -89,6 +96,28 @@ type Incident struct {
 	ResolvedAt *time.Time
 	// AutoRecovered is whether an automatic recovery action succeeded.
 	AutoRecovered bool `gorm:"not null;default:false"`
+	// Owner is the operator currently assigned to the alert; empty when
+	// unassigned.
+	Owner string `gorm:"size:128;not null;default:''"`
+	// AcknowledgedAt and AcknowledgedBy record the first operator
+	// acknowledgement of the alert.
+	AcknowledgedAt *time.Time
+	AcknowledgedBy string `gorm:"size:128;not null;default:''"`
+	// SilencedUntil and the matching fields record a temporary mute of
+	// escalation notifications; nil/empty when not silenced.
+	SilencedUntil *time.Time
+	SilencedBy    string `gorm:"size:128;not null;default:''"`
+	SilenceReason string `gorm:"size:512;not null;default:''"`
+	// FalsePositive marks the alert as an invalid signal and closes it.
+	FalsePositive   bool   `gorm:"not null;default:false"`
+	FalsePositiveBy string `gorm:"size:128;not null;default:''"`
+	FalsePositiveAt *time.Time
+	// EscalationLevel counts manual escalation steps; the last escalation
+	// keeps its actor and reason.
+	EscalationLevel  int `gorm:"not null;default:0"`
+	EscalatedAt      *time.Time
+	EscalatedBy      string `gorm:"size:128;not null;default:''"`
+	EscalationReason string `gorm:"size:512;not null;default:''"`
 	// CreatedAt is the creation time (UTC).
 	CreatedAt time.Time
 	// UpdatedAt is the last status change.

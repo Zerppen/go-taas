@@ -7,10 +7,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useApi } from '../surface';
 import { useOrg } from '../org';
-import { formatPercent, formatRate, formatTime, type PageMeta } from '../api';
-import { Dialog, ErrorBanner, Pagination, RowActionsMenu, Toast, usePolling } from '../components';
+import { formatPercent, formatRate, formatTime, isPermissionDenied, type PageMeta } from '../api';
+import { Dialog, ErrorBanner, Pagination, PermissionDenied, RowActionsMenu, Toast, usePolling } from '../components';
+import { SavedViews } from '../components/SavedViews';
 import { navigate } from '../router';
 import { useI18n } from '../i18n';
+import { offsetFromParam, useDebouncedValue, useUrlState } from '../url-state';
 
 interface LoadTestSummary {
   loadTestId: string;
@@ -227,18 +229,32 @@ export default function LoadTestsPage() {
   const api = useApi();
   const { orgId } = useOrg();
   const { t, tEnum } = useI18n();
+  const url = useUrlState();
+  const statusFilter = url.get('status');
+  const search = url.get('search');
+  const offset = offsetFromParam(url.get('page.offset'), PAGE_SIZE);
+  const [searchInput, setSearchInput] = useState(search);
+  const debouncedSearch = useDebouncedValue(searchInput, 300);
   const [runs, setRuns] = useState<LoadTestSummary[]>([]);
   const [total, setTotal] = useState(0);
-  const [offset, setOffset] = useState(0);
-  const [statusFilter, setStatusFilter] = useState('');
-  const [search, setSearch] = useState('');
   const [services, setServices] = useState<ServiceSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [stale, setStale] = useState(false);
+  const [permissionDenied, setPermissionDenied] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<number | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
+
+  useEffect(() => {
+    setSearchInput(search);
+  }, [search]);
+  useEffect(() => {
+    if (debouncedSearch !== search) {
+      url.update({ search: debouncedSearch || null, 'page.offset': null });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedSearch, search]);
 
   const load = useCallback(
     async (showLoading: boolean) => {
@@ -260,8 +276,11 @@ export default function LoadTestsPage() {
         setLastUpdated(Math.floor(Date.now() / 1000));
         setStale(false);
       } catch (e) {
-        setError(e instanceof Error ? e.message : t('loadtests.loadFailed'));
-        if (runs.length > 0) setStale(true);
+        if (isPermissionDenied(e)) setPermissionDenied(true);
+        else {
+          setError(e instanceof Error ? e.message : t('loadtests.loadFailed'));
+          if (runs.length > 0) setStale(true);
+        }
       } finally {
         setLoading(false);
       }
@@ -324,6 +343,10 @@ export default function LoadTestsPage() {
       setError(e instanceof Error ? e.message : t('loadtests.deleteFailed'));
     }
   };
+
+  if (permissionDenied) {
+    return <PermissionDenied title={t('loadtests.title')} testId="load-tests-page" />;
+  }
 
   return (
     <div className="page" data-testid="load-tests-page">
@@ -429,8 +452,7 @@ export default function LoadTestsPage() {
           <select
             value={statusFilter}
             onChange={(e) => {
-              setOffset(0);
-              setStatusFilter(e.target.value);
+              url.update({ status: e.target.value || null, 'page.offset': null });
             }}
             data-testid="load-test-status-filter"
           >
@@ -443,13 +465,11 @@ export default function LoadTestsPage() {
           </select>
           <input
             placeholder={t('common.searchByServiceName')}
-            value={search}
-            onChange={(e) => {
-              setOffset(0);
-              setSearch(e.target.value);
-            }}
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
             data-testid="load-test-search"
           />
+          <SavedViews storageKey="load-tests" testId="load-tests-saved-views" />
         </div>
 
         {loading ? (
@@ -526,7 +546,7 @@ export default function LoadTestsPage() {
                 ))}
               </tbody>
             </table>
-            <Pagination offset={offset} limit={PAGE_SIZE} total={total} onPageChange={setOffset} />
+            <Pagination offset={offset} limit={PAGE_SIZE} total={total} onPageChange={url.setOffset} />
           </>
         )}
       </div>

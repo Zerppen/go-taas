@@ -1,5 +1,8 @@
 # Platform Display Preferences and Console Polish — Architecture and Detailed Design
 
+> **2026-12 update:** the platform settings row also carries `default_billing_mode` for new organizations. It is saved by its own `Get/UpdatePlatformBillingSettings` call (`/api/v1/admin/platform-billing-settings`) and its own Platform console page, so gateway, display and billing saves cannot blank one another. See [Console Usage/Billing Consolidation](../design/console-billing-usage-consolidation.md).
+
+
 | Attribute | Content |
 | --- | --- |
 | Feature point | One system time zone, default language and currency for the whole installation; the model-download flow lives on the model catalog instead of its own page; external models are not deployable; the multi-machine layout and per-role engine parameters; the console's autoscaling labels |

@@ -16,12 +16,13 @@ import {
   type ListReportsResponse,
   type ListScheduleRunsResponse,
   type ListSchedulesResponse,
+  type OrganizationSummary,
   type Report,
   type ReportSchedule,
 } from '../api';
 import { useOrg } from '../org';
 import { useI18n } from '../i18n';
-import { Dialog, ErrorBanner, Pagination, RowActionsMenu, StateBadge, Toast, usePolling } from '../components';
+import { Dialog, ErrorBanner, PageHeader, Pagination, RowActionsMenu, StateBadge, Toast, usePolling } from '../components';
 
 const PAGE_SIZE = 20;
 const RANGE_PRESETS = [
@@ -82,9 +83,19 @@ function downloadCSV(csv: string, filename: string) {
   URL.revokeObjectURL(url);
 }
 
+// normalizeReportEnum strips a proto enum prefix so both the canonical
+// lowercase wire value (model) and the enum name (REPORT_DIMENSION_MODEL)
+// map to the same lookup key.
+function normalizeReportEnum(value: string, prefix: string): string {
+  const upper = value.toUpperCase();
+  const full = `${prefix}_`;
+  const bare = upper.startsWith(full) ? value.slice(full.length) : value;
+  return bare.toLowerCase();
+}
+
 // dimensionLabel maps a wire dimension to a display label.
 function dimensionLabel(d: string, t: (k: string) => string): string {
-  switch (d) {
+  switch (normalizeReportEnum(d, 'REPORT_DIMENSION')) {
     case 'organization':
       return t('reports.dimOrganization');
     case 'api_key':
@@ -93,6 +104,46 @@ function dimensionLabel(d: string, t: (k: string) => string): string {
       return t('reports.dimModel');
     default:
       return d;
+  }
+}
+
+// granularityLabel maps a wire granularity to a display label.
+function granularityLabel(g: string, t: (k: string) => string): string {
+  switch (normalizeReportEnum(g, 'REPORT_GRANULARITY')) {
+    case 'daily':
+      return t('reports.granDaily');
+    case 'hourly':
+      return t('reports.granHourly');
+    default:
+      return g;
+  }
+}
+
+// frequencyLabel maps a schedule frequency to a display label.
+function frequencyLabel(f: string, t: (k: string) => string): string {
+  switch (normalizeReportEnum(f, 'REPORT_FREQUENCY')) {
+    case 'daily':
+      return t('reports.freqDaily');
+    case 'weekly':
+      return t('reports.freqWeekly');
+    case 'monthly':
+      return t('reports.freqMonthly');
+    default:
+      return f;
+  }
+}
+
+// relativeRangeLabel maps a schedule relative range to a display label.
+function relativeRangeLabel(range: string, t: (k: string) => string): string {
+  switch (normalizeReportEnum(range, 'RELATIVE_RANGE')) {
+    case 'last_7_days':
+      return t('reports.relLast7Days');
+    case 'last_30_days':
+      return t('reports.relLast30Days');
+    case 'last_month':
+      return t('reports.relLastMonth');
+    default:
+      return range;
   }
 }
 
@@ -109,6 +160,26 @@ export default function BillingReportsPage() {
   const { t } = useI18n();
   const [tab, setTab] = useState<'reports' | 'schedules'>('reports');
   const [notice, setNotice] = useState('');
+  // Full organization directory for the report/schedule org pickers.
+  const [organizations, setOrganizations] = useState<OrganizationSummary[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .get<{ organizations?: OrganizationSummary[] }>(
+        '/api/v1/admin/tenancy/organizations?page.limit=100',
+        orgId,
+      )
+      .then((data) => {
+        if (active) setOrganizations(data.organizations || []);
+      })
+      .catch(() => {
+        // The current organization remains selectable when the directory fails.
+      });
+    return () => {
+      active = false;
+    };
+  }, [orgId]);
 
   // Reports state.
   const [reports, setReports] = useState<Report[]>([]);
@@ -117,6 +188,9 @@ export default function BillingReportsPage() {
   const [reportsLoading, setReportsLoading] = useState(true);
   const [reportsError, setReportsError] = useState('');
   const [lastUpdated, setLastUpdated] = useState<number | null>(null);
+  const [detailReport, setDetailReport] = useState<Report | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState('');
 
   // Report builder state.
   const [builderOpen, setBuilderOpen] = useState(true);
@@ -147,6 +221,7 @@ export default function BillingReportsPage() {
   const [scheduleFrequency, setScheduleFrequency] = useState('weekly');
   const [scheduleTimezone, setScheduleTimezone] = useState('UTC');
   const [creatingSchedule, setCreatingSchedule] = useState(false);
+  const [editingScheduleId, setEditingScheduleId] = useState<string | null>(null);
 
   // Runs drawer state.
   const [runsSchedule, setRunsSchedule] = useState<ReportSchedule | null>(null);
@@ -268,7 +343,26 @@ export default function BillingReportsPage() {
     }
   };
 
-  const createSchedule = async () => {
+  // openReport shows the row's data immediately, then refreshes it from
+  // GetReport so the detail drawer reflects the latest status and row count.
+  const openReport = async (report: Report) => {
+    setDetailReport(report);
+    setDetailError('');
+    setDetailLoading(true);
+    try {
+      const data = await api.get<GetReportResponse>(
+        `/api/v1/admin/billing/reports/${report.reportId}`,
+        orgId,
+      );
+      setDetailReport(data.report);
+    } catch (e) {
+      setDetailError(e instanceof Error ? e.message : t('reports.detailLoadFailed'));
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const submitSchedule = async () => {
     if (!scheduleName.trim()) {
       setSchedulesError(t('reports.nameRequired'));
       return;
@@ -286,15 +380,37 @@ export default function BillingReportsPage() {
         timezone: scheduleTimezone,
       };
       if (scheduleOrg) body.organizationId = scheduleOrg;
-      await api.post<CreateScheduleResponse>('/api/v1/admin/billing/reports/schedules', orgId, body);
+      if (editingScheduleId) {
+        // FR3.3: only name, frequency and relative range are mutable.
+        await api.patch(`/api/v1/admin/billing/reports/schedules/${editingScheduleId}`, orgId, {
+          name,
+          frequency: body.frequency,
+          relativeRange: body.relativeRange,
+        });
+        setNotice(t('reports.scheduleUpdateSuccess', { name }));
+        setEditingScheduleId(null);
+      } else {
+        await api.post<CreateScheduleResponse>('/api/v1/admin/billing/reports/schedules', orgId, body);
+        setNotice(t('reports.scheduleCreateSuccess', { name }));
+      }
       setScheduleName('');
-      setNotice(t('reports.scheduleCreateSuccess', { name }));
       void loadSchedules(0);
     } catch (e) {
-      setSchedulesError(e instanceof Error ? e.message : t('reports.scheduleCreateFailed'));
+      setSchedulesError(
+        e instanceof Error
+          ? e.message
+          : t(editingScheduleId ? 'reports.scheduleUpdateFailed' : 'reports.scheduleCreateFailed'),
+      );
     } finally {
       setCreatingSchedule(false);
     }
+  };
+
+  const cancelScheduleEdit = () => {
+    setEditingScheduleId(null);
+    setScheduleName('');
+    setScheduleRelativeRange('last_7_days');
+    setScheduleFrequency('weekly');
   };
 
   const openRuns = async (schedule: ReportSchedule) => {
@@ -332,26 +448,38 @@ export default function BillingReportsPage() {
   };
 
   const editSchedule = (schedule: ReportSchedule) => {
+    // The API serializes proto enums by name (REPORT_DIMENSION_MODEL); the
+    // builder's radios hold the canonical short values.
     setScheduleName(schedule.name);
-    setScheduleDimension(schedule.dimension);
-    setScheduleRelativeRange(schedule.relativeRange);
-    setScheduleGranularity(schedule.granularity);
-    setScheduleFrequency(schedule.frequency);
+    setScheduleDimension(normalizeReportEnum(schedule.dimension, 'REPORT_DIMENSION'));
+    setScheduleRelativeRange(normalizeReportEnum(schedule.relativeRange, 'RELATIVE_RANGE'));
+    setScheduleGranularity(normalizeReportEnum(schedule.granularity, 'REPORT_GRANULARITY'));
+    setScheduleFrequency(normalizeReportEnum(schedule.frequency, 'REPORT_FREQUENCY'));
     setScheduleTimezone(schedule.timezone);
+    setEditingScheduleId(schedule.scheduleId);
     setTab('schedules');
   };
 
+  // Current-org option is retained even when the directory omitted it.
+  const organizationOptions = organizations.map((org) => ({
+    id: org.organizationId,
+    label: org.displayName ? `${org.displayName} — ${org.organizationId}` : org.organizationId,
+  }));
+  if (orgId && !organizationOptions.some((org) => org.id === orgId)) {
+    organizationOptions.unshift({ id: orgId, label: orgId });
+  }
+
   return (
     <div className="page" data-testid="billing-reports-page">
-      <div className="page-header">
-        <div>
-          <h1>{t('reports.title')}</h1>
-          <div className="subtitle">{t('reports.subtitle')}</div>
-        </div>
-        <button className="primary" data-testid="new-report" onClick={() => setBuilderOpen(true)}>
-          {t('reports.newReport')}
-        </button>
-      </div>
+      <PageHeader
+        title={t('reports.title')}
+        subtitle={t('reports.subtitle')}
+        actions={(
+          <button className="primary" data-testid="new-report" onClick={() => setBuilderOpen(true)}>
+            {t('reports.newReport')}
+          </button>
+        )}
+      />
 
       <Toast message={notice} onDismiss={() => setNotice('')} testId="reports-toast" />
 
@@ -376,7 +504,9 @@ export default function BillingReportsPage() {
         <>
           {builderOpen && (
             <div className="panel" data-testid="report-builder">
-              <h3>{t('reports.builderTitle')}</h3>
+              <div className="panel-header">
+                <h2>{t('reports.builderTitle')}</h2>
+              </div>
               <div className="form-row">
                 <label>{t('reports.fieldName')}</label>
                 <input
@@ -388,7 +518,7 @@ export default function BillingReportsPage() {
               </div>
               <div className="form-row">
                 <label>{t('reports.fieldDimension')}</label>
-                <div>
+                <div className="radio-group">
                   {DIMENSIONS.map((d) => (
                     <label key={d.id} className="radio">
                       <input
@@ -411,12 +541,16 @@ export default function BillingReportsPage() {
                   onChange={(e) => setReportOrg(e.target.value)}
                 >
                   <option value="">{t('reports.allOrganizations')}</option>
-                  {orgId && <option value={orgId}>{orgId}</option>}
+                  {organizationOptions.map((org) => (
+                    <option key={org.id} value={org.id}>
+                      {org.label}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div className="form-row">
                 <label>{t('reports.fieldRange')}</label>
-                <div>
+                <div className="radio-group">
                   {RANGE_PRESETS.map((p) => (
                     <label key={p.id} className="radio">
                       <input
@@ -431,7 +565,7 @@ export default function BillingReportsPage() {
                   ))}
                 </div>
                 {reportPreset === 'custom' && (
-                  <div>
+                  <div className="toolbar">
                     <input
                       type="datetime-local"
                       data-testid="report-custom-since"
@@ -449,7 +583,7 @@ export default function BillingReportsPage() {
               </div>
               <div className="form-row">
                 <label>{t('reports.fieldGranularity')}</label>
-                <div>
+                <div className="radio-group">
                   {GRANULARITIES.map((g) => (
                     <label key={g.id} className="radio">
                       <input
@@ -478,7 +612,7 @@ export default function BillingReportsPage() {
                   ))}
                 </select>
               </div>
-              <div>
+              <div className="toolbar" style={{ marginTop: 16 }}>
                 <button
                   className="primary"
                   data-testid="generate-report"
@@ -534,7 +668,7 @@ export default function BillingReportsPage() {
                       <td>{r.name}</td>
                       <td>{dimensionLabel(r.dimension, t)}</td>
                       <td>{rangeLabel(r)}</td>
-                      <td>{r.granularity}</td>
+                      <td>{granularityLabel(r.granularity, t)}</td>
                       <td data-testid={`report-status-${r.reportId}`}>
                         <StateBadge state={r.status} />
                         {generatingId === r.reportId && (
@@ -551,6 +685,11 @@ export default function BillingReportsPage() {
                           label={t('common.actionsFor', { name: r.name || r.reportId })}
                           testId={`report-actions-${r.reportId}`}
                           actions={[
+                            {
+                              key: `report-view-${r.reportId}`,
+                              label: t('reports.view'),
+                              onClick: () => void openReport(r),
+                            },
                             {
                               key: `report-download-${r.reportId}`,
                               label: t('reports.download'),
@@ -583,7 +722,16 @@ export default function BillingReportsPage() {
       {tab === 'schedules' && (
         <>
           <div className="panel" data-testid="schedule-builder">
-            <h3>{t('reports.scheduleBuilderTitle')}</h3>
+            <div className="panel-header">
+              <h2>
+                {t(editingScheduleId ? 'reports.editScheduleTitle' : 'reports.scheduleBuilderTitle')}
+              </h2>
+            </div>
+            {editingScheduleId && (
+              <div className="muted small" data-testid="schedule-edit-hint">
+                {t('reports.editScheduleHint')}
+              </div>
+            )}
             <div className="form-row">
               <label>{t('reports.fieldName')}</label>
               <input
@@ -595,7 +743,7 @@ export default function BillingReportsPage() {
             </div>
             <div className="form-row">
               <label>{t('reports.fieldDimension')}</label>
-              <div>
+              <div className="radio-group">
                 {DIMENSIONS.map((d) => (
                   <label key={d.id} className="radio">
                     <input
@@ -603,6 +751,7 @@ export default function BillingReportsPage() {
                       name="schedule-dimension"
                       data-testid={`schedule-dimension-${d.id}`}
                       checked={scheduleDimension === d.id}
+                      disabled={editingScheduleId !== null}
                       onChange={() => setScheduleDimension(d.id)}
                     />
                     {t(d.labelKey)}
@@ -615,10 +764,15 @@ export default function BillingReportsPage() {
               <select
                 data-testid="schedule-org"
                 value={scheduleOrg}
+                disabled={editingScheduleId !== null}
                 onChange={(e) => setScheduleOrg(e.target.value)}
               >
                 <option value="">{t('reports.allOrganizations')}</option>
-                {orgId && <option value={orgId}>{orgId}</option>}
+                {organizationOptions.map((org) => (
+                  <option key={org.id} value={org.id}>
+                    {org.label}
+                  </option>
+                ))}
               </select>
             </div>
             <div className="form-row">
@@ -637,7 +791,7 @@ export default function BillingReportsPage() {
             </div>
             <div className="form-row">
               <label>{t('reports.fieldGranularity')}</label>
-              <div>
+              <div className="radio-group">
                 {GRANULARITIES.map((g) => (
                   <label key={g.id} className="radio">
                     <input
@@ -645,6 +799,7 @@ export default function BillingReportsPage() {
                       name="schedule-granularity"
                       data-testid={`schedule-granularity-${g.id}`}
                       checked={scheduleGranularity === g.id}
+                      disabled={editingScheduleId !== null}
                       onChange={() => setScheduleGranularity(g.id)}
                     />
                     {t(g.labelKey)}
@@ -654,7 +809,7 @@ export default function BillingReportsPage() {
             </div>
             <div className="form-row">
               <label>{t('reports.fieldFrequency')}</label>
-              <div>
+              <div className="radio-group">
                 {FREQUENCIES.map((f) => (
                   <label key={f.id} className="radio">
                     <input
@@ -674,6 +829,7 @@ export default function BillingReportsPage() {
               <select
                 data-testid="schedule-timezone"
                 value={scheduleTimezone}
+                disabled={editingScheduleId !== null}
                 onChange={(e) => setScheduleTimezone(e.target.value)}
               >
                 {TIMEZONES.map((tz) => (
@@ -683,15 +839,27 @@ export default function BillingReportsPage() {
                 ))}
               </select>
             </div>
-            <div>
+            <div className="toolbar" style={{ marginTop: 16 }}>
               <button
                 className="primary"
                 data-testid="create-schedule"
                 disabled={creatingSchedule}
-                onClick={() => void createSchedule()}
+                onClick={() => void submitSchedule()}
               >
-                {creatingSchedule ? t('reports.creatingSchedule') : t('reports.createSchedule')}
+                {creatingSchedule
+                  ? t(editingScheduleId ? 'reports.savingSchedule' : 'reports.creatingSchedule')
+                  : t(editingScheduleId ? 'reports.saveSchedule' : 'reports.createSchedule')}
               </button>
+              {editingScheduleId && (
+                <button
+                  className="secondary"
+                  data-testid="cancel-schedule-edit"
+                  disabled={creatingSchedule}
+                  onClick={cancelScheduleEdit}
+                >
+                  {t('reports.cancel')}
+                </button>
+              )}
             </div>
           </div>
 
@@ -723,8 +891,8 @@ export default function BillingReportsPage() {
                     <tr key={sc.scheduleId} data-testid={`schedule-row-${sc.scheduleId}`}>
                       <td>{sc.name}</td>
                       <td>{dimensionLabel(sc.dimension, t)}</td>
-                      <td>{t(`reports.rel${sc.relativeRange.replace(/_/g, '')}`)}</td>
-                      <td>{sc.frequency}</td>
+                      <td>{relativeRangeLabel(sc.relativeRange, t)}</td>
+                      <td>{frequencyLabel(sc.frequency, t)}</td>
                       <td>
                         <StateBadge state={sc.status} />
                       </td>
@@ -780,6 +948,85 @@ export default function BillingReportsPage() {
             </button>
             <button className="danger" data-testid="confirm-delete-schedule" disabled={deleting} onClick={() => void confirmDelete()}>
               {deleting ? t('common.deleting') : t('common.delete')}
+            </button>
+          </div>
+        </Dialog>
+      )}
+
+      {detailReport && (
+        <Dialog
+          title={t('reports.detailTitle')}
+          onClose={() => setDetailReport(null)}
+          testId="report-detail-dialog"
+        >
+          {detailError && <ErrorBanner message={detailError} />}
+          {detailLoading && <div className="muted small" data-testid="report-detail-loading">{t('common.loading')}</div>}
+          <div className="detail-grid" data-testid="report-detail">
+            <div className="detail-item">
+              <div className="muted">{t('reports.colName')}</div>
+              <div data-testid="report-detail-name">{detailReport.name}</div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.detailId')}</div>
+              <div data-testid="report-detail-id">{detailReport.reportId}</div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.colDimension')}</div>
+              <div data-testid="report-detail-dimension">
+                {dimensionLabel(detailReport.dimension, t)}
+              </div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.colRange')}</div>
+              <div data-testid="report-detail-range">{rangeLabel(detailReport)}</div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.colGranularity')}</div>
+              <div data-testid="report-detail-granularity">
+                {granularityLabel(detailReport.granularity, t)}
+              </div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.fieldTimezone')}</div>
+              <div data-testid="report-detail-timezone">{detailReport.timezone || 'UTC'}</div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.colStatus')}</div>
+              <div data-testid="report-detail-status">
+                <StateBadge state={detailReport.status} />
+              </div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.colRows')}</div>
+              <div data-testid="report-detail-rows">{detailReport.rowCount}</div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.detailDataThrough')}</div>
+              <div data-testid="report-detail-data-through">
+                {detailReport.dataThrough ? formatTime(detailReport.dataThrough) : '—'}
+              </div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.colCreated')}</div>
+              <div data-testid="report-detail-created">{formatTime(detailReport.createdAt)}</div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.detailSchedule')}</div>
+              <div data-testid="report-detail-schedule">{detailReport.scheduleId || '—'}</div>
+            </div>
+          </div>
+          <div className="dialog-actions">
+            <button className="secondary" data-testid="report-detail-close" onClick={() => setDetailReport(null)}>
+              {t('common.close')}
+            </button>
+            <button
+              className="primary"
+              data-testid="report-detail-download"
+              disabled={detailReport.status !== 'ready'}
+              title={detailReport.status !== 'ready' ? t('reports.downloadNotReady') : undefined}
+              onClick={() => void download(detailReport.reportId, detailReport.name)}
+            >
+              {t('reports.download')}
             </button>
           </div>
         </Dialog>

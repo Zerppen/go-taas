@@ -27,6 +27,34 @@ type Filter struct {
 	Limit     int
 }
 
+// QueryScope narrows recommendation reads to one analysis level. An
+// empty Kind preserves the legacy fleet/org query used by older callers.
+type QueryScope struct {
+	Kind        string // "" (fleet) | organization | project | user
+	OrgID       string
+	ProjectID   string
+	OwnerUserID string
+}
+
+// apply adds the level predicate. The organization view keeps the
+// organization-level, key-level and service-level rows; project and user
+// views keep their own level plus the key-level rows attributed to them.
+func (s QueryScope) apply(query *gorm.DB) *gorm.DB {
+	switch s.Kind {
+	case ScopeOrganization:
+		return query.Where("rec.organization_id = ?", s.OrgID).
+			Where("(rec.scope IN ? OR rec.scope = '')", []string{ScopeOrganization, ScopeKey, ScopeService})
+	case ScopeProject:
+		return query.Where("rec.organization_id = ? AND rec.project_id = ?", s.OrgID, s.ProjectID).
+			Where("rec.scope IN ?", []string{ScopeProject, ScopeKey})
+	case ScopeUser:
+		return query.Where("rec.organization_id = ? AND rec.owner_user_id = ?", s.OrgID, s.OwnerUserID).
+			Where("rec.scope IN ?", []string{ScopeUser, ScopeKey})
+	default:
+		return query
+	}
+}
+
 // OverviewRow is the summary aggregate (FR2.2 / FR4.1).
 type OverviewRow struct {
 	TotalSaving    float64
@@ -37,6 +65,8 @@ type OverviewRow struct {
 	TopOrgID       string
 	TopOrgName     string
 	TopOrgSaving   float64
+	CustomerSaving float64
+	PlatformSaving float64
 }
 
 // Repository persists the recommendations, dismissals and runs. All
@@ -98,6 +128,9 @@ type listJoinRow struct {
 	TargetID               string     `gorm:"column:target_id"`
 	TargetDisplay          string     `gorm:"column:target_display"`
 	OrganizationID         string     `gorm:"column:organization_id"`
+	ProjectID              string     `gorm:"column:project_id"`
+	OwnerUserID            string     `gorm:"column:owner_user_id"`
+	Scope                  string     `gorm:"column:scope"`
 	ModelID                string     `gorm:"column:model_id"`
 	APIKeyID               string     `gorm:"column:api_key_id"`
 	ServiceID              string     `gorm:"column:service_id"`
@@ -109,6 +142,9 @@ type listJoinRow struct {
 	Alternatives           []byte     `gorm:"column:alternatives"`
 	ActingPageAdmin        []byte     `gorm:"column:acting_page_admin"`
 	ActingPageUser         []byte     `gorm:"column:acting_page_user"`
+	Assumptions            []byte     `gorm:"column:assumptions"`
+	SavingsBasis           string     `gorm:"column:savings_basis"`
+	Beneficiary            string     `gorm:"column:beneficiary"`
 	FirstSeenAt            time.Time  `gorm:"column:first_seen_at"`
 	LastComputedAt         time.Time  `gorm:"column:last_computed_at"`
 	DismissalID            *string    `gorm:"column:dismissal_id"`
@@ -131,6 +167,9 @@ func (j *listJoinRow) toListRow(surface string) ListRow {
 		TargetID:               j.TargetID,
 		TargetDisplay:          j.TargetDisplay,
 		OrganizationID:         j.OrganizationID,
+		ProjectID:              j.ProjectID,
+		OwnerUserID:            j.OwnerUserID,
+		Scope:                  j.Scope,
 		ModelID:                j.ModelID,
 		APIKeyID:               j.APIKeyID,
 		ServiceID:              j.ServiceID,
@@ -142,6 +181,9 @@ func (j *listJoinRow) toListRow(surface string) ListRow {
 		Alternatives:           j.Alternatives,
 		ActingPageAdmin:        j.ActingPageAdmin,
 		ActingPageUser:         j.ActingPageUser,
+		Assumptions:            j.Assumptions,
+		SavingsBasis:           j.SavingsBasis,
+		Beneficiary:            j.Beneficiary,
 		FirstSeenAt:            j.FirstSeenAt,
 		LastComputedAt:         j.LastComputedAt,
 	}}
@@ -175,19 +217,32 @@ func derefTime(p *time.Time) time.Time {
 	return *p
 }
 
-// List returns the filtered, ranked page (FR2.1). The status is
-// derived per surface via a LEFT JOIN on the dismissals table (AD11);
-// org-scoped queries exclude R3 (AD8).
+// List returns the filtered, ranked page for the legacy fleet/org
+// contract used by older callers: orgScope empty is fleet-wide, a
+// non-empty orgScope is the tenant list with R3 excluded (AD8).
 func (r *Repository) List(ctx context.Context, filter Filter, surface, orgScope string) ([]ListRow, int64, error) {
+	if orgScope != "" {
+		return r.listRows(ctx, filter, surface, QueryScope{}, true, orgScope)
+	}
+	return r.listRows(ctx, filter, surface, QueryScope{}, false, "")
+}
+
+// ListScoped returns the filtered, ranked page for one explicit level.
+func (r *Repository) ListScoped(ctx context.Context, filter Filter, surface string, scope QueryScope) ([]ListRow, int64, error) {
+	return r.listRows(ctx, filter, surface, scope, false, "")
+}
+
+func (r *Repository) listRows(ctx context.Context, filter Filter, surface string, scope QueryScope, legacyOrgExcludeR3 bool, legacyOrg string) ([]ListRow, int64, error) {
 	query := r.db(ctx).
 		Table("optimization_recommendations rec").
 		Select("rec.*, d.reason AS dismissal_reason, d.note AS dismissal_note, d.dismissed_by AS dismissal_by, d.dismissed_at AS dismissal_at, d.id AS dismissal_id").
 		Joins("LEFT JOIN optimization_dismissals d ON d.fingerprint = rec.fingerprint AND d.surface = ?", surface)
 
-	if orgScope != "" {
-		query = query.Where("rec.organization_id = ?", orgScope).
+	if legacyOrgExcludeR3 {
+		query = query.Where("rec.organization_id = ?", legacyOrg).
 			Where("rec.rule != ?", RuleIdleService)
 	}
+	query = scope.apply(query)
 	if filter.OrgID != "" {
 		query = query.Where("rec.organization_id = ?", filter.OrgID)
 	}
@@ -241,12 +296,25 @@ func (r *Repository) List(ctx context.Context, filter Filter, surface, orgScope 
 // orgScope limits the aggregate to one organization (the user
 // surface); empty means the whole fleet.
 func (r *Repository) Overview(ctx context.Context, surface, orgScope string) (*OverviewRow, error) {
+	if orgScope != "" {
+		return r.overviewFor(ctx, surface, QueryScope{}, true, orgScope, false)
+	}
+	return r.overviewFor(ctx, surface, QueryScope{}, false, "", true)
+}
+
+// OverviewScoped computes the summary aggregate for one explicit level.
+func (r *Repository) OverviewScoped(ctx context.Context, surface string, scope QueryScope) (*OverviewRow, error) {
+	return r.overviewFor(ctx, surface, scope, false, "", false)
+}
+
+func (r *Repository) overviewFor(ctx context.Context, surface string, scope QueryScope, legacyOrgExcludeR3 bool, legacyOrg string, includeTop bool) (*OverviewRow, error) {
 	base := r.db(ctx).
 		Table("optimization_recommendations rec").
 		Joins("LEFT JOIN optimization_dismissals d ON d.fingerprint = rec.fingerprint AND d.surface = ?", surface)
-	if orgScope != "" {
-		base = base.Where("rec.organization_id = ? AND rec.rule != ?", orgScope, RuleIdleService)
+	if legacyOrgExcludeR3 {
+		base = base.Where("rec.organization_id = ? AND rec.rule != ?", legacyOrg, RuleIdleService)
 	}
+	base = scope.apply(base)
 
 	// Active aggregates: SUM(saving), COUNT, per-rule counts.
 	var active struct {
@@ -277,6 +345,24 @@ func (r *Repository) Overview(ctx context.Context, surface, orgScope string) (*O
 		countByRule[rc.Rule] = rc.Count
 	}
 
+	// Split active savings by beneficiary so platform infrastructure
+	// savings are never presented as customer bill savings. Two
+	// conditional sums avoid grouping on a raw column under
+	// PostgreSQL's strict GROUP BY rules; a missing/unknown
+	// beneficiary always falls back to the customer side.
+	var savingsByBeneficiary struct {
+		Customer float64
+		Platform float64
+	}
+	if err := base.Session(&gorm.Session{}).
+		Where("d.id IS NULL").
+		Select("COALESCE(SUM(CASE WHEN rec.beneficiary = ? THEN 0 ELSE rec.estimated_monthly_saving END), 0) AS customer, COALESCE(SUM(CASE WHEN rec.beneficiary = ? THEN rec.estimated_monthly_saving ELSE 0 END), 0) AS platform", BeneficiaryPlatform, BeneficiaryPlatform).
+		Scan(&savingsByBeneficiary).Error; err != nil {
+		return nil, err
+	}
+	customerSaving := savingsByBeneficiary.Customer
+	platformSaving := savingsByBeneficiary.Platform
+
 	var dismissed int64
 	if err := base.Session(&gorm.Session{}).
 		Where("d.id IS NOT NULL").
@@ -305,10 +391,12 @@ func (r *Repository) Overview(ctx context.Context, surface, orgScope string) (*O
 		CountByRule:    countByRule,
 		DismissedCount: dismissed,
 		LastRefreshAt:  lastRefresh,
+		CustomerSaving: customerSaving,
+		PlatformSaving: platformSaving,
 	}
 
-	// Top org by summed active saving (admin overview only).
-	if orgScope == "" {
+	// Top org by summed active saving (legacy fleet overview only).
+	if includeTop {
 		var top struct {
 			OrganizationID string
 			Total          float64
@@ -409,6 +497,14 @@ func (r *Repository) UpsertSnapshot(ctx context.Context, entries []ComputedRecom
 				}
 				alternatives = string(b)
 			}
+			assumptions := "[]"
+			if len(entry.Assumptions) > 0 {
+				b, err := json.Marshal(entry.Assumptions)
+				if err != nil {
+					return err
+				}
+				assumptions = string(b)
+			}
 			adminLink, err := json.Marshal(entry.ActingPageAdmin)
 			if err != nil {
 				return err
@@ -428,6 +524,9 @@ func (r *Repository) UpsertSnapshot(ctx context.Context, entries []ComputedRecom
 					"target_id":                entry.TargetID,
 					"target_display":           entry.TargetDisplay,
 					"organization_id":          entry.OrganizationID,
+					"project_id":               entry.ProjectID,
+					"owner_user_id":            entry.OwnerUserID,
+					"scope":                    entry.Scope,
 					"model_id":                 entry.ModelID,
 					"api_key_id":               entry.APIKeyID,
 					"service_id":               entry.ServiceID,
@@ -439,7 +538,10 @@ func (r *Repository) UpsertSnapshot(ctx context.Context, entries []ComputedRecom
 					"alternatives":             datatypes.JSON(alternatives),
 					"acting_page_admin":        datatypes.JSON(adminLink),
 					"acting_page_user":         datatypes.JSON(userLink),
-					"last_computed_at":         started,
+					"assumptions":              datatypes.JSON(assumptions),
+					"savings_basis":            entry.SavingsBasis,
+					"beneficiary":              entry.Beneficiary,
+					"last_computed_at":         finished,
 					"updated_at":               started,
 				}
 				if err := tx.Model(&Recommendation{}).Where("id = ?", existing.ID).Updates(updates).Error; err != nil {
@@ -454,6 +556,9 @@ func (r *Repository) UpsertSnapshot(ctx context.Context, entries []ComputedRecom
 					TargetID:               entry.TargetID,
 					TargetDisplay:          entry.TargetDisplay,
 					OrganizationID:         entry.OrganizationID,
+					ProjectID:              entry.ProjectID,
+					OwnerUserID:            entry.OwnerUserID,
+					Scope:                  entry.Scope,
 					ModelID:                entry.ModelID,
 					APIKeyID:               entry.APIKeyID,
 					ServiceID:              entry.ServiceID,
@@ -465,8 +570,11 @@ func (r *Repository) UpsertSnapshot(ctx context.Context, entries []ComputedRecom
 					Alternatives:           datatypes.JSON(alternatives),
 					ActingPageAdmin:        datatypes.JSON(adminLink),
 					ActingPageUser:         datatypes.JSON(userLink),
+					Assumptions:            datatypes.JSON(assumptions),
+					SavingsBasis:           entry.SavingsBasis,
+					Beneficiary:            entry.Beneficiary,
 					FirstSeenAt:            started,
-					LastComputedAt:         started,
+					LastComputedAt:         finished,
 				}
 				if err := tx.Create(&row).Error; err != nil {
 					return err
@@ -474,8 +582,17 @@ func (r *Repository) UpsertSnapshot(ctx context.Context, entries []ComputedRecom
 			}
 		}
 		// Delete the vanished fingerprints (the swap's other half).
-		if err := tx.Where("fingerprint NOT IN ?", keep).Delete(&Recommendation{}).Error; err != nil {
-			return err
+		// An empty keep list means every previous row vanished; GORM
+		// turns NOT IN (empty) into a no-op, so clear the table
+		// explicitly in that case.
+		if len(keep) == 0 {
+			if err := tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&Recommendation{}).Error; err != nil {
+				return err
+			}
+		} else {
+			if err := tx.Where("fingerprint NOT IN ?", keep).Delete(&Recommendation{}).Error; err != nil {
+				return err
+			}
 		}
 		// The run row (the refresh log).
 		run := Run{

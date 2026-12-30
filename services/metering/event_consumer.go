@@ -17,18 +17,18 @@ import (
 // meteringEvent is the token-usage event published by the data-plane
 // gateway's Wasm plugin on metering.events (architecture Section 4.5.1).
 type meteringEvent struct {
-	RequestID      string     `json:"request_id"`
-	OrganizationID string     `json:"organization_id"`
-	APIKeyID       string     `json:"api_key_id"`
+	RequestID      string `json:"request_id"`
+	OrganizationID string `json:"organization_id"`
+	APIKeyID       string `json:"api_key_id"`
 	// OwnerUserID is the key's personal owner ("" for a shared key) —
 	// the metering attribution dimension.
 	OwnerUserID string `json:"owner_user_id"`
 	// ProjectID is the key's project ("" when unassigned).
-	ProjectID string `json:"project_id"`
-	ModelID        string     `json:"model_id"`
-	ServiceID      string     `json:"service_id"`
-	Usage          tokenUsage `json:"usage"`
-	CompletedAt    int64      `json:"completed_at"`
+	ProjectID   string     `json:"project_id"`
+	ModelID     string     `json:"model_id"`
+	ServiceID   string     `json:"service_id"`
+	Usage       tokenUsage `json:"usage"`
+	CompletedAt int64      `json:"completed_at"`
 	// LatencyMs is the request latency in milliseconds (feature #12).
 	LatencyMs int64 `json:"latency_ms"`
 	// Status is success / error / streaming (feature #12).

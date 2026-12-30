@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	billingv1 "github.com/go-taas/go-taas/proto/taas/billing/v1"
+	commonv1 "github.com/go-taas/go-taas/proto/taas/common/v1"
 
 	"github.com/go-taas/go-taas/pkg/authctx"
 	apierrors "github.com/go-taas/go-taas/pkg/errors"
@@ -88,6 +89,41 @@ func TestListOrganizationBalancesCoversEveryTenant(t *testing.T) {
 	// ordinary caller never sees the fleet's money.
 	_, err = svc.ListOrganizationBalances(context.Background(), &billingv1.ListOrganizationBalancesRequest{})
 	assert.Equal(t, apierrors.CodeForbidden, apierrors.CodeOf(err))
+}
+
+func TestListOrganizationBalancesSummaryIsFleetWide(t *testing.T) {
+	svc := newOrgBalanceTestService(t)
+	seedOrganization(t, svc, "org-c", "Gamma", "active")
+	ctx := billingPlatformAdminCtx()
+	accRepo, err := svc.accountRepo()
+	require.NoError(t, err)
+	_, _, err = accRepo.CreateAccount(ctx, &Account{
+		ID: "acc-a", OrganizationID: "org-a", Mode: AccountModePrepaid,
+		Currency: "CNY", CycleStartedAt: monthStartOf(time.Now().UTC()),
+	}, 10000)
+	require.NoError(t, err)
+	_, _, err = accRepo.CreateAccount(ctx, &Account{
+		ID: "acc-c", OrganizationID: "org-c", Mode: AccountModePostpaid,
+		Currency: "CNY", CycleStartedAt: monthStartOf(time.Now().UTC()),
+	}, 0)
+	require.NoError(t, err)
+
+	resp, err := svc.ListOrganizationBalances(ctx, &billingv1.ListOrganizationBalancesRequest{
+		Page: &commonv1.PageRequest{Limit: 1},
+	})
+	require.NoError(t, err)
+	require.Len(t, resp.GetBalances(), 1, "page still has one row")
+	assert.EqualValues(t, 2, resp.GetFundedCount(), "summary counts every funded org, not the page")
+	assert.EqualValues(t, 1, resp.GetNoAccountCount())
+	assert.EqualValues(t, 1, resp.GetPrepaidCount())
+	assert.EqualValues(t, 10000, resp.GetPrepaidTotalCents())
+
+	// Filtering the table must not change the headline summary.
+	filtered, err := svc.ListOrganizationBalances(ctx, &billingv1.ListOrganizationBalancesRequest{Mode: "prepaid"})
+	require.NoError(t, err)
+	require.Len(t, filtered.GetBalances(), 1)
+	assert.EqualValues(t, 2, filtered.GetFundedCount())
+	assert.EqualValues(t, 1, filtered.GetNoAccountCount())
 }
 
 // TestRechargeOrganizationCreatesTheAccount covers the funding flow: a

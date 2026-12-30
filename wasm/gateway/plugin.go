@@ -63,6 +63,9 @@ type pluginContext struct {
 	cfg *config
 	// vmID makes generated request ids unique per worker.
 	vmID uint32
+	// nodeTag fingerprints the Envoy node identity so generated ids stay
+	// distinct across gateway replicas as well as workers.
+	nodeTag string
 	// clock is the coarse second counter this worker ticks forward.
 	clock int64
 }
@@ -127,6 +130,10 @@ func (p *pluginContext) OnPluginStart(pluginConfigurationSize int) types.OnPlugi
 		return types.OnPluginStartStatusFailed
 	}
 	p.cfg = cfg
+	if raw, err := proxywasm.GetProperty([]string{"node", "id"}); err == nil && len(raw) > 0 {
+		sum := keyDigest(string(raw))
+		p.nodeTag = sum[:8]
+	}
 	// The tick drives the coarse clock (see time.go). It must be armed here,
 	// before the first request, or every TTL and token bucket would read a
 	// frozen clock.
@@ -162,10 +169,11 @@ func (h *httpContext) OnHttpRequestHeaders(_ int, endOfStream bool) types.Action
 	if idx := strings.IndexByte(h.path, '?'); idx >= 0 {
 		h.path = h.path[:idx]
 	}
-	h.requestID, _ = proxywasm.GetHttpRequestHeader(headerRequestID)
-	if h.requestID == "" {
-		h.requestID = h.generateRequestID()
-	}
+	// Never trust the inbound x-request-id: it is caller-controlled and used
+	// as an idempotency key for leases and vouchers. Generate a fresh
+	// platform id; the server may replace it with the admission identity it
+	// issued for this request.
+	h.requestID = h.generateRequestID()
 	// Propagate the id so the platform's request logs and the engine's
 	// logs can be joined to this voucher.
 	_ = proxywasm.ReplaceHttpRequestHeader(headerRequestID, h.requestID)
@@ -329,15 +337,23 @@ func (h *httpContext) applyVerdict(v *verdict) {
 		if message == "" {
 			message = "request not authorized"
 		}
-		h.rejectLocal(status, message, errType, errCode)
+		h.rejectLocal(status, message, errType, errCode, v.retryAfter)
 		return
 	}
 	h.verdict = v
+	if v.admissionID != "" {
+		// The platform issued a per-request identity for the admission it
+		// just booked. Use it for the usage report and settlement; the
+		// caller-supplied header must not be the settlement key. Request
+		// headers have already been released, so the upstream provisional
+		// id stays as it was.
+		h.requestID = v.admissionID
+	}
 
 	// Rate limit (pipeline step 02) after auth, because an unauthenticated
 	// request must be cheaper to reject than a rate-limited one.
-	if !h.allowRate() {
-		h.rejectLocal(429, "rate limit exceeded", "rate_limit_error", "rate_limit_exceeded")
+	if allowed, retryAfter := h.allowRate(); !allowed {
+		h.rejectLocal(429, "rate limit exceeded", "rate_limit_error", "rate_limit_exceeded", retryAfter)
 		return
 	}
 	// Rewrite the request where it is safe and useful, then release it.
@@ -468,10 +484,14 @@ var readRequestBody = func(limit int) ([]byte, error) {
 }
 
 // rejectLocal answers the request itself, in the OpenAI error shape.
-func (h *httpContext) rejectLocal(status int, message, errType, errCode string) {
+func (h *httpContext) rejectLocal(status int, message, errType, errCode string, retryAfterSeconds ...int64) {
 	h.rejected = true
+	headers := [][2]string{{headerContentType, "application/json"}}
+	if len(retryAfterSeconds) > 0 && retryAfterSeconds[0] > 0 {
+		headers = append(headers, [2]string{"retry-after", formatInt(retryAfterSeconds[0])})
+	}
 	if err := proxywasm.SendHttpResponse(uint32(status),
-		[][2]string{{headerContentType, "application/json"}},
+		headers,
 		errorBody(message, errType, errCode), -1); err != nil {
 		proxywasm.LogWarnf("go-taas gateway plugin: send local response: %v", err)
 	}
@@ -528,20 +548,20 @@ func (h *httpContext) onUsageResponse(numHeaders, bodySize, numTrailers int) {
 }
 
 // allowRate applies the key's per-minute budget.
-func (h *httpContext) allowRate() bool {
+func (h *httpContext) allowRate() (bool, int64) {
 	rpm := h.verdict.rateLimitRPM
 	if rpm <= 0 {
-		return true
+		return true, 0
 	}
 	key := sharedPrefixRateLimit + h.verdict.keyID
 	state := h.loadRateState(key)
-	allowed, next := allowRequest(state, rpm, h.plugin.nowSeconds())
+	allowed, next, retryAfter := allowRequest(state, rpm, h.plugin.nowSeconds())
 	if next != nil {
 		if err := setSharedData(key, encodeRateState(next)); err != nil {
 			proxywasm.LogWarnf("go-taas gateway plugin: persist rate limit: %v", err)
 		}
 	}
-	return allowed
+	return allowed, retryAfter
 }
 
 // cachedVerdict returns a still-fresh cached verdict for this digest+model.
@@ -604,7 +624,11 @@ func (h *httpContext) storeVerdict(v *verdict) {
 // what the ledger's idempotency needs.
 func (h *httpContext) generateRequestID() string {
 	h.plugin.vmID++
-	return "gw-" + strconv.FormatUint(uint64(h.startedAtSeconds), 36) + "-" +
+	prefix := "gw-"
+	if h.plugin.nodeTag != "" {
+		prefix += h.plugin.nodeTag + "-"
+	}
+	return prefix + strconv.FormatUint(uint64(h.startedAtSeconds), 36) + "-" +
 		strconv.FormatUint(uint64(h.plugin.vmID), 36)
 }
 

@@ -107,6 +107,75 @@ func TestAccountOrgHeaderRequired(t *testing.T) {
 	assert.Equal(t, apierrors.CodeUnauthorized, ae.Code)
 }
 
+func TestListAccountsFleetViewForPlatformAdmin(t *testing.T) {
+	svc := newBillingTestService(t)
+	ctx := context.Background()
+	require.NoError(t, svc.repo.DB(ctx).Exec(
+		"CREATE TABLE organizations (id TEXT PRIMARY KEY, display_name TEXT, state TEXT)").Error)
+	require.NoError(t, svc.repo.DB(ctx).Exec(
+		"INSERT INTO organizations (id, display_name, state) VALUES ('org-a', 'Alpha', 'active'), ('org-b', 'Beta', 'active')").Error)
+	accountA := createTestAccount(t, svc, "org-a", AccountModePrepaid, 100, 0)
+	accountB := createTestAccount(t, svc, "org-b", AccountModePostpaid, 0, 500)
+
+	admin := billingPlatformAdminCtx()
+	resp, err := svc.ListAccounts(admin, &billingv1.ListAccountsRequest{Page: &commonv1.PageRequest{Limit: 1}})
+	require.NoError(t, err)
+	require.Len(t, resp.GetAccounts(), 1, "the fleet view is paginated")
+	require.NotNil(t, resp.GetPageMeta())
+	assert.Equal(t, int64(2), resp.GetPageMeta().GetTotal())
+
+	all, err := svc.ListAccounts(admin, &billingv1.ListAccountsRequest{})
+	require.NoError(t, err)
+	require.Len(t, all.GetAccounts(), 2)
+	byID := map[string]*billingv1.Account{}
+	for _, a := range all.GetAccounts() {
+		byID[a.GetAccountId()] = a
+		assert.NotEmpty(t, a.GetOrganizationName(), "each fleet row names its tenant")
+		assert.Equal(t, "active", a.GetOrganizationState())
+	}
+	assert.Equal(t, "Alpha", byID[accountA].GetOrganizationName())
+	assert.Equal(t, "Beta", byID[accountB].GetOrganizationName())
+
+	filtered, err := svc.ListAccounts(admin, &billingv1.ListAccountsRequest{OrganizationId: "org-a"})
+	require.NoError(t, err)
+	require.Len(t, filtered.GetAccounts(), 1)
+	assert.Equal(t, accountA, filtered.GetAccounts()[0].GetAccountId())
+
+	searched, err := svc.ListAccounts(admin, &billingv1.ListAccountsRequest{Query: "beta"})
+	require.NoError(t, err)
+	require.Len(t, searched.GetAccounts(), 1)
+	assert.Equal(t, accountB, searched.GetAccounts()[0].GetAccountId())
+
+	// A tenant caller remains scoped to its own organization.
+	scoped, err := svc.ListAccounts(withOrg("org-a"), &billingv1.ListAccountsRequest{OrganizationId: "org-b"})
+	require.NoError(t, err)
+	require.Len(t, scoped.GetAccounts(), 1)
+	assert.Equal(t, accountA, scoped.GetAccounts()[0].GetAccountId())
+}
+
+func TestCreateAccountForSpecificOrganization(t *testing.T) {
+	svc := newBillingTestService(t)
+	ctx := context.Background()
+	require.NoError(t, svc.repo.DB(ctx).Exec(
+		"CREATE TABLE organizations (id TEXT PRIMARY KEY, display_name TEXT, state TEXT)").Error)
+	require.NoError(t, svc.repo.DB(ctx).Exec(
+		"INSERT INTO organizations (id, display_name, state) VALUES ('org-a', 'Alpha', 'active'), ('org-b', 'Beta', 'active')").Error)
+
+	admin := billingPlatformAdminCtx()
+	resp, err := svc.CreateAccount(admin, &billingv1.CreateAccountRequest{
+		OrganizationId: "org-b", Mode: AccountModePrepaid, OverdrawPolicy: OverdrawBlock,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "org-b", resp.GetAccount().GetOrganizationId())
+
+	// A tenant administrator cannot open an account for a different tenant.
+	_, err = svc.CreateAccount(withOrg("org-a"), &billingv1.CreateAccountRequest{
+		OrganizationId: "org-b", Mode: AccountModePrepaid, OverdrawPolicy: OverdrawBlock,
+	})
+	require.Error(t, err)
+	assert.Equal(t, apierrors.CodeForbidden, apierrors.CodeOf(err))
+}
+
 // AC10: account reads and writes are scoped to the caller org; a
 // foreign account id is 10503.
 func TestAccountOrgScoping(t *testing.T) {
@@ -579,4 +648,50 @@ func TestCheckInferenceAllowedAdapter(t *testing.T) {
 	allowed, _, err = svc.evaluateAdmission(context.Background(), FundsQuery{})
 	require.NoError(t, err)
 	assert.True(t, allowed)
+}
+
+// fakePlatformBillingMode is the PlatformBillingModeProvider double.
+type fakePlatformBillingMode struct {
+	mode string
+	err  error
+}
+
+func (f fakePlatformBillingMode) PlatformDefaultBillingMode(context.Context) (string, error) {
+	return f.mode, f.err
+}
+
+// TestProvisionDefaultBillingAccount covers the organization-creation
+// hook: a prepaid default when no provider is wired, a postpaid default
+// from the platform setting, and idempotency on retry.
+func TestProvisionDefaultBillingAccount(t *testing.T) {
+	svc := newBillingTestService(t)
+	ctx := context.Background()
+
+	// No provider: historical prepaid default.
+	require.NoError(t, svc.ProvisionDefaultBillingAccount(ctx, "org-pre"))
+	repo, err := svc.accountRepo()
+	require.NoError(t, err)
+	acc, err := repo.FindByOrg(ctx, "org-pre")
+	require.NoError(t, err)
+	require.NotNil(t, acc)
+	assert.Equal(t, AccountModePrepaid, acc.Mode)
+
+	// The configured default drives a new organization's account mode.
+	svc.SetPlatformBillingModeProvider(fakePlatformBillingMode{mode: AccountModePostpaid})
+	require.NoError(t, svc.ProvisionDefaultBillingAccount(ctx, "org-post"))
+	acc, err = repo.FindByOrg(ctx, "org-post")
+	require.NoError(t, err)
+	require.NotNil(t, acc)
+	assert.Equal(t, AccountModePostpaid, acc.Mode)
+
+	// A retry is a no-op, not a duplicate-account error.
+	require.NoError(t, svc.ProvisionDefaultBillingAccount(ctx, "org-post"))
+
+	// A broken provider fails the provisioning rather than silently
+	// choosing a different billing mode.
+	svc.SetPlatformBillingModeProvider(fakePlatformBillingMode{mode: "hybrid"})
+	require.Error(t, svc.ProvisionDefaultBillingAccount(ctx, "org-bad"))
+	acc, err = repo.FindByOrg(ctx, "org-bad")
+	require.NoError(t, err)
+	assert.Nil(t, acc, "a rejected mode must not create an account")
 }

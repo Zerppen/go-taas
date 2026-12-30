@@ -240,20 +240,21 @@ func TestRepositoryMonthToDateTokens(t *testing.T) {
 			ID: fmt.Sprintf("c-%d", i), OrganizationID: "org-1", APIKeyID: "key-1",
 			ModelID: "model-a", AcceleratorType: "A800",
 			PeriodStart: h.Unix(), PeriodEnd: h.Add(time.Hour).Unix(),
-			PromptTokens: 100, CompletionTokens: 50, RequestCount: 1,
-			Amount: 1, Currency: "USD", Priced: true,
+			PromptTokens: 100, CompletionTokens: 50, CachedTokens: 40, ReasoningTokens: 10,
+			RequestCount: 1, Amount: 1, Currency: "USD", Priced: true,
 		}).Error)
 	}
 
-	// Before h2: only h1's tokens count.
+	// Before h2: only h1's tokens count. Cached tokens are a subset of the
+	// gross prompt, so the volume is prompt+completion+reasoning = 160.
 	total, err := repo.MonthToDateTokens(ctx, "org-1", "model-a", "A800", monthStart.Unix(), h2.Unix())
 	require.NoError(t, err)
-	assert.Equal(t, int64(150), total)
+	assert.Equal(t, int64(160), total)
 
-	// Before the end of the month: both hours count.
+	// Before the end of the month: both hours count = 320.
 	total, err = repo.MonthToDateTokens(ctx, "org-1", "model-a", "A800", monthStart.Unix(), monthStart.AddDate(0, 1, 0).Unix())
 	require.NoError(t, err)
-	assert.Equal(t, int64(300), total)
+	assert.Equal(t, int64(320), total)
 
 	// Another org sees nothing.
 	total, err = repo.MonthToDateTokens(ctx, "org-2", "model-a", "A800", monthStart.Unix(), monthStart.AddDate(0, 1, 0).Unix())
@@ -357,6 +358,11 @@ func TestComputeAmount(t *testing.T) {
 	// uncached count cannot go negative.
 	overCached := &UsageGroup{PromptTokens: 100, CachedTokens: 1_000}
 	assert.Equal(t, 100*0.5/1_000_000, computeAmount(overCached, entry, 0, 0))
+
+	// Reasoning tokens are separate generated tokens and price at the
+	// output rate: 1M prompt at 3.5 + 1M reasoning at 7.25 = 10.75.
+	reasoningGroup := &UsageGroup{PromptTokens: 1_000_000, ReasoningTokens: 1_000_000}
+	assert.Equal(t, 10.75, computeAmount(reasoningGroup, entry, 0, 0))
 
 	// Sub-cent precision: 123457 tokens at 3.5/1M = 0.4320995, kept to
 	// micro-unit precision instead of being rounded to 0.

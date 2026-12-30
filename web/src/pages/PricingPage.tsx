@@ -211,7 +211,16 @@ export default function PricingPage() {
                     )}
                   </td>
                   <td>{p.currency}</td>
-                  <td>{formatTime(p.effectiveFrom)}</td>
+                  <td data-testid={`pricing-effective-${p.modelId}-${p.acceleratorType}`}>
+                    {formatTime(p.effectiveFrom)}
+                    {Number(p.effectiveFrom) > Math.floor(Date.now() / 1000) ? (
+                      <span className="badge warn" data-testid={`pricing-scheduled-${p.modelId}-${p.acceleratorType}`}>
+                        {t('pricing.scheduled')}
+                      </span>
+                    ) : (
+                      <span className="badge fixed">{t('pricing.currentBadge')}</span>
+                    )}
+                  </td>
                   <td>
                     <RowActionsMenu
                       label={t('common.actionsFor', { name: p.modelId || p.priceId })}
@@ -395,21 +404,26 @@ function SetPriceDialog({
       <div className="form-grid">
         <div className="form-field">
           <FieldLabel text={t('pricing.fieldModel')} requirement="required" />
-          <select
+          <input
             data-testid="set-price-model"
+            list="pricing-model-options"
+            placeholder={t('pricing.placeholderModel')}
             value={modelId}
             onChange={(e) => setModelId(e.target.value)}
-          >
-            <option value="">{t('pricing.selectModel')}</option>
+          />
+          <datalist id="pricing-model-options">
             {models.map((m) => (
               <option key={m.modelId} value={m.modelId}>
                 {m.name}
                 {m.external ? ` (${t('modeldetail.external')})` : ''}
               </option>
             ))}
-          </select>
-          {models.length === 0 && (
-            <span className="field-hint">{t('pricing.noModels')}</span>
+          </datalist>
+          <span className="field-hint">{t('pricing.modelHint')}</span>
+          {modelId.trim() && models.length > 0 && !models.some((m) => m.modelId === modelId.trim()) && (
+            <span className="field-hint" data-testid="pricing-model-unresolved">
+              {t('pricing.modelUnresolved')}
+            </span>
           )}
         </div>
         <div className="form-field">
@@ -546,7 +560,7 @@ function SetPriceDialog({
           </button>
         </div>
       ))}
-      <button className="secondary" data-testid="tier-add" onClick={addTier}>
+      <button className="secondary tier-add" data-testid="tier-add" onClick={addTier}>
         {t('pricing.addTier')}
       </button>
       </FormSection>

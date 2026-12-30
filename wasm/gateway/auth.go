@@ -169,6 +169,12 @@ type verdict struct {
 	rateLimitTPM              int64
 	maxConcurrentRequests     int64
 	maxOutputTokensPerRequest int64
+	// admissionID is the platform-issued request identity for this
+	// admission. It is empty on a reusable verdict.
+	admissionID string
+	// retryAfter is the server's suggested Retry-After in seconds for a
+	// 429 denial.
+	retryAfter int64
 	// ownerUserID and projectID are the key's attribution, echoed on the
 	// usage event so metering needs no control-plane lookup.
 	ownerUserID string
@@ -200,6 +206,8 @@ func parseVerdict(body []byte) (*verdict, bool) {
 		rateLimitTPM:              root.intOr("rate_limit_tpm"),
 		maxConcurrentRequests:     root.intOr("max_concurrent_requests"),
 		maxOutputTokensPerRequest: root.intOr("max_output_tokens_per_request"),
+		admissionID:               root.stringOr("admission_id"),
+		retryAfter:                root.intOr("retry_after"),
 		ownerUserID:               root.stringOr("owner_user_id"),
 		projectID:                 root.stringOr("project_id"),
 		reserve:                   root.boolOr("reserve"),

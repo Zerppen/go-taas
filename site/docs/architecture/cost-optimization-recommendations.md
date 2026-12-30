@@ -1,8 +1,11 @@
 # Cost Optimization Recommendations — Architecture and Detailed Design
 
+> **2026-12 update:** the admin worklist is scoped to the caller's organization (or one project when `project_id` is supplied), not the platform fleet; the platform console no longer links it. The user surface is scoped to the caller's own API keys. Recommendation rows carry `scope`, `project_id` and `owner_user_id`; the engine emits organization/project/user rollups and attributes key rows. See [Console Usage/Billing Consolidation](../design/console-billing-usage-consolidation.md).
+
+
 | Attribute | Content |
 | --- | --- |
-| Feature point | Cost optimization recommendations — a deterministic, rule-based engine inside a new `optimization` module that reads the platform's own settled usage, price and deployment data (last 30 days) and produces ranked, quantified, dismissible savings recommendations: R1 cheaper-model substitution (grant-aware, context-length-checked, saving floor), R2 batch migration (offline-shaped key traffic, 50% discount), R3 idle-service scale-to-zero (admin-only, idle GPU cost), R4 cache-hit improvement (low cache-hit rate on a caching-capable engine) — each with verifiable inputs/arithmetic, an estimated monthly saving, a one-click acting-page link, and a dismiss/restore lifecycle with fingerprint persistence. Advice-only invariant: the engine never acts. Admin surface `/admin/optimization` + `/api/v1/admin/optimization/*`; end-user surface `/optimization` + `/api/v1/optimization/*` (R1/R2/R4 only, masked projection) (backlog row 50) |
+| Feature point | Cost optimization recommendations — a deterministic, rule-based engine inside a new `optimization` module that reads the platform's own settled usage, price and deployment data (configured observation window, default 30 days) and produces ranked, quantified, dismissible savings recommendations: R1 cheaper-model substitution (grant-aware, context-length-checked, saving floor), R2 batch migration (offline-shaped key traffic, 50% discount), R3 idle-service scale-to-zero (admin-only, idle GPU cost), R4 cache-hit improvement (low cache-hit rate on a caching-capable engine) — each with verifiable inputs/arithmetic, an estimated monthly saving, a savings basis and beneficiary, explicit assumptions, per-card arithmetic where applicable, a one-click acting-page link, and a dismiss/restore lifecycle with fingerprint persistence. Advice-only invariant: the engine never acts. Admin surface `/admin/optimization` + `/api/v1/admin/optimization/*`; end-user surface `/optimization` + `/api/v1/optimization/*` (R1/R2/R4 only, masked projection) (backlog row 50) |
 | Document scope | Architecture and detailed design for feature-50: the new `optimization` module (rule engine, recommendation store, dismiss/restore lifecycle, refresh runner); the `taas.optimization.v1.OptimizationService` proto with eleven RPCs bound under `/api/v1/admin/optimization/*` and `/api/v1/optimization/*`; the `optimization_recommendations`, `optimization_dismissals` and `optimization_runs` tables; the exact rule algorithms (R1–R4) with their thresholds and arithmetic; the read seams into billing, metering, infer, batch, model, image and accelerator data; error handling (13201–13205 plus 10038/10036); configuration, security, rollout, and a function-level task list per layer |
 | Owning modules | New `optimization` module (`services/optimization`): the rule engine, the recommendation store, the dismiss/restore lifecycle and the refresh runner; read-only seams into `billing` (charge records, price matrix), `metering` (request logs), `infer` (services, autoscaling), `model` (catalog, grants), `image` (engine names), `accelerator` (card-type list), `tenancy` (org names); `audit` (`optimization.*` events); `pkg/errors` (132xx block); `pkg/config` (`optimization` section); `pkg/server` (admin + user prefix bindings, unchanged realm guard); `web` admin console (`OptimizationPage`) and end-user console (`UserOptimizationPage`) |
 | Related documents | [Requirement Analysis and UI/UX Design](../design/cost-optimization-recommendations.md) · [Architecture Design](../design/architecture.md) §2.2 `model`, §2.4 `infer`, §3.1 control gateway, §4.3 inference request and billing loop · [Pricing](./pricing.md) (the price matrix and charge records R1/R2/R4 read) · [Batch Inference](./batch-inference.md) (the 50% batch discount R2 applies) · [Inference Autoscaling](./inference-autoscaling.md) (the per-service policy R3 inspects) · [Accelerator Inventory](./accelerator-inventory.md) (the fleet card-type list R3 checks) · [Per-Tenant Model Authorization](./model-authorization.md) (the grant rule R1 respects) · [Cost Analytics Dashboard](./cost-analytics-dashboard.md) (the read-only analytics input this feature builds on) · [Console Surface Separation](./console-surface-separation.md) (the two surfaces, the masked-projection rule) |
@@ -14,7 +17,7 @@
 
 Features #25/#28/#29 gave go-taas cost **visibility** — what was spent, attributed by org, model and key. What is still missing is cost **actionability**: a ranked worklist that tells the operator and each tenant where money is being wasted, how much is recoverable, and exactly where to click to act. Every comparable platform converges on this shape (AWS Cost Optimization Hub, Azure Advisor, OpenAI/Anthropic cost guidance): deterministic rules over the platform's own settled data, each recommendation carrying its inputs and arithmetic so the reader can verify it line by line.
 
-This feature adds a **deterministic, rule-based optimization engine** in a new `optimization` module. On a fixed interval (default 60 minutes) and on an explicit admin trigger, the engine recomputes the active recommendation set from the **last 30 days of settled data** and replaces the stored snapshot; dismissed recommendations persist by **fingerprint** so a dismissed condition does not nag again while it stays active. Four rules ship in v1: **R1 cheaper-model substitution**, **R2 batch migration**, **R3 idle-service scale-to-zero** (admin-only), **R4 cache-hit improvement**. The **advice-only invariant** is the core product rule: the engine computes and explains, never acts — the acting pages stay human-driven.
+This feature adds a **deterministic, rule-based optimization engine** in a new `optimization` module. On a fixed interval (default 60 minutes) and on an explicit admin trigger, the engine recomputes the active recommendation set from the **configured observation window of settled data (default 30 days)**, normalizes monthly estimates to 30 days, and replaces the stored snapshot; dismissed recommendations persist by **fingerprint** so a dismissed condition does not nag again while it stays active. Four rules ship in v1: **R1 cheaper-model substitution**, **R2 batch migration**, **R3 idle-service scale-to-zero** (admin-only), **R4 cache-hit improvement**. The **advice-only invariant** is the core product rule: the engine computes and explains, never acts — the acting pages stay human-driven.
 
 **Goals**:
 
@@ -31,21 +34,21 @@ This feature adds a **deterministic, rule-based optimization engine** in a new `
 
 ### 1.1 Reading order of this document
 
-Section 2 records the architecture decisions (AD1–AD16; AD10–AD16 are refinements the architecture adds, marked as such). Sections 3–5 are the component view, the data model and the API design. Section 6 is the frontend architecture (page → route → API-prefix table, navigation, shared components, auth guard). Sections 7–8 are the sequence diagrams and error handling. Sections 9–11 are configuration, security and rollout. Section 12 is the acceptance-criteria traceability. Sections 13–15 are the function-level detailed design (including the exact rule algorithms), the ordered implementation task list, and the deferred items.
+Section 2 records the architecture decisions (AD1–AD17; AD10–AD17 are refinements the architecture adds, marked as such). Sections 3–5 are the component view, the data model and the API design. Section 6 is the frontend architecture (page → route → API-prefix table, navigation, shared components, auth guard). Sections 7–8 are the sequence diagrams and error handling. Sections 9–11 are configuration, security and rollout. Section 12 is the acceptance-criteria traceability. Sections 13–15 are the function-level detailed design (including the exact rule algorithms), the ordered implementation task list, and the deferred items.
 
 ---
 
 ## 2. Architecture Decisions
 
-AD1–AD9 restate the UI/UX design's decisions (D1–D9) as implementation-level rules. **AD10–AD16 are refinements** the architecture adds; each is marked with the design decision it refines and preserves that decision's intent so the Developer and Test agents implement one reading.
+AD1–AD9 restate the UI/UX design's decisions (D1–D9) as implementation-level rules. **AD10–AD17 are refinements** the architecture adds; each is marked with the design decision it refines and preserves that decision's intent so the Developer and Test agents implement one reading.
 
 | # | Decision | Rationale |
 | --- | --- | --- |
 | AD1 | **Both surfaces get a dedicated section**: admin `/admin/optimization` + `/api/v1/admin/optimization/*` (fleet-wide, org/model filters, Refresh now), end-user `/optimization` + `/api/v1/optimization/*` (the caller's org, masked) — not a tab on `/admin/cost` | Design D1. Recommendations are an actionable worklist with their own lifecycle, not analytics; the operator optimizes the fleet, the tenant optimizes its own spend |
 | AD2 | **A new `optimization` module** (`services/optimization`) owns the rule engine, the recommendation store, the dismiss/restore lifecycle and the refresh runner, with its own error block **13201–13299**. It reads `billing`, `metering`, `infer`, `batch`, `model`, `image` and `accelerator` data **read-only**; it writes nothing outside its own tables | Design D2. A distinct concern (rules, estimates, a worklist lifecycle) with its own cadence; a dedicated module keeps the analytics modules read-only and the engine unit-testable in isolation |
 | AD3 | **Four deterministic rules for v1** — R1 cheaper-model substitution, R2 batch migration, R3 idle-service scale-to-zero (admin-only), R4 cache-hit improvement — with all thresholds as **config constants** under `optimization.*`, documented in the drawer; no runtime threshold editing | Design D3. The platform's cost levers are few and known; explicit thresholds keep the engine deterministic and the copy honest |
-| AD4 | **Estimates are arithmetic, not forecasts**: monthly saving = (current effective price − alternative effective price) × observed monthly volume, using the same 30-day settled window for every rule; the drawer shows the inputs and the formula. No confidence bands, no growth assumptions | Design D4. A recommendation the operator can verify line-by-line; forecasting is #36 |
-| AD5 | **Ranking is by estimated monthly saving descending**, ties by rule then target display name; the engine persists the **top 50 per organization** (the worklist bound); the summary cards total the stored active set | Design D5. The worklist metaphor: the biggest lever first; the per-org cap bounds noise for large fleets while guaranteeing every org its full worklist on the user surface |
+| AD4 | **Estimates are arithmetic, not forecasts**: each rule reads the configured observation window (`optimization.windowDays`, default 30, 7–90) and normalizes monthly cost/saving to 30 days; R1 and R4 expose per-card rows whose sum is the recommendation's saving. The drawer shows the inputs, per-card rows and formula; no confidence bands or growth assumptions | Design D4/D10. A recommendation the operator can verify line-by-line; forecasting is #36 |
+| AD5 | **Ranking is by estimated monthly saving descending**, ties by rule then target display name; the engine persists the **top 50 per organization** (the worklist bound); the summary cards total the stored active set and split it into customer and platform estimates, noting that active estimates may overlap and are not guaranteed savings | Design D5/D11. The worklist metaphor: the biggest lever first; the per-org cap bounds noise for large fleets while guaranteeing every org its full worklist on the user surface. The split keeps platform infrastructure savings distinct from customer bill impact |
 | AD6 | **Refresh is periodic and snapshotted**: a ticker (default 60 min, `optimization.refreshIntervalMinutes`, 10–1440) plus the `RefreshOptimization` admin trigger; each run recomputes from settled data and **atomically replaces** the active set in one transaction; dismissed fingerprints persist. A failed run leaves the previous set intact — a failed refresh never empties the worklist | Design D6, FR1.2, FR1.7. Deterministic recomputation keeps estimates honest; the single-transaction swap is the failure semantics AC10 verifies |
 | AD7 | **Substitution suggestions respect grants**: R1 only proposes a model the org is already granted, or that is public/grantable (the #13 default-allow rule); the drawer states which case applies; the acting path is the grant page then optionally a routing group | Design D7. A suggestion the tenant cannot act on is noise; the grant check is the platform's own authorization rule applied to advice |
 | AD8 | **Both surfaces share the rule set and the card/drawer components**; the admin surface adds org/model filters, the fleet total and Refresh now; the end-user surface is org-scoped with the masked projection — no service ids, replica counts or card prices, and the idle-service rule is **admin-only**. A user-realm session on an admin route gets **10038**; a session without the role gets **10036** | Design D8. Consistent with the console-surface separation and the masked-projection rule; services are operator resources |
@@ -57,6 +60,7 @@ AD1–AD9 restate the UI/UX design's decisions (D1–D9) as implementation-level
 | AD14 | **REFINEMENT of design FR1.5 — R3's card hourly cost comes from the config map `optimization.cardHourlyCosts` (accelerator type → hourly cost in the platform currency); the accelerator inventory contributes the fleet card-type existence check via the `CardTypeLister` seam. A service whose card type is missing from either is skipped — never a zero-saving or unpriced recommendation.** The billing price matrix prices tokens per (model, card), not GPU hours; there is no per-card hourly cost anywhere in the platform today | The design says "from the accelerator inventory #18 and the price matrix" but neither stores a GPU-hour rate. The config map is the smallest faithful reading of the design's own skip rule ("if either lacks data for a service's card type, the rule skips the service"), keeps the arithmetic operator-verifiable, and matches D3's config-constant discipline. Trade-off, accepted: R3 activates only for card types the operator has priced |
 | AD15 | **REFINEMENT of design FR1.6 — R4's "engine supports prefix caching" is config-driven: a model qualifies when any non-terminated inference service for that model runs an image whose `Engine` is in `optimization.prefixCacheEngines` (default `["vllm", "sglang"]`).** The cache discount is the price entry's `input_price_per_million − cached_price_per_million` for the (model, card) cell with the `"default"` card fallback | The engine name lives on the image row (`images.engine`), the only engine signal the platform stores; a configured set keeps the rule deterministic and lets new engines be enabled without code. The price-entry arithmetic reuses the billing module's own cached-price field — no new price data |
 | AD16 | **REFINEMENT of design FR1.1 — the acting link is stored per recommendation as both surface variants (`acting_page_admin`, `acting_page_user` jsonb columns, each `{route, label}`), and the read RPC projects only the requesting surface's variant.** R1's admin route is parameterized by the candidate model's id (`/admin/models/{id}/authorizations`), so the link cannot be derived statically | The design specifies different acting pages per surface (FR4.3 vs §5.3); computing both at refresh time (when the target ids are known) and projecting per surface keeps one shared condition row (AD11) and makes the masking rule a pure projection |
+| AD17 | **REFINEMENT of design D10–D12 — the recommendation row stores `assumptions` (jsonb string array), `savings_basis` and `beneficiary`; the overview aggregates active rows by beneficiary into `customer_estimated_monthly_saving` and `platform_estimated_monthly_saving`; `inputs` carries `per_card` arrays for R1 and R4, and the drawer treats those rows as authoritative.** All recommendation reads project the three fields; the overview total and split are computed from the same active rows and the UI shows the overlap/not-guaranteed disclaimer | The design requires every estimate to state its basis, beneficiary and limits and requires the summary to separate customer and platform impact. Persisting and projecting these fields keeps the ledger auditable and makes the split a pure aggregate, while per-card rows let mixed token mixes, cached rates and card fallbacks be verified |
 
 ---
 
@@ -228,8 +232,11 @@ One row is one computed condition in the latest snapshot (AD11). The fingerprint
 | `suggestion` | string (512) | The proposed change, human-readable |
 | `estimated_monthly_saving` | float64 | Rounded to 2 decimals at compute time; serialized as a JSON string with 2 places |
 | `currency` | string (8) | The platform's single settlement currency |
-| `inputs` | jsonb | The rule-specific inputs object (usage window, request counts, token counts, prices, cache rates) — the drawer's "Why" table |
+| `inputs` | jsonb | The rule-specific inputs object (usage window, request counts, token counts, prices, cache rates; R1/R4 carry `per_card` rows) — the drawer's "Why" table |
 | `arithmetic` | string (512) | The formula with the numbers substituted |
+| `assumptions` | jsonb | Non-empty string array: what the rule checked, what it did not check, how the estimate is normalized, and that recommendations may overlap and are advisory only |
+| `savings_basis` | string (32), not null, default `''` | `billable_spend` (R1) / `batch_discount` (R2) / `idle_infrastructure_cost` (R3) / `assumed_cache_discount` (R4) |
+| `beneficiary` | string (16), not null, default `''` | `customer` for R1/R2/R4; `platform` for R3 |
 | `alternatives` | jsonb | R1 only: `[{model_id, model_name, estimated_monthly_saving, input_price, output_price}]`, saving-desc; `[]` otherwise |
 | `acting_page_admin` | jsonb | `{route, label}` — the admin acting link (AD16) |
 | `acting_page_user` | jsonb | `{route, label}` — the end-user acting link (AD16) |
@@ -426,6 +433,17 @@ message Recommendation {
   int64 first_seen_at = 18;
   int64 last_computed_at = 19;
   repeated AlternativeModel alternatives = 20; // R1 only
+  // assumptions are the explicit limits of the estimate: what the rule
+  // checked, what it did not check, and how the saving is annualized.
+  repeated string assumptions = 21;
+  // savings_basis names what the saving is measured against (for example
+  // billable_spend, batch_discount, idle_infrastructure_cost or
+  // assumed_cache_discount).
+  string savings_basis = 22;
+  // beneficiary is customer (invoice/billable spend impact) or platform
+  // (platform-side infrastructure cost). R1/R2/R4 are customer
+  // estimates; R3 is a platform estimate.
+  string beneficiary = 23;
 }
 
 // ActingPage is the one-click acting link (route + label).
@@ -460,6 +478,12 @@ message OptimizationOverview {
   string top_organization_id = 7;  // admin only, empty on the user surface
   string top_organization_name = 8;
   string top_organization_saving = 9;
+  // customer_estimated_monthly_saving and
+  // platform_estimated_monthly_saving split the total by beneficiary so
+  // platform infrastructure savings are never presented as customer bill
+  // savings. Active estimates may overlap and are not guaranteed savings.
+  string customer_estimated_monthly_saving = 10;
+  string platform_estimated_monthly_saving = 11;
 }
 
 message GetOptimizationOverviewRequest {}
@@ -632,7 +656,7 @@ The admin page contains **no `/api/v1/*` call**; the user page contains **no `/a
 ### 6.3 Shared components and state to reuse
 
 - `Dialog` (the dismiss reason dialog), the `data` table/card styles, `PageMeta` pagination, the `badge` classes (one color per rule badge), the drawer pattern from `RoutingDecisionsPage`/`AcceleratorNodeDetailPage`, `usePolling` (`web/src/components.tsx`) for the overview refresh — all existing console conventions.
-- **Both pages share one component set** (design D8): `RecommendationCard` (rule badge, target, suggestion one-liner, "≈ ¥X / month", status, first seen, chevron), `RecommendationDrawer` (What / Why inputs table / arithmetic line / R1 price comparison + alternatives / acting link / dismiss-restore), `DismissDialog` (reason radio group + note textarea with the 256 counter), `SummaryCards` (total, active with per-rule chips, dismissed, last refresh + Refresh now on admin only). They live in `web/src/components/optimization/` (the `CostChart` shared-component pattern) and are imported by both pages; the admin page adds the Organization and Model filter selects, the user page omits them and the idle-service rule option.
+- **Both pages share one component set** (design D8): `RecommendationCard` (rule badge, target, suggestion one-liner, "≈ ¥X / month", status, first seen, chevron), `RecommendationDrawer` (What, savings basis + beneficiary, Why inputs table, per-card rows, explicit assumptions, arithmetic line, R1 price comparison + alternatives, acting link, dismiss-restore), `DismissDialog` (reason radio group + note textarea with the 256 counter), `SummaryCards` (total with Customer · Platform split and overlap/not-guaranteed note, active with per-rule chips, dismissed, last refresh + Refresh now on admin only). They live in `web/src/components/optimization/` (the `CostChart` shared-component pattern) and are imported by both pages; the admin page adds the Organization and Model filter selects, the user page omits them and the idle-service rule option.
 - The stale banner (AC10/AC13): when the overview's `last_refresh_at` is older than the configured interval or the load failed, the page shows the last-successful-refresh banner with retry — the existing error-banner convention.
 
 ### 6.4 Auth guard per surface
@@ -643,7 +667,7 @@ The admin page contains **no `/api/v1/*` call**; the user page contains **no `/a
 
 ### 6.5 `data-testid` hooks (binding, kebab-case)
 
-`optimization-summary-cards`, `optimization-total-saving`, `optimization-active-count`, `optimization-dismissed-count`, `optimization-last-refresh`, `optimization-refresh-now` (admin), `optimization-filter-rule`, `optimization-filter-status`, `optimization-filter-organization` (admin), `optimization-filter-model` (admin), `optimization-filter-min-saving`, `optimization-recommendation-card-{recommendation_id}`, `optimization-card-saving-{recommendation_id}`, `optimization-drawer`, `optimization-drawer-inputs`, `optimization-drawer-arithmetic`, `optimization-drawer-alternatives`, `optimization-drawer-acting-link`, `optimization-dismiss-open-{recommendation_id}`, `optimization-dismiss-dialog`, `optimization-dismiss-reason-{reason}`, `optimization-dismiss-note`, `optimization-restore-{recommendation_id}`, `optimization-empty`, `optimization-stale-banner` — plus `nav-optimization` / `user-nav-optimization`.
+`optimization-summary-cards`, `optimization-total-saving`, `optimization-saving-split`, `optimization-active-count`, `optimization-dismissed-count`, `optimization-last-refresh`, `optimization-refresh-now` (admin), `optimization-filter-rule`, `optimization-filter-status`, `optimization-filter-organization` (admin), `optimization-filter-model` (admin), `optimization-filter-min-saving`, `optimization-recommendation-card-{recommendation_id}`, `optimization-card-saving-{recommendation_id}`, `optimization-drawer`, `optimization-drawer-basis`, `optimization-drawer-inputs`, `optimization-drawer-per-card`, `optimization-drawer-assumptions`, `optimization-drawer-arithmetic`, `optimization-drawer-alternatives`, `optimization-drawer-acting-link`, `optimization-dismiss-open-{recommendation_id}`, `optimization-dismiss-dialog`, `optimization-dismiss-reason-{reason}`, `optimization-dismiss-note`, `optimization-restore-{recommendation_id}`, `optimization-empty`, `optimization-stale-banner` — plus `nav-optimization` / `user-nav-optimization`.
 
 ---
 
@@ -855,6 +879,8 @@ The compose stack needs no new environment variable — the defaults apply; a de
 | AC12 role denial (10036) + permission-denied states | FR5.1, §5.3 | §3.3, §6.4, §8 |
 | AC13 empty and error states with the specified copy | FR5.3 | §6.3, §13.6 |
 | AC14 audit trail with identity, target, reason | FR5.4, FR3.1 | §7.2, §10, §13.2 (recordAudit) |
+| AC15 admin optimization page renders four KPI tiles, rule distribution, name-resolved filters and ranked cards | FR2.2, FR5.2 | §5.2, §6.3, §13.6 |
+| AC16 recommendations expose `savings_basis`, `beneficiary` and non-empty `assumptions`; overview exposes customer/platform split summing to the total; UI renders the split, disclaimer, basis/beneficiary, assumptions and per-card rows whose sum is the saving | FR1.1, FR2.2, FR5.2, D10–D12 | AD17, §4.1, §5.2, §6.3–6.5, §13.2–13.3, §13.6 |
 
 ---
 
@@ -890,11 +916,11 @@ The compose stack needs no new environment variable — the defaults apply; a de
 - **`requireAdminRole(ctx)`** — the provider's exact shape (resolve active org, resolve actor, `RequireRole(..., roleAdmin)`; skip when no session/org, the admin realm guard is the boundary).
 - **`actor(ctx)`** — the acting user id or `"system"`.
 - **`recordAudit(ctx, action, resourceID, metadata)`** — best-effort `optimization.*` events.
-- **`project(row, dismissal, surface)`** — maps a `Recommendation` row + its derived dismissal to the proto projection: `status`/`dismissed_*` from the dismissal, `acting_page` from the surface's jsonb column (AD16), `estimated_monthly_saving` formatted to 2 decimal places as a string.
+- **`project(row, dismissal, surface)`** — maps a `Recommendation` row + its derived dismissal to the proto projection: `status`/`dismissed_*` from the dismissal, `acting_page` from the surface's jsonb column (AD16), `assumptions` decoded from its jsonb array, `savings_basis` and `beneficiary` copied from their columns (AD17), `estimated_monthly_saving` formatted to 2 decimal places as a string.
 
 Per-RPC responsibilities:
 
-- **`GetOptimizationOverview`**: `requireAdminRole` → `repo.Overview(ctx, surfaceAdmin)` — `SUM(estimated_monthly_saving)` and `COUNT(*)` over active rows (no admin-surface dismissal), `count_by_rule` grouped, `dismissed_count` (rows with an admin dismissal), `last_refresh_at` from the last successful `optimization_runs` row, top org by summed saving.
+- **`GetOptimizationOverview`**: `requireAdminRole` → `repo.Overview(ctx, surfaceAdmin)` — `SUM(estimated_monthly_saving)` and `COUNT(*)` over active rows (no admin-surface dismissal), the same active rows split by `beneficiary` into customer/platform estimates, `count_by_rule` grouped, `dismissed_count` (rows with an admin dismissal), `last_refresh_at` from the last successful `optimization_runs` row, top org by summed saving.
 - **`ListOptimizationRecommendations`**: `requireAdminRole` → validate filters (§5.4 → 13205) → `repo.List(ctx, Filter{Rule, Status, OrgID, ModelID, MinSaving, Offset, Limit}, surfaceAdmin)` — the LEFT-JOIN dismissal derivation, ordered by saving DESC, rule ASC, target_display ASC → map with `project`.
 - **`GetOptimizationRecommendation`**: `requireAdminRole` → `repo.GetByID` (**13201**) → `project` with the row's alternatives decoded.
 - **`DismissRecommendation`**: `requireAdminRole` → `repo.GetByID` (**13201**) → validate reason/note (**13203**) → `repo.InsertDismissal(surfaceAdmin, fingerprint, reason, note, actor)` — an existing row → **13202** → audit `optimization.recommendation_dismissed` (metadata: rule, target, reason, note) → return the updated projection.
@@ -919,21 +945,21 @@ Per-RPC responsibilities:
 
 **R1 — cheaper-model substitution** (per org, per model A):
 
-1. Aggregate `charge_records` over the window, priced rows only: `GROUP BY (organization_id, model_id, accelerator_type)` → `requests`, `prompt_tokens`, `completion_tokens`, `spend`.
-2. Eligibility per (org, A): `Σrequests ≥ r1.minRequests` AND `Σ(prompt+completion) ≥ r1.minBilledTokens`.
+1. Aggregate `charge_records` over the window, priced rows only: `GROUP BY (organization_id, model_id, accelerator_type)` → `requests`, `prompt_tokens`, `completion_tokens`, `cached_tokens`, `reasoning_tokens`, `spend`.
+2. Eligibility per (org, A): `Σrequests ≥ r1.minRequests` AND `Σ(prompt+completion+reasoning) ≥ r1.minBilledTokens`.
 3. Context gate (AD12): A's length from `modelContextLengths[A.Name]`; unknown → skip (org, A).
 4. Candidates B: catalog models with `B.ID ≠ A.ID`; grant check — `model_authorizations` has zero rows for B (public, default-allow) **or** a row for this org (granted); B's length known and `≥ contextRatio × A's length`. Record which case (granted vs public) for the drawer.
-5. Per card group of A: B's rates = `ApplicablePrice(B, card, windowEnd)`, miss → `ApplicablePrice(B, "default", windowEnd)`, miss → skip the group (unpriced). `spend_B = prompt/1e6 × inB + completion/1e6 × outB`; `saving_group = spend_A_group − spend_B_group`.
+5. Per card group of A: B's rates = `ApplicablePrice(B, card, windowEnd)`, miss → `ApplicablePrice(B, "default", windowEnd)`, miss → skip the group (unpriced). Current monthly cost = `spend_A_group × factor`; candidate monthly cost = `((prompt−cached)/1e6 × inB + cached/1e6 × cachedRate(fallback inB) + (completion+reasoning)/1e6 × outB) × factor`; `saving_group = current − candidate`. `factor = 30 / windowDays`.
 6. `total = Σ saving_group` over all priced groups (negative groups offset — the honest arithmetic); require `total ≥ r1.minSaving`.
-7. Best B = max total; alternatives = the other qualifying B, saving DESC. Suggestion: "Switch `<org>`'s traffic on `<model A>` to `<model B>`". `inputs`: window, requests, prompt/completion tokens, per-card prices and the observed token mix. `arithmetic`: "(¥`inA` × `P`M + ¥`outA` × `C`M) − (¥`inB` × `P`M + ¥`outB` × `C`M) ≈ ¥`X`/month". Acting: admin `/admin/models/{B}/authorizations` "Configure grants"; user `/models` "View model catalog".
+7. Best B = max total; alternatives = the other qualifying B, saving DESC. Suggestion: "Switch `<org>`'s traffic on `<model A>` to `<model B>`". `inputs`: window, requests, prompt/completion/cached/reasoning tokens, current/candidate monthly cost, model names/context lengths, grant state, `compatibility_checked = "context_length_and_entitlement_only"` and the `per_card` rows. `arithmetic`: "`current` current − `candidate` candidate = `X` currency/month (sum of priced cards, normalized to 30 days)". `savings_basis = billable_spend`, `beneficiary = customer`; `assumptions` state context/entitlement-only compatibility, snapshot card rates with unpriced cards excluded, actual billed spend normalized to 30 days, and advisory/overlap semantics. Acting: admin `/admin/models/{B}/authorizations` "Configure grants"; user `/models` "View model catalog".
 
 **R2 — batch migration** (per org, per key, per model):
 
 1. Aggregate `charge_records` by `(organization_id, api_key_id, model_id)`: `Σrequests ≥ r2.minRequests`.
 2. The model must exist in the catalog (AD13's batch-served test).
 3. Offline shape from `request_logs` (org, key, model, window): (a) `≥ offlineRatio` of rows have `created_at` outside the configured peak windows (evaluated in `optimization.timezone`, weekdays-only when `peakWeekdaysOnly`), **or** (b) `≥ offlineRatio` of rows have `prompt_tokens ≥ promptTokenFloor` AND `status ≠ 'streaming'`.
-4. `saving = 0.5 × Σspend` on that (org, key, model) — the batch discount is `batch.BatchDiscountFactor` (0.5), read as a constant.
-5. Suggestion: "Key `<name>`'s offline workload on `<model>` fits the batch API". Acting: admin `/admin/batch` "Submit batch job"; user `/batch` "Submit batch job".
+4. `monthlySpend = Σspend × factor`; `saving = 0.5 × monthlySpend` on that (org, key, model) — the batch discount is `batch.BatchDiscountFactor` (0.5), read as a constant; `factor = 30 / windowDays`.
+5. Suggestion: "Key `<name>`'s offline workload on `<model>` fits the batch API". `savings_basis = batch_discount`, `beneficiary = customer`; `assumptions` state that the discount applies to the whole mapped spend, that latency/feature compatibility/queue limits are not evaluated, and advisory/overlap semantics. Acting: admin `/admin/batch` "Submit batch job"; user `/batch` "Submit batch job".
 
 **R3 — idle-service scale-to-zero** (per service, admin-only):
 
@@ -941,15 +967,15 @@ Per-RPC responsibilities:
 2. Effective autoscaling: the service's `Autoscaling` JSON overrides the global `autoscaling_policy` singleton row (empty `{}` = inherit); candidate when effective `Enabled = false` **or** `ScaleToZero = false`.
 3. Idle: `COUNT(request_logs WHERE service_id = service.ID AND created_at ≥ now−idleWindowDays) / idleWindowDays < idleRequestsPerDay`.
 4. Card gate (AD14): `cardHourlyCosts[service.AcceleratorType]` exists **and** the card type is in the accelerator `CardTypeLister` list; either missing → skip the service.
-5. `saving = Replicas × hourlyCost × 24 × 30`. Suggestion: "Enable scale-to-zero on service `<name>`". `inputs`: idle requests/day, replicas, card type, hourly cost. Acting: admin `/admin/autoscaling` "Enable scale-to-zero". No user acting page (the rule is admin-only).
+5. `saving = Replicas × hourlyCost × 24 × 30`. Suggestion: "Enable scale-to-zero on service `<name>`". `inputs`: idle requests/day, idle window, replicas, card type, hourly cost. `savings_basis = idle_infrastructure_cost`, `beneficiary = platform`; `assumptions` state that this measures platform-side idle infrastructure cost (not a customer invoice reduction), assumes scale-to-zero is possible and the configured hourly cost stays constant, that bursts/cold-start/replica floors are not evaluated, and advisory semantics. Acting: admin `/admin/autoscaling` "Enable scale-to-zero". No user acting page (the rule is admin-only).
 
 **R4 — cache-hit improvement** (per org, per model):
 
 1. Aggregate `charge_records` by (org, model) across cards: `Σprompt_tokens ≥ r4.minPromptTokens`.
 2. `hitRate = Σcached_tokens / Σprompt_tokens < r4.maxCacheHitRate`.
 3. Engine gate (AD15): some non-terminated service for the model runs an image whose `Engine ∈ prefixCacheEngines`; none → skip.
-4. Per card: rates = `ApplicablePrice(model, card)` else `"default"`; `discount = inPrice − cachedPrice`; `cacheMiss = prompt − cached`; `assumedCached = defaultHitAssumption × cacheMiss`; `saving_group = assumedCached/1e6 × discount`. Sum over cards.
-5. Suggestion: "Structure prompts on `<model>` for prefix caching". `inputs`: cache-hit rate, prompt tokens, assumed hit rate, prices. Acting: admin `/admin/pricing` "View pricing"; user `/pricing` "View pricing".
+4. Per card: rates = `ApplicablePrice(model, card)` else `"default"`; `discount = inPrice − cachedPrice`; `cacheMiss = prompt − cached`; `assumedCached = defaultHitAssumption × cacheMiss`; `saving_group = assumedCached/1e6 × discount × factor`. Sum over cards; `factor = 30 / windowDays`.
+5. Suggestion: "Structure prompts on `<model>` for prefix caching". `inputs`: window, cache-hit rate, prompt/cached tokens, assumed hit rate, `per_card` rows. `savings_basis = assumed_cache_discount`, `beneficiary = customer`; `assumptions` state that the configured default hit rate is assumed achievable on uncached prompts, that the snapshot cached-price difference may not match actual hits/traffic, that only configured prefix-cache engines qualify, and advisory/overlap semantics. Acting: admin `/admin/pricing` "View pricing"; user `/pricing` "View pricing".
 
 ### 13.4 `services/optimization` — repositories
 
@@ -1028,9 +1054,9 @@ Nil seams are safe: the engine skips R3 when `CardTypeLister` is nil, and the RP
 
 - **`OptimizationPage`** (`/admin/optimization`): loads `GET /api/v1/admin/optimization` (overview + first page) and `GET .../recommendations?{page, rule, status, organization_id, model_id, min_saving}`; renders `SummaryCards` (with the Refresh-now button → `POST ...:refresh` → reload), the filter bar (Rule select with all four rules, Status, Organization, Model, Min saving — filters apply immediately), the ranked `RecommendationCard` list, `RecommendationDrawer` on card click, `DismissDialog` on dismiss. States: loading skeletons, empty ("No recommendations — the engine found no savings opportunities in the last 30 days"), error banner + retry, stale banner (last successful refresh shown), permission-denied (10036, link to `/admin`).
 - **`UserOptimizationPage`** (`/optimization`): loads `GET /api/v1/optimization` and `GET /api/v1/optimization/recommendations?{page, rule, status, min_saving}`; identical layout minus the Organization/Model filters, the idle-service rule option and Refresh now; the drawer omits operator internals; acting links target `/models`, `/batch`, `/pricing`, `/playground`; the empty state adds "Check back after the next refresh".
-- **`RecommendationDrawer`**: What (the suggestion), Why (the `inputs_json` table rendered per rule), the arithmetic line in mono, R1's side-by-side price comparison and the alternatives list, Act (the `acting_page` link — the console maps known routes to its nav i18n label and falls back to the payload label), Dismiss/Restore.
+- **`RecommendationDrawer`**: What (the suggestion), the savings-basis and beneficiary line, Why (the `inputs_json` table rendered per rule), the per-card rows from `inputs.per_card` (their sum is the authoritative saving), the explicit assumptions list, the arithmetic line in mono, R1's side-by-side price comparison and the alternatives list, Act (the `acting_page` link — the console maps known routes to its nav i18n label and falls back to the payload label), Dismiss/Restore.
 - **`DismissDialog`**: the three reason radio buttons, the note textarea shown for `other` with a 256-char counter, inline validation mirroring §5.4; a **13203** response highlights the offending field; **13202** shows "Already dismissed".
-- **`api.ts`**: `OptimizationOverview`, `OptimizationRecommendation`, `ActingPage`, `AlternativeModel` types; `estimated_monthly_saving` typed as string.
+- **`api.ts`**: `OptimizationOverview`, `OptimizationRecommendation`, `ActingPage`, `AlternativeModel` types; `estimated_monthly_saving` typed as string, plus `customer_estimated_monthly_saving`, `platform_estimated_monthly_saving`, `savings_basis`, `beneficiary` and `assumptions`.
 - **i18n**: `nav.optimization`, the `optimization.*` keys (cards, drawer, dismiss dialog, states) in `en.ts`/`zh.ts` (the `routingGroups.*` convention).
 
 ### 13.7 Error-code placement

@@ -1,5 +1,8 @@
 # 平台显示偏好与控制台调整 —— 架构与详细设计
 
+> **2026-12 更新：** 平台设置行还保存新组织的 `default_billing_mode`，由独立的 `Get/UpdatePlatformBillingSettings` 接口（`/api/v1/admin/platform-billing-settings`）和平台控制台页面保存，因此网关、显示与计费三类保存互不覆盖。详见 [控制台用量/计费整理](../design/console-billing-usage-consolidation.zh-cn.md)。
+
+
 | 属性 | 内容 |
 | --- | --- |
 | 功能点 | 为整个平台设置一个系统时区、默认语言与货币单位；模型下载并入模型页面；外部模型不可部署；多机推理与按角色的引擎参数；控制台自动扩缩容文案 |

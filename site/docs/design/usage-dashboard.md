@@ -7,6 +7,8 @@
 | Owning modules | `metering` (dashboard aggregation, voucher cost attribution), reading `billing` charge records and `GetBalance` read-only; console web app; no changes to settlement, charging, or account pipelines |
 | Related documents | [Architecture Design](./architecture.md) — §2.5 `metering`, §2.6 `billing` · [Token Metering Vouchers & Async Settlement](./metering.md) — the usage data and voucher surface being extended · [Model × Card-Type Price Matrix & Tiered Pricing](./pricing.md) — the D2 charge formula and effective-dated prices behind every cost figure · [Balance (Prepaid) & Quota (Postpaid) Account Modes](./balance-quota.md) — the `GetBalance` snapshot the widget shows · [Multi-Tenancy Isolation](./multi-tenancy.md) — org scoping |
 | Status | Implemented |
+ 
+> **2026-12 update:** the platform admin navigation entry for `/admin/usage` is now labelled **Usage statistics** and renders the fleet `GetUsageOverview` reporting page (organization/project/user/model dimension selector beside the time range, a cost/Token/requests pill switcher and a 20-row-paged breakdown). The older per-key admin dashboard described below is no longer the `/admin/usage` surface; the user console keeps its tenant dashboard. See [Console Usage/Billing Consolidation](./console-billing-usage-consolidation.md).
 
 ---
 
@@ -79,8 +81,8 @@ Pitfalls to avoid: dashboards assembled from N+1 calls; cost without per-request
 ### FR1 — `GetUsageDashboard` API
 
 - **FR1.1** `GET /api/v1/admin/metering/usage-dashboard` (org-scoped via `X-Organization-Id`) takes `since`/`until` (unix seconds; defaults `until = now`, `since = until − 24h`) and `group_by` (`api_key` default | `model` | `accelerator_type`). `since > until` or a range > 92 days returns 10404 — the same contract as every metering query (D6).
-- **FR1.2** The response's `cards` carry `total_cost_cents`, `currency`, the four token sums, `request_count`, `unpriced_request_count`, and `data_through` (the last complete hour covered by charging). The average cost per request is derived client-side (cost ÷ requests) — the wire carries integer cents only.
-- **FR1.3** The response's `daily_buckets` carry one entry per UTC day in the range (empty groups on quiet days, so the chart renders gaps honestly); each entry has `date` and `groups[]` — `group_key`, `cost_cents`, the four token sums, `request_count`, and `priced` (false when any contributing charge record is unpriced, so an understated cost is never silent).
+- **FR1.2** The response's `cards` carry `total_cost_cents`, `currency`, the four token counters (`prompt`, `completion`, `cached`, `reasoning`), `request_count`, `unpriced_request_count`, and `data_through` (the last complete hour covered by charging). The displayed **total tokens** is `prompt + completion + reasoning`; cached is a subset of prompt and is not added again. The average cost per request is derived client-side (cost ÷ requests) — the wire carries integer cents only.
+- **FR1.3** The response's `daily_buckets` carry one entry per UTC day in the range (empty groups on quiet days, so the chart renders gaps honestly); each entry has `date` and `groups[]` — `group_key`, `cost_cents`, the four token counters, `request_count`, and `priced` (false when any contributing charge record is unpriced, so an understated cost is never silent). Bucket totals follow FR1.2: total = `prompt + completion + reasoning`, cached excluded from the total.
 - **FR1.4** Aggregation follows D4: numbers come from `charge_records`, and `data_through` is the charge watermark; hours that settled but have not yet charged surface through the pending badge rather than being half-counted (no model/card split exists for them until charging runs).
 
 ### FR2 — Per-request estimated cost on vouchers

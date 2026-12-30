@@ -123,7 +123,9 @@ func TestLoadTestRunnerNameAndProgressWhileRunning(t *testing.T) {
 func TestGetLoadTestProgressFromRowWhenNotInFlight(t *testing.T) {
 	// A pending row that the runner has not picked up falls back to the
 	// persisted counters.
-	svc, db, _ := newLoadTestEnv(t)
+	db := newInferTestDB(t)
+	svc := NewForFVT(db, &recordingClient{})
+	svc.SetLoadTestRunner(NewLoadTestRunner(NewLoadTestRepository(db), fakeCredProvider{cred: "sk-system"}, 20*time.Millisecond))
 	ctx := context.Background()
 	repo := NewLoadTestRepository(db)
 	start := time.Now().UTC().Add(-30 * time.Second)

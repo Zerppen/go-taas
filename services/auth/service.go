@@ -68,9 +68,12 @@ type Service struct {
 	orgQuotaReader tenancy.OrgQuotaReader
 
 	// quotaResolver resolves the three-level (organization, project,
-	// personal) effective limits that ride the verdict. When wired it
+	// personal, member) limits that ride the verdict. When wired it
 	// supersedes orgQuotaReader; nil keeps the organization-only rule.
 	quotaResolver tenancy.QuotaResolver
+	// quotaFallback keeps the last successfully resolved quota so a
+	// transient quota read failure does not silently disable the limits.
+	quotaFallback quotaFallbackCache
 
 	// limiter enforces the cross-request data-plane budgets (concurrency,
 	// tokens per minute) in Redis. Nil until lazily wired from the shared
@@ -954,6 +957,26 @@ func (s *Service) APIKeyModels(ctx context.Context, apiKeyID string) ([]string, 
 // VerifyAPIKey authenticates an inference request by its API key digest.
 // It is called by the gateway on the data-plane request path.
 func (s *Service) VerifyAPIKey(ctx context.Context, req *authv1.VerifyAPIKeyRequest) (*authv1.VerifyAPIKeyResponse, error) {
+	verdict, err := s.loadAPIKeyVerdict(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+
+	// Funds gate: a verified key still needs an account that can pay for
+	// the call. Metering settles closed hours, so without this check a
+	// drained prepaid balance would keep serving inference until the next
+	// settlement pass (and then overdraw). Denial is 10502 → HTTP 402.
+	if err := s.checkInferenceFunds(ctx, verdict, req.GetModel()); err != nil {
+		return nil, err
+	}
+
+	return verifyAPIKeyResponse(verdict), nil
+}
+
+// loadAPIKeyVerdict performs key verification, model scope authorization and
+// quota resolution, but leaves the funds gate to its caller. The gateway
+// verifier needs this split so admission runs before money is reserved.
+func (s *Service) loadAPIKeyVerdict(ctx context.Context, req *authv1.VerifyAPIKeyRequest) (*keyVerdict, error) {
 	digest := req.GetKeyDigest()
 	if digest == "" {
 		return nil, status.Error(codes.InvalidArgument, "auth: key digest is required")
@@ -1010,16 +1033,18 @@ func (s *Service) VerifyAPIKey(ctx context.Context, req *authv1.VerifyAPIKeyRequ
 			ProjectID:      derefString(row.ProjectID),
 			IsSystem:       row.IsSystem,
 		}
-		// The effective hot-path caps (the minimum of the non-zero
-		// organization, project and personal limits) ride the verdict. A
-		// read error logs a warning and degrades to the organization-only
-		// rule (fail-open): an auth outage over a quota-display hiccup
-		// would stop all inference.
-		hotPath := s.effectiveHotPathLimits(ctx, row)
+		// The effective and per-scope hot-path caps ride the verdict. A
+		// read failure uses the last known value or fails closed: a cap
+		// that silently reads unlimited during an outage is not a cap.
+		hotPath, err := s.effectiveHotPathLimits(ctx, row)
+		if err != nil {
+			return nil, err
+		}
 		verdict.MaxConcurrentRequests = hotPath.MaxConcurrentRequests
 		verdict.MaxOutputTokensPerRequest = hotPath.MaxOutputTokensPerRequest
 		verdict.MaxTokensPerMinute = hotPath.MaxTokensPerMinute
 		verdict.MaxInputTokens = hotPath.MaxInputTokens
+		verdict.ScopedLimits = hotPath.ScopedLimits
 		if err := cache.Set(ctx, digest, verdict, s.apiKeyCacheTTL()); err != nil {
 			// A cache write failure only costs performance, not security.
 			logger.S().Warnw("auth: cache verdict write failed", "key_id", row.ID, "err", err)
@@ -1063,14 +1088,10 @@ func (s *Service) VerifyAPIKey(ctx context.Context, req *authv1.VerifyAPIKeyRequ
 		return nil, err
 	}
 
-	// Funds gate: a verified key still needs an account that can pay for
-	// the call. Metering settles closed hours, so without this check a
-	// drained prepaid balance would keep serving inference until the next
-	// settlement pass (and then overdraw). Denial is 10502 → HTTP 402.
-	if err := s.checkInferenceFunds(ctx, verdict, req.GetModel()); err != nil {
-		return nil, err
-	}
+	return verdict, nil
+}
 
+func verifyAPIKeyResponse(verdict *keyVerdict) *authv1.VerifyAPIKeyResponse {
 	return &authv1.VerifyAPIKeyResponse{
 		Response:                  okResponse(),
 		OrganizationId:            verdict.OrganizationID,
@@ -1084,7 +1105,7 @@ func (s *Service) VerifyAPIKey(ctx context.Context, req *authv1.VerifyAPIKeyRequ
 		MaxInputTokens:            verdict.MaxInputTokens,
 		OwnerUserId:               verdict.OwnerUserID,
 		ProjectId:                 verdict.ProjectID,
-	}, nil
+	}
 }
 
 // hotPathLimits are the limits that ride the key verdict and are enforced on
@@ -1094,42 +1115,91 @@ type hotPathLimits struct {
 	MaxOutputTokensPerRequest int64
 	MaxTokensPerMinute        int64
 	MaxInputTokens            int64
+	ScopedLimits              scopeLimits
 }
 
 // effectiveHotPathLimits resolves the caps the data plane enforces. The
-// three-level resolver wins when wired; the organization-only reader is the
-// fallback; both degrade to unlimited on a read error (a quota read must not
-// stop authentication; the Redis admission controller still fails closed when
-// it cannot answer).
-func (s *Service) effectiveHotPathLimits(ctx context.Context, row *APIKey) hotPathLimits {
+// four-level resolver wins when wired. On a read error it uses the last good
+// value for a bounded window; with no such value it fails closed. The
+// organization-only reader is retained for the transitional deployment where
+// the full resolver has not been wired.
+func (s *Service) effectiveHotPathLimits(ctx context.Context, row *APIKey) (hotPathLimits, error) {
+	projectID := derefString(row.ProjectID)
+	userID := derefString(row.OwnerUserID)
+	fallbackKey := quotaFallbackKey(row.OrganizationID, projectID, userID)
+
 	if s.quotaResolver != nil {
-		q, err := s.quotaResolver.EffectiveQuota(ctx, row.OrganizationID,
-			derefString(row.ProjectID), derefString(row.OwnerUserID))
-		if err == nil {
-			return hotPathLimits{
-				MaxConcurrentRequests:     q.MaxConcurrentRequests,
-				MaxOutputTokensPerRequest: q.MaxOutputTokensPerRequest,
-				MaxTokensPerMinute:        q.MaxTokensPerMinute,
-				MaxInputTokens:            q.MaxInputTokens,
+		q, err := s.quotaResolver.ScopedQuota(ctx, row.OrganizationID, projectID, userID)
+		if err != nil {
+			if last, ok := s.quotaFallback.get(fallbackKey); ok {
+				logger.S().Warnw("auth: effective quota read failed, using last known limits",
+					"org", row.OrganizationID, "key", row.ID, "err", err)
+				return last, nil
 			}
+			logger.S().Errorw("auth: effective quota read failed, refusing admission",
+				"org", row.OrganizationID, "key", row.ID, "err", err)
+			return hotPathLimits{}, apierrors.Wrap(apierrors.CodeInternal, err,
+				"auth: effective quota unavailable")
 		}
-		logger.S().Warnw("auth: effective quota read failed, degrading to the organization rule",
-			"org", row.OrganizationID, "key", row.ID, "err", err)
+		limits := hotPathFromScopedQuota(q)
+		s.quotaFallback.set(fallbackKey, limits)
+		return limits, nil
 	}
 	if s.orgQuotaReader == nil {
-		return hotPathLimits{}
+		return hotPathLimits{}, nil
 	}
 	q, err := s.orgQuotaReader.OrgQuota(ctx, row.OrganizationID)
 	if err != nil {
-		logger.S().Warnw("auth: org quota read failed, degrading to unlimited",
-			"org", row.OrganizationID, "err", err)
-		return hotPathLimits{}
+		if last, ok := s.quotaFallback.get(fallbackKey); ok {
+			logger.S().Warnw("auth: org quota read failed, using last known limits",
+				"org", row.OrganizationID, "key", row.ID, "err", err)
+			return last, nil
+		}
+		logger.S().Errorw("auth: org quota read failed, refusing admission",
+			"org", row.OrganizationID, "key", row.ID, "err", err)
+		return hotPathLimits{}, apierrors.Wrap(apierrors.CodeInternal, err,
+			"auth: organization quota unavailable")
 	}
+	limits := hotPathFromOrgQuota(q)
+	s.quotaFallback.set(fallbackKey, limits)
+	return limits, nil
+}
+
+func hotPathFromScopedQuota(q tenancy.ScopedQuota) hotPathLimits {
+	effective := q.Effective()
+	return hotPathLimits{
+		MaxConcurrentRequests:     effective.MaxConcurrentRequests,
+		MaxOutputTokensPerRequest: effective.MaxOutputTokensPerRequest,
+		MaxTokensPerMinute:        effective.MaxTokensPerMinute,
+		MaxInputTokens:            effective.MaxInputTokens,
+		ScopedLimits: scopeLimits{
+			Organization: scopeLimitFromQuota(q.Organization),
+			Project:      scopeLimitFromQuota(q.Project),
+			User:         scopeLimitFromQuota(q.User),
+			Member:       scopeLimitFromQuota(q.Member),
+		},
+	}
+}
+
+func hotPathFromOrgQuota(q tenancy.OrgQuota) hotPathLimits {
 	return hotPathLimits{
 		MaxConcurrentRequests:     q.MaxConcurrentRequests,
 		MaxOutputTokensPerRequest: q.MaxOutputTokensPerRequest,
 		MaxTokensPerMinute:        q.MaxTokensPerMinute,
 		MaxInputTokens:            q.MaxInputTokens,
+		ScopedLimits: scopeLimits{
+			Organization: scopeLimit{
+				MaxConcurrentRequests: q.MaxConcurrentRequests,
+				MaxTokensPerMinute:    q.MaxTokensPerMinute,
+			},
+		},
+	}
+}
+
+func scopeLimitFromQuota(q tenancy.QuotaLimits) scopeLimit {
+	return scopeLimit{
+		MaxConcurrentRequests: q.MaxConcurrentRequests,
+		MaxTokensPerMinute:    q.MaxTokensPerMinute,
 	}
 }
 

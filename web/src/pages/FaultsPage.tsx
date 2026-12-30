@@ -4,11 +4,13 @@
 // root-cause, target-type, search, pagination).
 
 import { useCallback, useEffect, useState } from 'react';
-import { ErrorBanner, Pagination, StateBadge } from '../components';
+import { ErrorBanner, FilterBar, PageHeader, PageState, Pagination, StateBadge } from '../components';
+import { SavedViews } from '../components/SavedViews';
 import { useApi } from '../surface';
 import { useOrg } from '../org';
 import { useI18n } from '../i18n';
 import { navigate } from '../router';
+import { offsetFromParam, useDebouncedValue, useUrlState } from '../url-state';
 import { formatTime, type Incident, type ListIncidentsResponse } from '../api';
 import SeverityBadge from './faults/SeverityBadge';
 
@@ -29,17 +31,32 @@ export default function FaultsPage() {
   const api = useApi();
   const { orgId } = useOrg();
   const { t, tEnum } = useI18n();
+  const url = useUrlState();
+  const status = url.get('status');
+  const severity = url.get('severity');
+  const rootCause = url.get('rootCause');
+  const targetType = url.get('targetType');
+  const search = url.get('search');
+  const offset = offsetFromParam(url.get('page.offset'), PAGE_SIZE);
+  const [searchInput, setSearchInput] = useState(search);
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [total, setTotal] = useState(0);
-  const [offset, setOffset] = useState(0);
-  const [status, setStatus] = useState('');
-  const [severity, setSeverity] = useState('');
-  const [rootCause, setRootCause] = useState('');
-  const [targetType, setTargetType] = useState('');
-  const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [permissionDenied, setPermissionDenied] = useState(false);
+  const debouncedSearch = useDebouncedValue(searchInput, 300);
+
+  // Keep the input in sync when the URL changes from navigation (back/forward
+  // or a shared link), then write the debounced value back to the URL.
+  useEffect(() => {
+    setSearchInput(search);
+  }, [search]);
+  useEffect(() => {
+    if (debouncedSearch !== search) {
+      url.update({ search: debouncedSearch || null, 'page.offset': null });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedSearch, search]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -74,69 +91,68 @@ export default function FaultsPage() {
   if (permissionDenied) {
     return (
       <div>
-        <div className="page-header">
-          <h1>{t('fault.title')}</h1>
-        </div>
-        <div className="empty-state" data-testid="fault-permission-denied">
-          {t('fault.permissionDenied')}
-        </div>
+        <PageHeader title={t('fault.title')} />
+        <PageState kind="permission" message={t('fault.permissionDenied')} testId="fault-permission-denied" />
       </div>
     );
   }
 
   return (
     <div>
-      <div className="page-header">
-        <div>
-          <h1>{t('fault.title')}</h1>
-          <div className="subtitle">{t('fault.subtitle')}</div>
-        </div>
-      </div>
+      <PageHeader
+        title={t('fault.title')}
+        subtitle={t('fault.subtitle')}
+        actions={(
+          <button
+            className="secondary"
+            data-testid="fault-policy-link"
+            onClick={() => navigate('/admin/faults/policy')}
+          >
+            {t('nav.faultPolicy')}
+          </button>
+        )}
+      />
 
       {error && <ErrorBanner message={error} />}
 
-      <div className="filter-bar">
+      <FilterBar>
         <input
           data-testid="fault-search"
           placeholder={t('fault.search')}
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            setOffset(0);
-          }}
+          value={searchInput}
+          onChange={(e) => setSearchInput(e.target.value)}
         />
-        <select data-testid="fault-filter-status" value={status} onChange={(e) => { setStatus(e.target.value); setOffset(0); }}>
+        <select data-testid="fault-filter-status" value={status} onChange={(e) => url.update({ status: e.target.value || null, 'page.offset': null })}>
           <option value="">{t('fault.allStatuses')}</option>
           {STATUSES.map((s) => (
             <option key={s} value={s}>{tEnum('state', s)}</option>
           ))}
         </select>
-        <select data-testid="fault-filter-severity" value={severity} onChange={(e) => { setSeverity(e.target.value); setOffset(0); }}>
+        <select data-testid="fault-filter-severity" value={severity} onChange={(e) => url.update({ severity: e.target.value || null, 'page.offset': null })}>
           <option value="">{t('fault.allSeverities')}</option>
           {SEVERITIES.map((s) => (
             <option key={s} value={s}>{tEnum('state', s)}</option>
           ))}
         </select>
-        <select data-testid="fault-filter-root-cause" value={rootCause} onChange={(e) => { setRootCause(e.target.value); setOffset(0); }}>
+        <select data-testid="fault-filter-root-cause" value={rootCause} onChange={(e) => url.update({ rootCause: e.target.value || null, 'page.offset': null })}>
           <option value="">{t('fault.allRootCauses')}</option>
           {ROOT_CAUSES.map((r) => (
             <option key={r} value={r}>{tEnum('state', r)}</option>
           ))}
         </select>
-        <select data-testid="fault-filter-target-type" value={targetType} onChange={(e) => { setTargetType(e.target.value); setOffset(0); }}>
+        <select data-testid="fault-filter-target-type" value={targetType} onChange={(e) => url.update({ targetType: e.target.value || null, 'page.offset': null })}>
           <option value="">{t('fault.allTargetTypes')}</option>
           {TARGET_TYPES.map((tt) => (
             <option key={tt} value={tt}>{tEnum('state', tt)}</option>
           ))}
         </select>
-      </div>
+        <SavedViews storageKey="faults" testId="fault-saved-views" />
+      </FilterBar>
 
       {loading ? (
-        <div className="loading">{t('common.loading')}</div>
+        <PageState kind="loading" />
       ) : incidents.length === 0 ? (
-        <div className="empty-state" data-testid="fault-empty">
-          {t('fault.empty')}
-        </div>
+        <PageState kind="empty" message={t('fault.empty')} testId="fault-empty" />
       ) : (
         <table className="data-table" data-testid="fault-table">
           <thead>
@@ -145,6 +161,8 @@ export default function FaultsPage() {
               <th>{t('fault.status')}</th>
               <th>{t('fault.rootCause')}</th>
               <th>{t('fault.target')}</th>
+              <th>{t('fault.alert')}</th>
+              <th>{t('fault.owner')}</th>
               <th>{t('fault.autoRecovered')}</th>
               <th>{t('fault.started')}</th>
               <th>{t('fault.resolved')}</th>
@@ -162,6 +180,17 @@ export default function FaultsPage() {
                 <td><StateBadge state={inc.status} /></td>
                 <td><span className="badge">{inc.rootCause}</span></td>
                 <td>{inc.targetType}: {inc.targetName}</td>
+                <td data-testid={`fault-alert-${inc.incidentId}`}>
+                  {inc.falsePositive
+                    ? t('fault.falsePositive')
+                    : inc.silencedUntil
+                      ? t('fault.silenced')
+                      : inc.acknowledgedAt
+                        ? t('fault.acked')
+                        : t('fault.unacked')}
+                  {inc.escalationLevel ? ` · ${t('fault.escalatedCount', { count: inc.escalationLevel })}` : ''}
+                </td>
+                <td>{inc.owner || '—'}</td>
                 <td>{inc.autoRecovered ? '✓' : '—'}</td>
                 <td>{formatTime(inc.startedAt)}</td>
                 <td>{inc.resolvedAt ? formatTime(inc.resolvedAt) : '—'}</td>
@@ -171,7 +200,7 @@ export default function FaultsPage() {
         </table>
       )}
 
-      <Pagination total={total} offset={offset} limit={PAGE_SIZE} onPageChange={setOffset} />
+      <Pagination total={total} offset={offset} limit={PAGE_SIZE} onPageChange={url.setOffset} />
     </div>
   );
 }

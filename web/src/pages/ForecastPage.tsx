@@ -36,6 +36,8 @@ interface GetForecastResponse {
   history: ForecastBucket[];
   forecast: ForecastPoint[];
   summary: { totalTokens: string; totalCostCents: string };
+  confidenceLevel: number;
+  assumptions: string[];
 }
 
 const RANGE_PRESETS = [
@@ -61,7 +63,7 @@ function rangeFor(preset: string): { since: number; until: number } {
 export default function ForecastPage() {
   const api = useApi();
   const { orgId } = useOrg();
-  const { t } = useI18n();
+  const { t, tOr } = useI18n();
   const [preset, setPreset] = useState('30d');
   const [dimension, setDimension] = useState('organization');
   const [dimensionValue, setDimensionValue] = useState('');
@@ -93,8 +95,11 @@ export default function ForecastPage() {
           }));
         }
         case 'project': {
+          const projectQuery = orgId
+            ? `organizationId=${encodeURIComponent(orgId)}&page.limit=100`
+            : 'page.limit=100';
           const d = await api.get<{ projects?: Array<Record<string, unknown>> }>(
-            '/api/v1/admin/tenancy/projects?page.limit=100',
+            `/api/v1/admin/tenancy/projects?${projectQuery}`,
             orgId,
           );
           return (d.projects || []).map((p) => ({
@@ -305,16 +310,37 @@ export default function ForecastPage() {
             </div>
           </div>
 
+          <section className="panel forecast-method" data-testid="forecast-method">
+            <h3>{t('forecast.methodTitle')}</h3>
+            <div className="usage-panel-hint">
+              {t('forecast.methodValue', {
+                method: data?.method
+                  ? tOr(`forecast.method.${data.method}`, data.method)
+                  : '—',
+                level: Math.round((data?.confidenceLevel || 0) * 100),
+              })}
+            </div>
+            <ul className="muted">
+              {(data?.assumptions || []).map((a, i) => (
+                <li key={a}>{tOr(`forecast.assumption.${i + 1}`, a)}</li>
+              ))}
+            </ul>
+            <p className="muted" data-testid="forecast-budget-note">
+              {t('forecast.budgetNote')}
+            </p>
+          </section>
+
           <section className="panel usage-trend-panel">
             <div className="usage-panel-head">
               <div>
                 <h3>{t('forecast.chartTitle')}</h3>
                 <div className="usage-panel-hint">{t('forecast.chartHint')}</div>
               </div>
-              <div className="metric-switcher">
+              <div className="usage-range-pills" role="group" aria-label={t('usage.metricLabel')}>
                 <button
                   type="button"
-                  className={metric === 'tokens' ? '' : ''}
+                  className={metric === 'tokens' ? 'usage-range-pill active' : 'usage-range-pill'}
+                  aria-pressed={metric === 'tokens'}
                   data-testid="forecast-metric-tokens"
                   onClick={() => setMetric('tokens')}
                 >
@@ -322,7 +348,8 @@ export default function ForecastPage() {
                 </button>
                 <button
                   type="button"
-                  className={metric === 'cost' ? '' : ''}
+                  className={metric === 'cost' ? 'usage-range-pill active' : 'usage-range-pill'}
+                  aria-pressed={metric === 'cost'}
                   data-testid="forecast-metric-cost"
                   onClick={() => setMetric('cost')}
                 >

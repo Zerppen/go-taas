@@ -5,10 +5,12 @@
 // control offers Model / API key only.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { navigate } from '../../router';
 import { useApi } from '../../surface';
 import { useOrg } from '../../org';
 import { useI18n } from '../../i18n';
 import { formatMoney } from '../../display';
+import type { GetMyQuotaResponse } from '../../api';
 import { ErrorBanner } from '../../components';
 import ForecastChart, { type ForecastMetric } from '../../components/ForecastChart';
 
@@ -36,6 +38,8 @@ interface GetForecastResponse {
   history: ForecastBucket[];
   forecast: ForecastPoint[];
   summary: { totalTokens: string; totalCostCents: string };
+  confidenceLevel: number;
+  assumptions: string[];
 }
 
 const RANGE_PRESETS = [
@@ -55,7 +59,7 @@ function rangeFor(preset: string): { since: number; until: number } {
 export default function UserForecastPage() {
   const api = useApi();
   const { orgId } = useOrg();
-  const { t } = useI18n();
+  const { t, tOr } = useI18n();
   const [preset, setPreset] = useState('30d');
   const [dimension, setDimension] = useState('model');
   const [dimensionValue, setDimensionValue] = useState('');
@@ -65,8 +69,27 @@ export default function UserForecastPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [stale, setStale] = useState(false);
+  const [budget, setBudget] = useState<GetMyQuotaResponse | null>(null);
 
   const range = useMemo(() => rangeFor(preset), [preset]);
+
+  // Budget/quota context is loaded separately and only as reference:
+  // the forecast itself neither reads nor enforces these limits.
+  useEffect(() => {
+    let active = true;
+    if (!orgId) return () => { active = false; };
+    api
+      .get<GetMyQuotaResponse>('/api/v1/quotas', orgId)
+      .then((res) => {
+        if (active) setBudget(res);
+      })
+      .catch(() => {
+        if (active) setBudget(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, orgId]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -101,6 +124,17 @@ export default function UserForecastPage() {
   const forecast = data?.forecast || [];
   const summary = data?.summary;
   const dataThrough = data ? parseInt(data.dataThrough || '0', 10) : 0;
+  const personalLimited = Number(budget?.personalQuota?.monthlySpendLimitCents || '0') > 0;
+  const personalRemaining = personalLimited
+    ? formatMoney(budget?.personalRemainingCents, budget?.currency)
+    : t('common.unlimited');
+  const projectBudgets = (budget?.projectMemberQuotas || []).filter(
+    (p) => Number(p.effective?.monthlySpendLimitCents || '0') > 0,
+  );
+  const projectRemainingCents = projectBudgets.reduce(
+    (sum, p) => sum + Number(p.remainingCents || '0'),
+    0,
+  );
 
   return (
     <div data-testid="forecast-page">
@@ -213,17 +247,58 @@ export default function UserForecastPage() {
             </div>
           </div>
 
+          <section className="panel forecast-method" data-testid="forecast-method">
+            <h3>{t('forecast.methodTitle')}</h3>
+            <div className="muted">
+              {t('forecast.methodValue', {
+                method: data?.method
+                  ? tOr(`forecast.method.${data.method}`, data.method)
+                  : '—',
+                level: Math.round((data?.confidenceLevel || 0) * 100),
+              })}
+            </div>
+            <ul className="muted">
+              {(data?.assumptions || []).map((a, i) => (
+                <li key={a}>{tOr(`forecast.assumption.${i + 1}`, a)}</li>
+              ))}
+            </ul>
+            <p className="muted" data-testid="forecast-budget-note">
+              {t('forecast.budgetNote')}
+            </p>
+            {budget && (
+              <p className="muted" data-testid="forecast-budget-context">
+                {t('forecast.budgetContext', {
+                  personal: personalRemaining,
+                  projects: projectBudgets.length,
+                  projectRemaining: formatMoney(String(projectRemainingCents), budget.currency),
+                })}{' '}
+                <button
+                  type="button"
+                  className="link-button"
+                  data-testid="forecast-open-quotas"
+                  onClick={() => navigate('/quotas')}
+                >
+                  {t('forecast.openQuotas')}
+                </button>
+              </p>
+            )}
+          </section>
+
           <div className="panel">
-            <div className="metric-switcher">
+            <div className="usage-range-pills" role="group" aria-label={t('usage.metricLabel')}>
               <button
-                className={metric === 'tokens' ? '' : 'secondary'}
+                type="button"
+                className={metric === 'tokens' ? 'usage-range-pill active' : 'usage-range-pill'}
+                aria-pressed={metric === 'tokens'}
                 data-testid="forecast-metric-tokens"
                 onClick={() => setMetric('tokens')}
               >
                 {t('forecast.tokens')}
               </button>
               <button
-                className={metric === 'cost' ? '' : 'secondary'}
+                type="button"
+                className={metric === 'cost' ? 'usage-range-pill active' : 'usage-range-pill'}
+                aria-pressed={metric === 'cost'}
                 data-testid="forecast-metric-cost"
                 onClick={() => setMetric('cost')}
               >

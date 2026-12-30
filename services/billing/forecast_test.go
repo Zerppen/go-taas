@@ -95,6 +95,8 @@ func TestGetForecast(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "linear_trend", resp.GetMethod())
+	assert.Equal(t, forecastConfidenceLevel, resp.GetConfidenceLevel())
+	assert.NotEmpty(t, resp.GetAssumptions())
 	assert.Equal(t, int32(30), resp.GetHorizonDays())
 	assert.NotEmpty(t, resp.GetHistory())
 	assert.NotEmpty(t, resp.GetForecast())

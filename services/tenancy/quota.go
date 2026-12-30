@@ -20,8 +20,8 @@ const (
 	// MaxOutputTokensPerRequestMax is the upper bound for the
 	// per-request output-token cap.
 	MaxOutputTokensPerRequestMax = 32768
-	// MaxTokensPerMinuteMax is the upper bound for the rolling-minute
-	// token budget.
+	// MaxTokensPerMinuteMax is the upper bound for the per-minute token
+	// budget.
 	MaxTokensPerMinuteMax = 10_000_000
 	// MaxInputTokensMax is the upper bound for the per-request prompt
 	// token cap.
@@ -37,8 +37,8 @@ type OrgQuota struct {
 	// MonthlySpendLimitCents is the organization account's cross-mode
 	// monthly spend cap; 0 = unlimited.
 	MonthlySpendLimitCents int64
-	// MaxTokensPerMinute is the organization-wide rolling-minute token
-	// budget; 0 = unlimited.
+	// MaxTokensPerMinute is the organization-wide token budget; 0 =
+	// unlimited.
 	MaxTokensPerMinute int64
 	// MaxInputTokens is the per-request prompt token cap; 0 = unlimited.
 	MaxInputTokens int64

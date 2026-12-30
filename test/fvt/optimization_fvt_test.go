@@ -21,8 +21,10 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/go-taas/go-taas/pkg/config"
+	apierrors "github.com/go-taas/go-taas/pkg/errors"
 	"github.com/go-taas/go-taas/pkg/grpcmiddleware"
 	"github.com/go-taas/go-taas/pkg/server"
+	"github.com/go-taas/go-taas/services/auth"
 	"github.com/go-taas/go-taas/services/billing"
 	"github.com/go-taas/go-taas/services/image"
 	"github.com/go-taas/go-taas/services/infer"
@@ -68,6 +70,7 @@ func newOptimizationEnv(t *testing.T) *optimizationEnv {
 	require.NoError(t, model.MigrateSchemaForFVT(db))
 	require.NoError(t, image.MigrateSchemaForFVT(db))
 	require.NoError(t, tenancy.MigrateSchemaForFVT(db))
+	require.NoError(t, auth.MigrateSchemaForFVT(db))
 	require.NoError(t, db.Create(&tenancy.Organization{
 		ID: "org-fvt", DisplayName: "org-fvt", State: tenancy.StateActive,
 	}).Error)
@@ -76,6 +79,9 @@ func newOptimizationEnv(t *testing.T) *optimizationEnv {
 	}).Error)
 	require.NoError(t, db.Create(&tenancy.OrgMember{
 		OrganizationID: "org-fvt", UserID: "user-fvt", Role: tenancy.RoleMember, JoinedAt: time.Now().UTC(),
+	}).Error)
+	require.NoError(t, db.Create(&tenancy.Project{
+		ID: "proj-fvt", OrganizationID: "org-fvt", DisplayName: "proj-fvt", State: tenancy.StateActive,
 	}).Error)
 	t.Cleanup(func() {
 		sqlDB, _ := db.DB()
@@ -89,6 +95,7 @@ func newOptimizationEnv(t *testing.T) *optimizationEnv {
 
 	svc := optimization.NewForFVT(db)
 	svc.SetRoleGuard(tenancy.NewRoleGuard(db))
+	svc.SetProjectAdminChecker(fvtProjectAdminChecker{})
 	// The card-type seam (R3's fleet gate): the seeded A800 fleet.
 	svc.SetCardTypeLister(fvtCardTypeLister{types: []optimization.CardTypePair{{Vendor: "nvidia", CardType: "A800"}}})
 
@@ -120,6 +127,17 @@ type fvtCardTypeLister struct {
 // ListCardTypes implements optimization.CardTypeLister.
 func (l fvtCardTypeLister) ListCardTypes(context.Context) ([]optimization.CardTypePair, error) {
 	return l.types, nil
+}
+
+// fvtProjectAdminChecker authorizes the one seeded project for the
+// project-scope FVT; the project-role rules themselves are unit-tested.
+type fvtProjectAdminChecker struct{}
+
+func (fvtProjectAdminChecker) RequireProjectAdmin(_ context.Context, projectID string) error {
+	if projectID == "proj-fvt" {
+		return nil
+	}
+	return apierrors.New(apierrors.CodeForbidden)
 }
 
 // optimizationTestConfig returns the optimization section with small
@@ -257,8 +275,11 @@ func (e *optimizationEnv) seedOptCharges(t *testing.T, modelA string) {
 	t.Helper()
 	now := time.Now().UTC()
 	hour := now.Unix() - 3600
+	owner := "user-fvt"
+	project := "proj-fvt"
 	require.NoError(t, e.db.Create(&billing.ChargeRecord{
 		ID: "charge-1", OrganizationID: "org-fvt", APIKeyID: "key-1",
+		OwnerUserID: &owner, ProjectID: &project,
 		ModelID: modelA, AcceleratorType: "default",
 		PeriodStart: hour, PeriodEnd: hour + 3600,
 		PromptTokens: 2000, CompletionTokens: 1000, CachedTokens: 0,
@@ -388,10 +409,37 @@ func TestFVTOptimizationRuleMatrix(t *testing.T) {
 	r1, _ := items[0].(map[string]any)
 	alternatives, _ := r1["alternatives"].([]any)
 	assert.NotEmpty(t, alternatives, "R1 must list the cheaper alternative")
+	assert.Equal(t, "customer", r1["beneficiary"], "R1 is a customer bill saving estimate")
+	assert.Equal(t, "billable_spend", r1["savingsBasis"])
+	assumptions, _ := r1["assumptions"].([]any)
+	require.NotEmpty(t, assumptions, "R1 must state what it did and did not verify")
+	assert.Contains(t, fmt.Sprint(assumptions), "capability")
+	inputsJSON, _ := r1["inputsJson"].(string)
+	require.NotEmpty(t, inputsJSON)
+	var inputs map[string]any
+	require.NoError(t, json.Unmarshal([]byte(inputsJSON), &inputs))
+	assert.Contains(t, inputs, "current_monthly_cost")
+	assert.Contains(t, inputs, "candidate_monthly_cost")
 	acting, _ := r1["actingPage"].(map[string]any)
 	require.NotNil(t, acting)
 	route, _ := acting["route"].(string)
 	assert.Contains(t, route, "/admin/models/", "admin acting link targets the grant page")
+
+	// Project scope returns only project/key rows: the seeded charge is
+	// attributed to proj-fvt, so project-level model and key rows appear
+	// while the organization model row and the service row do not.
+	code, body = env.call(t, http.MethodGet,
+		"/api/v1/admin/optimization/recommendations?project_id=proj-fvt&status=all", nil, true)
+	require.Equal(t, http.StatusOK, code, "project scope: %v", body)
+	projectRecs, _ := body["recommendations"].([]any)
+	require.NotEmpty(t, projectRecs)
+	for _, raw := range projectRecs {
+		rec, _ := raw.(map[string]any)
+		targetType, _ := rec["targetType"].(string)
+		rule, _ := rec["rule"].(string)
+		assert.NotEqual(t, optimization.TargetOrgModel, targetType, "project scope has no organization model row")
+		assert.NotEqual(t, optimization.RuleIdleService, rule, "project scope has no service row")
+	}
 
 	// The overview totals the active set (AC1).
 	code, body = env.call(t, http.MethodGet, "/api/v1/admin/optimization", nil, true)
@@ -400,6 +448,10 @@ func TestFVTOptimizationRuleMatrix(t *testing.T) {
 	require.NotNil(t, overview)
 	total, _ := overview["totalEstimatedMonthlySaving"].(string)
 	assert.NotEmpty(t, total)
+	customer, _ := overview["customerEstimatedMonthlySaving"].(string)
+	platform, _ := overview["platformEstimatedMonthlySaving"].(string)
+	assert.NotEmpty(t, customer, "overview splits customer savings")
+	assert.NotEmpty(t, platform, "overview splits platform savings")
 }
 
 // TestFVTOptimizationDismissRestoreLifecycle covers the dismiss and
@@ -522,9 +574,18 @@ func TestFVTOptimizationUserSurfaceMasking(t *testing.T) {
 		assert.NotContains(t, route, "/admin/", "user acting links never target the admin surface")
 	}
 
-	// The user can dismiss and restore their own recommendation.
-	first, _ := items[0].(map[string]any)
-	id, _ := first["recommendationId"].(string)
+	// A key-level recommendation is visible on both the user and the
+	// organization surface, so it isolates the surface-keyed dismissal.
+	var keyRec map[string]any
+	for _, raw := range items {
+		rec, _ := raw.(map[string]any)
+		if rec["rule"] == optimization.RuleBatch {
+			keyRec = rec
+			break
+		}
+	}
+	require.NotNil(t, keyRec, "the seeded offline workload must yield an R2 key recommendation")
+	id, _ := keyRec["recommendationId"].(string)
 	code, body = env.call(t, http.MethodPost, "/api/v1/optimization/recommendations/"+id+":dismiss",
 		map[string]any{"reason": "not_applicable"}, false)
 	require.Equal(t, http.StatusOK, code)
@@ -539,6 +600,21 @@ func TestFVTOptimizationUserSurfaceMasking(t *testing.T) {
 	detail, _ := body["recommendation"].(map[string]any)
 	status, _ = detail["status"].(string)
 	assert.Equal(t, "active", status, "user dismissal is surface-scoped")
+
+	// A user-scoped model recommendation is not part of the organization
+	// surface: the id is treated as not found rather than leaked.
+	var userScopedID string
+	for _, raw := range items {
+		rec, _ := raw.(map[string]any)
+		if rec["rule"] == optimization.RuleSubstitution && rec["targetType"] == optimization.TargetUserModel {
+			userScopedID, _ = rec["recommendationId"].(string)
+			break
+		}
+	}
+	if userScopedID != "" {
+		_, body = env.call(t, http.MethodGet, "/api/v1/admin/optimization/recommendations/"+userScopedID, nil, true)
+		assert.EqualValues(t, 13201, codeOf(body), "user-scoped row must be 13201 on the org surface")
+	}
 
 	// A foreign recommendation id on the user surface is 13201, not a
 	// leak (AC9) — seed a second org's row directly.

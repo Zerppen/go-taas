@@ -341,8 +341,20 @@ billing:
   cycleReset:
     enabled: true
     interval: 1m
+  # payment controls the payment subsystem. The built-in mock channel is a
+  # test/demo adapter: it is seeded and accepted by the payment flow only when
+  # mockEnabled is explicitly true. Production must leave this false and use a
+  # real PSP adapter; otherwise any pending intent could be self-paid.
+  payment:
+    mockEnabled: false
+    # secretEncryptionKey encrypts PSP credentials stored with a payment
+    # channel. Empty falls back to a development-only key derived from the MQ
+    # namespace; production must set it.
+    secretEncryptionKey: ""
   # autoRecharge configures the feature-14 auto-recharge runner: it tops
-  # up prepaid accounts whose balance falls below their threshold.
+  # up prepaid accounts whose balance falls below their threshold. It needs
+  # the mock payment channel, so it stays idle while payment.mockEnabled is
+  # false.
   autoRecharge:
     enabled: true
     interval: 1m

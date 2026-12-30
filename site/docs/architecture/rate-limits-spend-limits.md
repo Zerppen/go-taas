@@ -8,6 +8,17 @@
 | Related documents | [Requirement Analysis and UI/UX Design](../design/rate-limits-spend-limits.md) · [Architecture Design](../design/architecture.md) §2.1 `auth`, §2.6 `billing`, §3.3 the Inference Gateway's API Key authentication chain · [API Key Lifecycle Management](./api-key-management.md) — the `api_keys` table and `VerifyAPIKey` being extended · [Balance (Prepaid) & Quota (Postpaid) Account Modes](./balance-quota.md) — the billing account, `CheckFunds`, and 10502 being extended · [Usage Dashboards & Per-Request Cost Attribution](./usage-dashboard.md) — the balance/quota widget that will surface spend-limit progress |
 | Status | Implemented |
 
+> **Implementation update:** per-key RPM remains the gateway's local Wasm
+> token bucket (one per worker, so it is an approximation rather than a hard
+> cross-worker cap). Per-key TPM is now enforced by `auth` in Redis as a
+> rolling token bucket driven by Redis time, refilled over 60 seconds and
+> reconciled on actual usage; it no longer uses a fixed clock-minute window.
+> Cross-request admission runs before the funds hold, Redis admission fails
+> closed, and 429 responses carry `Retry-After`. For requests that reserve
+> state the gateway uses a platform admission id from `auth`, not the caller's
+> `x-request-id`. See [Service Quota Management](./service-quota-management.md)
+> for the current tiers, TPM buckets and resource quotas.
+
 ---
 
 ## 1. Overview and Goals

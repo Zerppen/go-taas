@@ -56,6 +56,50 @@ service FaultService {
       body: "*"
     };
   }
+
+  // AcknowledgeIncident records that an operator has taken ownership of
+  // the alert (admin surface). Idempotent.
+  rpc AcknowledgeIncident(AcknowledgeIncidentRequest) returns (AcknowledgeIncidentResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/admin/faults/{incident_id}:acknowledge"
+      body: "*"
+    };
+  }
+
+  // AssignIncident sets the incident owner (admin surface). An empty
+  // owner clears the assignment.
+  rpc AssignIncident(AssignIncidentRequest) returns (AssignIncidentResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/admin/faults/{incident_id}:assign"
+      body: "*"
+    };
+  }
+
+  // SilenceIncident mutes notifications for the incident until a point
+  // in time. An until of 0 clears the silence.
+  rpc SilenceIncident(SilenceIncidentRequest) returns (SilenceIncidentResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/admin/faults/{incident_id}:silence"
+      body: "*"
+    };
+  }
+
+  // EscalateIncident raises the incident's escalation level, optionally
+  // moving ownership to the next responder.
+  rpc EscalateIncident(EscalateIncidentRequest) returns (EscalateIncidentResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/admin/faults/{incident_id}:escalate"
+      body: "*"
+    };
+  }
+
+  // MarkIncidentFalsePositive closes an alert as a false positive.
+  rpc MarkIncidentFalsePositive(MarkIncidentFalsePositiveRequest) returns (MarkIncidentFalsePositiveResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/admin/faults/{incident_id}:false-positive"
+      body: "*"
+    };
+  }
 }
 
 // Incident is the FR1.1 projection.
@@ -69,6 +113,21 @@ message Incident {
   int64 started_at = 7;   // unix seconds
   int64 resolved_at = 8;  // unix seconds, 0 = active
   bool auto_recovered = 9;
+  // Alert workflow: ownership, acknowledgement, silencing, escalation
+  // and false-positive triage.
+  string owner = 10;
+  int64 acknowledged_at = 11;   // unix seconds, 0 = unacknowledged
+  string acknowledged_by = 12;
+  int64 silenced_until = 13;    // unix seconds, 0 = not silenced
+  string silenced_by = 14;
+  string silence_reason = 15;
+  bool false_positive = 16;
+  string false_positive_by = 17;
+  int64 false_positive_at = 18; // unix seconds
+  int32 escalation_level = 19;
+  int64 escalated_at = 20;      // unix seconds
+  string escalated_by = 21;
+  string escalation_reason = 22;
 }
 
 // IncidentStep is one diagnosis-timeline step (AD11).
@@ -158,4 +217,54 @@ message OverrideRecoveryActionRequest {
 message OverrideRecoveryActionResponse {
   taas.common.v1.Response response = 1;
   RecoveryAction action = 2; // the overridden action
+}
+message AcknowledgeIncidentRequest {
+  string incident_id = 1;
+}
+
+message AcknowledgeIncidentResponse {
+  taas.common.v1.Response response = 1;
+  Incident incident = 2;
+}
+
+message AssignIncidentRequest {
+  string incident_id = 1;
+  string owner = 2; // operator user id; empty clears the assignment
+}
+
+message AssignIncidentResponse {
+  taas.common.v1.Response response = 1;
+  Incident incident = 2;
+}
+
+message SilenceIncidentRequest {
+  string incident_id = 1;
+  int64 until = 2;      // unix seconds; 0 clears an existing silence
+  string reason = 3;
+}
+
+message SilenceIncidentResponse {
+  taas.common.v1.Response response = 1;
+  Incident incident = 2;
+}
+
+message EscalateIncidentRequest {
+  string incident_id = 1;
+  string reason = 2;
+  string owner = 3; // optional next owner
+}
+
+message EscalateIncidentResponse {
+  taas.common.v1.Response response = 1;
+  Incident incident = 2;
+}
+
+message MarkIncidentFalsePositiveRequest {
+  string incident_id = 1;
+  string reason = 2;
+}
+
+message MarkIncidentFalsePositiveResponse {
+  taas.common.v1.Response response = 1;
+  Incident incident = 2;
 }

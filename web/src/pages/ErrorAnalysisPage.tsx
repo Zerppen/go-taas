@@ -3,57 +3,36 @@
 // a top-causes table. Admin surface: route /admin/errors, API
 // /api/v1/admin/errors.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useApi } from '../surface';
 import { useOrg } from '../org';
 import { useI18n } from '../i18n';
 import { navigate } from '../router';
 import { ErrorBanner, Pagination } from '../components';
+import OpsRangeControls from '../components/OpsRangeControls';
 import ErrorChart, { type ErrorMetric } from '../components/ErrorChart';
 import ErrorCards from '../components/ErrorCards';
 import ErrorCausesTable from '../components/ErrorCausesTable';
+import { SavedViews } from '../components/SavedViews';
+import { offsetFromParam } from '../url-state';
+import { opsLink, useOpsOptions, useOpsRange } from '../ops';
 import { type GetErrorAnalysisOverviewResponse } from '../api';
 
 const PAGE_SIZE = 20;
-const RANGE_PRESETS = [
-  { id: '24h', labelKey: 'errors.range24h', hours: 24 },
-  { id: '7d', labelKey: 'errors.range7d', hours: 7 * 24 },
-  { id: '30d', labelKey: 'errors.range30d', hours: 30 * 24 },
-  { id: 'custom', labelKey: 'errors.customRange', hours: 0 },
-];
-
-function rangeFor(preset: string, customSince: string, customUntil: string): { since: number; until: number } {
-  const now = Math.floor(Date.now() / 1000);
-  if (preset === 'custom') {
-    const until = customUntil ? Math.floor(new Date(customUntil).getTime() / 1000) : now;
-    const since = customSince
-      ? Math.floor(new Date(customSince).getTime() / 1000)
-      : until - 24 * 3600;
-    return { since, until };
-  }
-  const hours = RANGE_PRESETS.find((p) => p.id === preset)?.hours || 24;
-  return { since: now - hours * 3600, until: now };
-}
 
 export default function ErrorAnalysisPage() {
   const api = useApi();
   const { orgId } = useOrg();
   const { t } = useI18n();
-  const [preset, setPreset] = useState('24h');
-  const [customSince, setCustomSince] = useState('');
-  const [customUntil, setCustomUntil] = useState('');
-  const [modelFilter, setModelFilter] = useState('');
-  const [metric, setMetric] = useState<ErrorMetric>('errorCount');
+  const { url, preset, since, until, range, setPreset, setCustom } = useOpsRange();
+  const options = useOpsOptions(api, orgId);
+  const modelFilter = url.get('model_id');
+  const metric = url.get('metric') === 'errorRate' ? 'errorRate' : 'errorCount';
+  const offset = offsetFromParam(url.get('page.offset'), PAGE_SIZE);
   const [data, setData] = useState<GetErrorAnalysisOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [stale, setStale] = useState(false);
-  const [offset, setOffset] = useState(0);
-
-  const range = useMemo(
-    () => rangeFor(preset, customSince, customUntil),
-    [preset, customSince, customUntil],
-  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -85,7 +64,6 @@ export default function ErrorAnalysisPage() {
   const cards = data?.cards || null;
   const series = data?.series || [];
   const causes = data?.causes || [];
-
   const pageRows = causes.slice(offset, offset + PAGE_SIZE);
 
   const dataThrough = cards ? parseInt(cards.dataThrough || '0', 10) : 0;
@@ -120,33 +98,16 @@ export default function ErrorAnalysisPage() {
         </div>
       )}
 
-      <div className="toolbar" style={{ marginBottom: 14 }} data-testid="errors-filter-range">
-        {RANGE_PRESETS.map((p) => (
-          <button
-            key={p.id}
-            className={preset === p.id ? '' : 'secondary'}
-            data-testid={`errors-range-${p.id}`}
-            onClick={() => setPreset(p.id)}
-          >
-            {t(p.labelKey)}
-          </button>
-        ))}
-        {preset === 'custom' && (
-          <>
-            <input
-              type="datetime-local"
-              data-testid="errors-custom-since"
-              value={customSince}
-              onChange={(e) => setCustomSince(e.target.value)}
-            />
-            <input
-              type="datetime-local"
-              data-testid="errors-custom-until"
-              value={customUntil}
-              onChange={(e) => setCustomUntil(e.target.value)}
-            />
-          </>
-        )}
+      <OpsRangeControls
+        preset={preset}
+        since={since}
+        until={until}
+        labelPrefix="errors"
+        testIdPrefix="errors"
+        testId="errors-filter-range"
+        onPreset={setPreset}
+        onCustom={setCustom}
+      >
         <span className="toolbar-spacer" />
         <label className="muted" htmlFor="errors-model-filter">
           {t('errors.modelFilter')}
@@ -155,18 +116,42 @@ export default function ErrorAnalysisPage() {
           id="errors-model-filter"
           data-testid="errors-filter-model"
           value={modelFilter}
-          onChange={(e) => {
-            setModelFilter(e.target.value);
-            setOffset(0);
-          }}
+          onChange={(e) => url.update({ model_id: e.target.value || null, 'page.offset': null })}
         >
           <option value="">{t('errors.allModels')}</option>
-          {causes.map((c) => (
-            <option key={c.errorCode} value={c.errorCode}>
-              {c.errorCode}
+          {options.models.map((m) => (
+            <option key={m.modelId} value={m.modelId}>
+              {m.name || m.modelId}
             </option>
           ))}
         </select>
+      </OpsRangeControls>
+
+      <div className="toolbar" style={{ marginBottom: 14 }} data-testid="errors-investigate">
+        <span className="muted">{t('ops.investigate.title')}</span>
+        <button
+          className="secondary"
+          data-testid="errors-open-request-logs"
+          onClick={() => navigate(opsLink('/admin/request-logs', range, { model_id: modelFilter || null, status: 'error' }))}
+        >
+          {t('reqlogs.title')}
+        </button>
+        <button
+          className="secondary"
+          data-testid="errors-open-traces"
+          onClick={() => navigate(opsLink('/admin/traces', range, { model_id: modelFilter || null, status: 'error' }))}
+        >
+          {t('traces.title')}
+        </button>
+        <button
+          className="secondary"
+          data-testid="errors-open-observability"
+          onClick={() => navigate(opsLink('/admin/observability', range, { model_id: modelFilter || null }))}
+        >
+          {t('observability.title')}
+        </button>
+        <span className="toolbar-spacer" />
+        <SavedViews storageKey="errors" testId="errors-saved-views" />
       </div>
 
       {cards && <ErrorCards cards={cards} />}
@@ -182,7 +167,7 @@ export default function ErrorAnalysisPage() {
                 className={metric === m ? '' : 'secondary'}
                 data-testid={`errors-metric-${m}`}
                 disabled={loading}
-                onClick={() => setMetric(m)}
+                onClick={() => url.update({ metric: m === 'errorCount' ? null : m })}
               >
                 {t(`errors.metric.${m}`)}
               </button>
@@ -202,13 +187,13 @@ export default function ErrorAnalysisPage() {
           <>
             <ErrorCausesTable
               rows={pageRows}
-              onSelect={(code) => navigate(`/admin/errors/${code}`)}
+              onSelect={(code) => navigate(opsLink(`/admin/errors/${encodeURIComponent(code)}`, range, { model_id: modelFilter || null }))}
             />
             <Pagination
               offset={offset}
               limit={PAGE_SIZE}
               total={causes.length}
-              onPageChange={setOffset}
+              onPageChange={(next) => url.update({ 'page.offset': next > 0 ? String(next) : null })}
             />
           </>
         )}

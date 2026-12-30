@@ -44,6 +44,7 @@ import ServiceDetailPage from './pages/ServiceDetailPage';
 import ClustersPage from './pages/ClustersPage';
 import ClusterDetailPage from './pages/ClusterDetailPage';
 import GatewaySettingsPage from './pages/GatewaySettingsPage';
+import BillingSettingsPage from './pages/BillingSettingsPage';
 import DisplaySettingsPage from './pages/DisplaySettingsPage';
 import ProvidersPage from './pages/ProvidersPage';
 import ProviderDetailPage from './pages/ProviderDetailPage';
@@ -82,13 +83,12 @@ import UserNotificationsPage from './pages/user/UserNotificationsPage';
 import UserModelObservabilityPage from './pages/user/UserModelObservabilityPage';
 import ActivityPage from './pages/user/ActivityPage';
 import ObservabilityPage from './pages/ObservabilityPage';
+import RequestLogsPage from './pages/RequestLogsPage';
 import ModelObservabilityPage from './pages/ModelObservabilityPage';
 import TracesPage from './pages/TracesPage';
 import TraceDetailPage from './pages/TraceDetailPage';
 import UserTracesPage from './pages/user/UserTracesPage';
 import UserTraceDetailPage from './pages/user/UserTraceDetailPage';
-import CostAnalyticsPage from './pages/CostAnalyticsPage';
-import CostDetailPage from './pages/CostDetailPage';
 import ForecastPage from './pages/ForecastPage';
 import QuotasPage from './pages/QuotasPage';
 import QuotaHistoryPage from './pages/QuotaHistoryPage';
@@ -99,6 +99,7 @@ import OptimizationPage from './pages/OptimizationPage';
 import VGPUPoolsPage from './pages/VGPUPoolsPage';
 import VGPUPoolDetailPage from './pages/VGPUPoolDetailPage';
 import FaultsPage from './pages/FaultsPage';
+import OpsOverviewPage from './pages/OpsOverviewPage';
 import FaultDetailPage from './pages/FaultDetailPage';
 import FaultPolicyPage from './pages/FaultPolicyPage';
 import SystemStatusPage from './pages/SystemStatusPage';
@@ -265,6 +266,7 @@ function AdminSurface() {
               <Route path="/admin/clusters" element={<ClustersPage />} />
               <Route path="/admin/clusters/:clusterId" element={<ClusterDetailPage />} />
               <Route path="/admin/settings" element={<GatewaySettingsPage />} />
+              <Route path="/admin/billing-settings" element={<BillingSettingsPage />} />
               <Route path="/admin/display-settings" element={<DisplaySettingsPage />} />
               <Route path="/admin/providers" element={<ProvidersPage />} />
               <Route path="/admin/providers/:providerId" element={<ProviderDetailPage />} />
@@ -297,10 +299,9 @@ function AdminSurface() {
               <Route path="/admin/notifications" element={<AdminNotificationsPage />} />
               <Route path="/admin/observability" element={<ObservabilityPage />} />
               <Route path="/admin/observability/models/:modelId" element={<ModelObservabilityPage />} />
+              <Route path="/admin/request-logs" element={<RequestLogsPage />} />
               <Route path="/admin/traces" element={<TracesPage />} />
               <Route path="/admin/traces/:traceId" element={<TraceDetailPage />} />
-              <Route path="/admin/cost" element={<CostAnalyticsPage />} />
-              <Route path="/admin/cost/:dimension/:value" element={<CostDetailPage />} />
               <Route path="/admin/forecast" element={<ForecastPage />} />
               <Route path="/admin/quotas" element={<QuotasPage />} />
               <Route path="/admin/quotas/:orgId/history" element={<QuotaHistoryPage />} />
@@ -311,6 +312,7 @@ function AdminSurface() {
               <Route path="/admin/vgpu-pools" element={<VGPUPoolsPage />} />
               <Route path="/admin/vgpu-pools/:poolId" element={<VGPUPoolDetailPage />} />
               <Route path="/admin/faults" element={<FaultsPage />} />
+              <Route path="/admin/ops" element={<OpsOverviewPage />} />
               <Route path="/admin/faults/policy" element={<FaultPolicyPage />} />
               <Route path="/admin/faults/:incidentId" element={<FaultDetailPage />} />
               <Route path="/admin/status" element={<SystemStatusPage />} />
@@ -319,7 +321,7 @@ function AdminSurface() {
               <Route path="/admin/batch" element={<AdminBatchPage />} />
               <Route path="/admin/batch/:batchId" element={<AdminBatchDetailPage />} />
               <Route path="/admin/prompts" element={<AdminPromptsPage />} />
-              <Route path="*" element={<NotFoundPage homePath="/admin/models" homeLabel="Models" />} />
+              <Route path="*" element={<NotFoundPage homePath="/admin/ops" homeLabel="Ops" />} />
             </Routes>
           </AdminShell>
           )}

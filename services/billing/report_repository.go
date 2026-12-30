@@ -225,15 +225,66 @@ func (r *ReportRepository) ListScheduleRuns(ctx context.Context, scheduleID stri
 	return rows, total, nil
 }
 
-// DueSchedules returns the active schedules whose next run is due (v1:
-// all active schedules, since the schedule runner materializes each
-// relative range on every tick and the frequency is advisory).
+// DueSchedules returns the active schedules whose next run is due now.
 func (r *ReportRepository) DueSchedules(ctx context.Context) ([]*ReportSchedule, error) {
+	return r.DueSchedulesAt(ctx, time.Now().UTC())
+}
+
+// DueSchedulesAt returns active schedules whose next run is due at now.
+// A schedule that has never run is due immediately; afterwards the cadence
+// is evaluated in the schedule's IANA timezone (daily at local midnight,
+// weekly on Monday local midnight, monthly on the first local day of the
+// month).
+func (r *ReportRepository) DueSchedulesAt(ctx context.Context, now time.Time) ([]*ReportSchedule, error) {
 	var rows []*ReportSchedule
 	if err := r.DB(ctx).Where("status = ?", ScheduleStatusActive).Find(&rows).Error; err != nil {
 		return nil, apierrors.Wrap(apierrors.CodeInternal, err, "billing: due schedules lookup failed")
 	}
-	return rows, nil
+	due := rows[:0]
+	for _, row := range rows {
+		if scheduleDue(row, now) {
+			due = append(due, row)
+		}
+	}
+	return due, nil
+}
+
+// scheduleDue reports whether a schedule's next run is at or before now.
+func scheduleDue(sc *ReportSchedule, now time.Time) bool {
+	if sc.LastRunAt == nil {
+		return true
+	}
+	location, err := time.LoadLocation(sc.Timezone)
+	if err != nil || sc.Timezone == "" {
+		location = time.UTC
+	}
+	next := nextScheduleRun(sc.LastRunAt.In(location), sc.Frequency, location)
+	return !now.Before(next)
+}
+
+// nextScheduleRun computes the first cadence boundary strictly after the
+// previous run. The boundary is local midnight of the schedule timezone:
+// daily advances one day, weekly advances to the next Monday, and monthly
+// advances to the first day of the following month. AddDate keeps the
+// local wall-clock midnight across DST changes.
+func nextScheduleRun(last time.Time, frequency string, location *time.Location) time.Time {
+	local := last.In(location)
+	day := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, location)
+	switch frequency {
+	case ReportFrequencyDaily:
+		return day.AddDate(0, 0, 1)
+	case ReportFrequencyWeekly:
+		daysUntilMonday := (int(time.Monday) - int(local.Weekday()) + 7) % 7
+		if daysUntilMonday == 0 {
+			daysUntilMonday = 7
+		}
+		return day.AddDate(0, 0, daysUntilMonday)
+	case ReportFrequencyMonthly:
+		return time.Date(local.Year(), local.Month()+1, 1, 0, 0, 0, 0, location)
+	}
+	// Unknown legacy frequencies keep the pre-frequency behavior: due on
+	// every pass instead of never running.
+	return time.Time{}
 }
 
 // MarkScheduleRun updates a schedule's last_run_at after a run is
@@ -250,8 +301,11 @@ func (r *ReportRepository) MarkScheduleRun(ctx context.Context, id string, at ti
 type ReportBucketRow struct {
 	Bucket           int64
 	OrganizationID   string
+	OrganizationName string
 	APIKeyID         string
+	APIKeyName       string
 	ModelID          string
+	ModelName        string
 	RequestCount     int64
 	PromptTokens     int64
 	CompletionTokens int64
@@ -268,7 +322,7 @@ type ReportBucketRow struct {
 // 86400 (daily). The aggregation is computed in Go over the range's
 // charge rows to stay portable across the SQLite FVT/unit-test database
 // and the production PostgreSQL database (the observability pattern).
-func (r *ReportRepository) AggregateChargeRecords(ctx context.Context, orgFilter string, since, until, bucketSize int64, dimension string) ([]ReportBucketRow, error) {
+func (r *ReportRepository) AggregateChargeRecords(ctx context.Context, orgFilter string, since, until, bucketSize int64, dimension string, location *time.Location) ([]ReportBucketRow, error) {
 	base := r.DB(ctx).Model(&ChargeRecord{}).
 		Where("period_start >= ? AND period_start < ?", since, until)
 	if orgFilter != "" {
@@ -281,7 +335,7 @@ func (r *ReportRepository) AggregateChargeRecords(ctx context.Context, orgFilter
 	byKey := make(map[string]*ReportBucketRow)
 	for i := range rows {
 		cr := &rows[i]
-		bucket := bucketStart(cr.PeriodStart, bucketSize)
+		bucket := bucketStartInLocation(cr.PeriodStart, bucketSize, location)
 		key := reportBucketKey(bucket, dimension, cr)
 		acc := byKey[key]
 		if acc == nil {
@@ -299,7 +353,7 @@ func (r *ReportRepository) AggregateChargeRecords(ctx context.Context, orgFilter
 		acc.CompletionTokens += cr.CompletionTokens
 		acc.CachedTokens += cr.CachedTokens
 		acc.ReasoningTokens += cr.ReasoningTokens
-		acc.TotalTokens += cr.PromptTokens + cr.CompletionTokens + cr.CachedTokens + cr.ReasoningTokens
+		acc.TotalTokens += cr.PromptTokens + cr.CompletionTokens + cr.ReasoningTokens
 		acc.CostCents += int64(cr.Amount*100 + 0.5)
 	}
 	out := make([]ReportBucketRow, 0, len(byKey))
@@ -314,7 +368,7 @@ func (r *ReportRepository) AggregateChargeRecords(ctx context.Context, orgFilter
 // records for the filters and range: the most recent period_start
 // truncated to the bucket boundary, minus one bucket. 0 when no charge
 // records match.
-func (r *ReportRepository) ChargeWatermark(ctx context.Context, orgFilter string, since, until, bucketSize int64) (int64, error) {
+func (r *ReportRepository) ChargeWatermark(ctx context.Context, orgFilter string, since, until, bucketSize int64, location *time.Location) (int64, error) {
 	base := r.DB(ctx).Model(&ChargeRecord{}).
 		Where("period_start >= ? AND period_start < ?", since, until)
 	if orgFilter != "" {
@@ -327,7 +381,7 @@ func (r *ReportRepository) ChargeWatermark(ctx context.Context, orgFilter string
 	if max == 0 {
 		return 0, nil
 	}
-	last := bucketStart(max, bucketSize)
+	last := bucketStartInLocation(max, bucketSize, location)
 	return last - bucketSize, nil
 }
 
@@ -347,6 +401,25 @@ func reportBucketKey(bucket int64, dimension string, cr *ChargeRecord) string {
 // bucketStart truncates a unix timestamp to the bucket boundary.
 func bucketStart(ts, bucketSize int64) int64 {
 	return ts - ts%bucketSize
+}
+
+// bucketStartInLocation truncates a unix timestamp to a bucket boundary
+// on the report's local calendar: local midnight for daily buckets and
+// the local wall-clock hour for hourly buckets. A nil location falls
+// back to UTC.
+func bucketStartInLocation(ts, bucketSize int64, location *time.Location) int64 {
+	if location == nil {
+		location = time.UTC
+	}
+	t := time.Unix(ts, 0).In(location)
+	switch bucketSize {
+	case 86400:
+		return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, location).Unix()
+	case 3600:
+		return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), 0, 0, 0, location).Unix()
+	default:
+		return bucketStart(ts, bucketSize)
+	}
 }
 
 // sortReportRows orders aggregation rows by bucket then dimension value

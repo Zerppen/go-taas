@@ -1,10 +1,12 @@
 // CostCards renders the cost analytics KPI tiles: total cost, total tokens,
 // average cost per request and the top dimension's share. The wire carries
-// integer cents/tokens; cost-per-request and share are derived client-side.
+// micro-unit money and integer tokens; cost-per-request and share are derived
+// client-side. The headline uses exact micros so it agrees with usage and the
+// breakdown table instead of rounding each record.
 
 import type { CostAnalyticsCard } from '../api';
 import { formatTime } from '../api';
-import { formatMicros, formatMoney } from '../display';
+import { formatMicros } from '../display';
 import { useI18n } from '../i18n';
 
 function avgCostPerRequest(card: CostAnalyticsCard): string {
@@ -33,7 +35,7 @@ export default function CostCards({
     <div className="usage-kpi-grid" data-testid="cost-cards">
       <div className="usage-kpi" data-testid="cost-card-total-cost">
         <div className="usage-kpi-label">{t('costCards.totalCost')}</div>
-        <div className="usage-kpi-value">{formatMoney(cards.totalCostCents)}</div>
+        <div className="usage-kpi-value">{formatMicros(cards.totalCostMicros)}</div>
         <div className="usage-kpi-note">{t('common.dataThrough', { time: dataThrough })}</div>
       </div>
       <div className="usage-kpi" data-testid="cost-card-tokens">

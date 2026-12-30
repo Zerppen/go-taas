@@ -13,12 +13,15 @@ import (
 type ChargeGroup struct {
 	OrganizationID   string
 	APIKeyID         string
+	OwnerUserID      string
+	ProjectID        string
 	ModelID          string
 	Card             string
 	Requests         int64
 	PromptTokens     int64
 	CompletionTokens int64
 	CachedTokens     int64
+	ReasoningTokens  int64
 	Spend            float64
 }
 
@@ -114,6 +117,11 @@ type catalogReader interface {
 	ImageEngines(ctx context.Context) (map[string]string, error)
 	// OrgNames returns org_id -> display name.
 	OrgNames(ctx context.Context) (map[string]string, error)
+	// ProjectNames returns project_id -> display name.
+	ProjectNames(ctx context.Context) (map[string]string, error)
+	// UserNames returns user_id -> display name (falling back to the
+	// username).
+	UserNames(ctx context.Context) (map[string]string, error)
 }
 
 // CardTypeLister is implemented by the accelerator service (its
@@ -133,14 +141,16 @@ func (r *gormChargeReader) ChargeGroups(ctx context.Context, since time.Time) ([
 	var rows []ChargeGroup
 	err := r.db.WithContext(ctx).
 		Table("charge_records").
-		Select("organization_id, api_key_id, model_id, accelerator_type AS card, "+
+		Select("organization_id, api_key_id, COALESCE(owner_user_id, '') AS owner_user_id, "+
+			"COALESCE(project_id, '') AS project_id, model_id, accelerator_type AS card, "+
 			"SUM(request_count) AS requests, "+
 			"SUM(prompt_tokens) AS prompt_tokens, "+
 			"SUM(completion_tokens) AS completion_tokens, "+
 			"SUM(cached_tokens) AS cached_tokens, "+
+			"SUM(reasoning_tokens) AS reasoning_tokens, "+
 			"SUM(amount) AS spend").
 		Where("priced = ? AND period_start >= ?", true, since.Unix()).
-		Group("organization_id, api_key_id, model_id, accelerator_type").
+		Group("organization_id, api_key_id, COALESCE(owner_user_id, ''), COALESCE(project_id, ''), model_id, accelerator_type").
 		Scan(&rows).Error
 	return rows, err
 }
@@ -282,6 +292,50 @@ func (r *gormCatalogReader) OrgGrants(ctx context.Context) (map[string]map[strin
 			out[row.ModelID] = map[string]bool{}
 		}
 		out[row.ModelID][row.OrgID] = true
+	}
+	return out, nil
+}
+
+// ProjectNames implements catalogReader: project_id -> display name.
+func (r *gormCatalogReader) ProjectNames(ctx context.Context) (map[string]string, error) {
+	var rows []struct {
+		ID          string
+		DisplayName string
+	}
+	if err := r.db.WithContext(ctx).
+		Table("projects").
+		Select("id, display_name").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(rows))
+	for _, row := range rows {
+		out[row.ID] = row.DisplayName
+	}
+	return out, nil
+}
+
+// UserNames implements catalogReader: user_id -> display name, falling
+// back to the username when no display name is set.
+func (r *gormCatalogReader) UserNames(ctx context.Context) (map[string]string, error) {
+	var rows []struct {
+		ID          string
+		DisplayName string
+		Username    string
+	}
+	if err := r.db.WithContext(ctx).
+		Table("users").
+		Select("id, display_name, username").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(rows))
+	for _, row := range rows {
+		name := row.DisplayName
+		if name == "" {
+			name = row.Username
+		}
+		out[row.ID] = name
 	}
 	return out, nil
 }

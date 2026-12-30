@@ -26,6 +26,19 @@ export class ApiError extends Error {
   }
 }
 
+// isPermissionDenied reports whether an admin API failure means the caller
+// lacks the platform role (or is using the wrong console's session). The
+// gateway puts the numeric code in the error message for some pages and in
+// the typed error for others, so both forms are checked.
+export function isPermissionDenied(error: unknown): boolean {
+  if (error && typeof error === 'object' && 'code' in error) {
+    const code = (error as { code?: unknown }).code;
+    if (code === 10036 || code === 10038) return true;
+  }
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /\b(10036|10038)\b/.test(message);
+}
+
 // ---- realm-scoped storage keys (feature-17 AD5) ----
 
 export function tokenKey(realm: Realm): string {
@@ -801,6 +814,9 @@ export interface ObservabilityCard {
   errorCount: string;
   avgLatencyMs: string;
   p95LatencyMs: string;
+  p99LatencyMs: string;
+  ttftP50Ms: string;
+  ttftP95Ms: string;
   outputTokensPerSec: string;
   inputTokensPerSec: string;
   dataThrough: string;
@@ -813,6 +829,7 @@ export interface ModelObservabilityRow {
   errorCount: string;
   avgLatencyMs: string;
   p95LatencyMs: string;
+  p99LatencyMs: string;
   outputTokensPerSec: string;
   dataThrough: string;
 }
@@ -823,6 +840,7 @@ export interface ObservabilitySeriesPoint {
   errorCount: string;
   avgLatencyMs: string;
   p95LatencyMs: string;
+  p99LatencyMs: string;
   outputTokensPerSec: string;
   inputTokensPerSec: string;
 }
@@ -834,6 +852,7 @@ export interface ObservabilityKeyRow {
   errorCount: string;
   avgLatencyMs: string;
   p95LatencyMs: string;
+  p99LatencyMs: string;
   outputTokensPerSec: string;
 }
 
@@ -1172,6 +1191,25 @@ export interface ListRequestLogsResponse {
   pageMeta?: PageMeta;
 }
 
+/**
+ * requestLogStatusParam maps the console's URL-friendly status value to the
+ * proto enum name the gateway accepts in ListRequestLogsRequest.status.
+ * The wire field is an enum, so "status=error" is rejected; the selector
+ * keeps human-readable values while the request carries the enum identity.
+ */
+export function requestLogStatusParam(status: string | null | undefined): string {
+  switch ((status || '').trim().toLowerCase()) {
+    case 'success':
+      return 'REQUEST_LOG_STATUS_SUCCESS';
+    case 'error':
+      return 'REQUEST_LOG_STATUS_ERROR';
+    case 'streaming':
+      return 'REQUEST_LOG_STATUS_STREAMING';
+    default:
+      return '';
+  }
+}
+
 // ---- playground (feature #12) ----
 
 export interface PlaygroundInferResponse {
@@ -1480,6 +1518,16 @@ export interface BillingAccount {
   monthlySpendLimitCents?: string;
   spentThisCycleCents?: string;
   spendLimitUsagePercent?: number;
+  // Auto-recharge rule (prepaid only). Threshold 0 tops up on negative
+  // balance; daily cap 0 means unlimited.
+  autoRechargeEnabled?: boolean;
+  autoRechargeThresholdCents?: string;
+  autoRechargeTopupCents?: string;
+  autoRechargeDailyCapCents?: string;
+  // organizationName/organizationState are populated on the platform fleet
+  // view so an account row identifies its tenant without another lookup.
+  organizationName?: string;
+  organizationState?: string;
 }
 
 export interface BillingTransaction {
@@ -1522,6 +1570,11 @@ export interface ListOrganizationBalancesResponse {
   balances?: OrganizationBalance[];
   pageMeta?: PageMeta;
   currency?: string;
+  // Fleet-wide headline counts; they ignore pagination and table filters.
+  fundedCount?: string;
+  noAccountCount?: string;
+  prepaidCount?: string;
+  prepaidTotalCents?: string;
 }
 
 export interface RechargeOrganizationResponse {
@@ -2069,7 +2122,7 @@ export interface AlternativeModel {
 export interface OptimizationRecommendation {
   recommendationId: string;
   rule: string; // r1_substitution | r2_batch | r3_idle_service | r4_cache
-  targetType: string; // org_model | api_key | service
+  targetType: string; // org_model | project_model | user_model | api_key | service
   targetId: string;
   targetDisplay: string;
   suggestion: string;
@@ -2087,6 +2140,9 @@ export interface OptimizationRecommendation {
   firstSeenAt: string;
   lastComputedAt: string;
   alternatives: AlternativeModel[]; // R1 only
+  assumptions: string[];
+  savingsBasis: string;
+  beneficiary: string; // customer | platform
 }
 
 export interface RuleCount {
@@ -2104,6 +2160,8 @@ export interface OptimizationOverview {
   topOrganizationId: string; // admin only
   topOrganizationName: string;
   topOrganizationSaving: string;
+  customerEstimatedMonthlySaving: string;
+  platformEstimatedMonthlySaving: string;
 }
 
 export interface GetOptimizationOverviewResponse {
@@ -2136,6 +2194,21 @@ export interface GetMyOptimizationResponse {
   response: ResponseEnvelope;
   overview: OptimizationOverview;
   recommendations: OptimizationRecommendation[];
+}
+
+// ---- platform billing settings ----
+// The default billing mode a newly created organization's account starts
+// in. Platform-admin surface only.
+
+export interface PlatformBillingSettings {
+  defaultBillingMode: string; // prepaid | postpaid
+  billingCurrency: string;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface GetPlatformBillingSettingsResponse extends PlatformBillingSettings {
+  response: ResponseEnvelope;
 }
 
 // ---- Service quotas (feature #51) ----
@@ -2333,6 +2406,19 @@ export interface Incident {
   startedAt: string;
   resolvedAt: string;
   autoRecovered: boolean;
+  owner?: string;
+  acknowledgedAt?: string;
+  acknowledgedBy?: string;
+  silencedUntil?: string;
+  silencedBy?: string;
+  silenceReason?: string;
+  falsePositive?: boolean;
+  falsePositiveBy?: string;
+  falsePositiveAt?: string;
+  escalationLevel?: number;
+  escalatedAt?: string;
+  escalatedBy?: string;
+  escalationReason?: string;
 }
 
 export interface IncidentStep {

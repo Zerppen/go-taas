@@ -4,17 +4,19 @@ import (
 	"time"
 )
 
-// PaymentChannel is a payment channel registry row (feature-14 AD1).
-// v1 ships a mock channel that is always available and auto-pays on a
-// :pay callback.
+// PaymentChannel is a payment channel registry row (feature-14 AD1). The
+// mock channel settles through the :pay endpoint; a real PSP channel
+// settles through its signed callback. Config holds the encrypted
+// provider configuration of a real channel.
 type PaymentChannel struct {
 	// ID is the channel id (e.g. "mock").
 	ID string `gorm:"primaryKey;size:64"`
-	// Type is the channel type ("mock"; real PSP types follow).
+	// Type selects the payment adapter ("mock", "stripe", "wechat" or "alipay").
 	Type string `gorm:"size:32;not null"`
 	// DisplayName is the human-readable name.
 	DisplayName string `gorm:"size:128;not null"`
-	// Config is a JSON config string (empty for mock).
+	// Config is the provider configuration JSON (empty for mock). PSP
+	// secrets inside it are encrypted at rest.
 	Config string `gorm:"type:text"`
 	// Enabled reports whether the channel accepts new intents.
 	Enabled bool `gorm:"not null;default:true"`
@@ -42,6 +44,13 @@ type PaymentIntent struct {
 	IdempotencyKey string `gorm:"size:128;not null;uniqueIndex"`
 	// Reference is a free-text note.
 	Reference string `gorm:"size:255"`
+	// Currency is the ISO 4217 currency the intent was created in.
+	Currency string `gorm:"size:8"`
+	// PayURL is the hosted-checkout URL returned by a real PSP and stored so
+	// the console can reopen it; empty until the provider session exists.
+	PayURL string `gorm:"type:text"`
+	// ProviderRef is the PSP's identifier for the checkout session.
+	ProviderRef string `gorm:"size:255;index"`
 	// CreatedAt is the intent creation time.
 	CreatedAt time.Time
 	// PaidAt is when the intent was paid (zero until paid).
@@ -58,8 +67,10 @@ func (PaymentIntent) TableName() string { return "payment_intents" }
 type Invoice struct {
 	// ID is the server-generated UUID v4, exposed as invoice_id.
 	ID string `gorm:"primaryKey;type:uuid"`
-	// BillID is the source bill (unique: one invoice per bill).
-	BillID string `gorm:"type:uuid;not null;uniqueIndex"`
+	// BillID identifies the source bill (unique: one invoice per bill).
+	// It is the organization and UTC month-start joined by a colon, so it
+	// must be stored as text rather than a UUID.
+	BillID string `gorm:"size:128;not null;uniqueIndex"`
 	// OrganizationID is the billed org.
 	OrganizationID string `gorm:"size:64;not null;index"`
 	// PeriodStart/PeriodEnd are the bill period bounds (unix seconds).

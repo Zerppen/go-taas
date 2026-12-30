@@ -7,6 +7,8 @@
 | 归属模块 | `auth`（组织、项目，及各模块消费的租户上下文校验），配合 `infer`、`metering`、`billing`（既有范围查询上的组织校验） |
 | 相关文档 | [架构设计](./architecture.zh-cn.md) — 第 2.1 节 `auth`（多租户职责）、第 3.1 节管理面/用户面分离 · [API Key 管理](./api-key-management.zh-cn.md) — 本特性为之落地真实行的过渡期组织范围 Key（其 D7） · [Token 计量凭证与异步结算](./metering.zh-cn.md) — 组织范围的用量（其 D8） · [模型 × 卡型价格矩阵与阶梯定价](./pricing.zh-cn.md) — 组织范围的计费记录与账单（其 FR5.3） |
 | 状态 | 已实现 |
+ 
+> **2026-12 更新：** 创建组织时还会按平台默认计费模式开通该组织的计费账户，组织与账户在同一事务内提交。详见 [余额与配额](./balance-quota.zh-cn.md) 与 [控制台用量/计费整理](./console-billing-usage-consolidation.zh-cn.md)。
 
 ---
 

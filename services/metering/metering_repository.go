@@ -341,7 +341,7 @@ func (r *Repository) UsageSummary(ctx context.Context, orgID string, since, unti
 			Count      int64
 		}
 		q := r.DB(ctx).Model(&Voucher{}).
-			Select("model_id AS group_key, SUM(prompt_tokens) AS prompt, SUM(completion_tokens) AS completion, "+
+			Select("model_id AS group_key, SUM(prompt_tokens) AS prompt, SUM(completion_tokens) AS completion, " +
 				"SUM(cached_tokens) AS cached, SUM(reasoning_tokens) AS reasoning, COUNT(*) AS count")
 		q = applyVoucherRangeOrg(q, orgID, since, until)
 		if err := q.Where("settled_usage_record_id IS NOT NULL").Group("model_id").Scan(&settled).Error; err != nil {
@@ -367,7 +367,7 @@ func (r *Repository) UsageSummary(ctx context.Context, orgID string, since, unti
 		Count      int64
 	}
 	pq := r.DB(ctx).Model(&Voucher{}).
-		Select(groupExpr+" AS group_key, SUM(prompt_tokens) AS prompt, SUM(completion_tokens) AS completion, "+
+		Select(groupExpr + " AS group_key, SUM(prompt_tokens) AS prompt, SUM(completion_tokens) AS completion, " +
 			"SUM(cached_tokens) AS cached, SUM(reasoning_tokens) AS reasoning, COUNT(*) AS count")
 	pq = applyVoucherRangeOrg(pq, orgID, since, until)
 	if err := pq.Where("settled_usage_record_id IS NULL").Group(groupExpr).Scan(&pending).Error; err != nil {
@@ -514,6 +514,7 @@ type RequestLogFilter struct {
 	OrganizationID string
 	APIKeyID       string
 	ModelID        string
+	RequestID      string
 	Status         string
 	Since          int64
 	Until          int64
@@ -559,6 +560,9 @@ func (r *Repository) ListRequestLogs(ctx context.Context, filter RequestLogFilte
 	}
 	if filter.ModelID != "" {
 		query = query.Where("model_id = ?", filter.ModelID)
+	}
+	if filter.RequestID != "" {
+		query = query.Where("request_id = ?", filter.RequestID)
 	}
 	if filter.Status != "" {
 		query = query.Where("status = ?", filter.Status)

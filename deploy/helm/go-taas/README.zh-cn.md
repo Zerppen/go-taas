@@ -255,7 +255,7 @@ helm install taas deploy/helm/go-taas \
   --set auth.seedSso.adminLocalPassword='<YourStr0ng!Pass>'
 ```
 
-在不做其他覆盖时，Release 会在集群内置备 PostgreSQL、Redis 与 RabbitMQ，把它们的凭据（以及两个加密主密钥）
+在不做其他覆盖时，Release 会在集群内置备 PostgreSQL、Redis 与 RabbitMQ，把它们的凭据（以及加密主密钥）
 生成到 Chart Secret 中，并把控制面自动连上去。默认**不部署** Keycloak（`dependencies.keycloak.mode:
 disabled`）：平台在自己的账号体系中 seed 管理员 `admin`，密码取自 `auth.seedSso.adminLocalPassword`，
 因此不需要任何 IdP 即可登录。密码需满足策略（至少 8 位，且大写/小写/数字/符号中至少三类）。控制器管理的
@@ -371,6 +371,7 @@ dependencies:
 | `redis-password` | `CONFIG_REDIS_PASSWORD`（实例未启用认证时为 `""`） |
 | `webhook-secret-encryption-key` | `CONFIG_WEBHOOK_SECRETENCRYPTIONKEY`（可选；仅在通过其他方式配置该密钥时可省略） |
 | `provider-secret-encryption-key` | `CONFIG_PROVIDER_SECRETENCRYPTIONKEY`（可选，规则同上） |
+| `payment-secret-encryption-key` | `CONFIG_BILLING_PAYMENT_SECRETENCRYPTIONKEY`（可选，规则同上；保护真实支付渠道的 PSP 凭据） |
 
 ```yaml
 secrets:
@@ -611,7 +612,8 @@ warmup:
 ## 生产环境检查清单
 
 * PostgreSQL、Redis、RabbitMQ 使用 `dependencies.*.mode: external`（或由 Chart 之外的 Operator 管理）；内置实例是单副本且以 `Recreate` 策略重启。
-* 设置 `secrets.existingSecret`，并为其提供强随机的 `webhook-secret-encryption-key` 与 `provider-secret-encryption-key`——留空会让平台退回到其文档中说明的开发密钥。
+* 设置 `secrets.existingSecret`，并为其提供强随机的 `webhook-secret-encryption-key`、`provider-secret-encryption-key` 与 `payment-secret-encryption-key`——留空会让平台退回到其文档中说明的开发密钥。
+* 若启用真实支付渠道（当前为 Stripe Checkout），在支付页添加 `stripe` 渠道并在 Stripe 控制台注册 `<控制台公共地址>/api/v1/billing/payment-callbacks/<渠道 ID>`，订阅 `checkout.session.completed`、`checkout.session.async_payment_succeeded`、`checkout.session.async_payment_failed` 与 `checkout.session.expired`；生产回调端点必须使用 HTTPS。`payment-secret-encryption-key` 必须在升级/重装之间保持稳定，否则既有渠道的凭据无法解密。
 * 远程数据库设置 `dependencies.postgresql.external.sslMode` 为 `require` 或 `verify-full`。
 * 当 Redis/RabbitMQ 可被集群外部访问时，保持 `dependencies.redis.internal.auth.enabled: true`，或使用 `dependencies.rabbitmq.mode: external`（亦或带认证的内置实例）。
 * 将 `controller.config.controller.weights.storageClass` 设置为支持 `ReadWriteMany` 的 StorageClass。

@@ -7,6 +7,8 @@
 | Owning modules | `auth` (organizations, projects, and the tenancy context every module consumes), with `infer`, `metering`, and `billing` (org validation on their existing scoped queries) |
 | Related documents | [Architecture Design](./architecture.md) — Section 2.1 `auth` (multi-tenancy responsibility), Section 3.1 admin/user surface separation · [API Key Management](./api-key-management.md) — the transitional org-scoped keys this feature grounds in real rows (its D7) · [Token Metering Vouchers & Async Settlement](./metering.md) — org-scoped usage (its D8) · [Model × Card-Type Price Matrix & Tiered Pricing](./pricing.md) — org-scoped charges and bills (its FR5.3) |
 | Status | Implemented |
+ 
+> **2026-12 update:** organization creation also provisions the organization's billing account in the platform default billing mode; the organization and account commit atomically. See [Balance and Quota](./balance-quota.md) and [Console Usage/Billing Consolidation](./console-billing-usage-consolidation.md).
 
 ---
 

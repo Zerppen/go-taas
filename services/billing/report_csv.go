@@ -27,16 +27,27 @@ func renderCSV(report *Report, rows []ReportBucketRow) (string, error) {
 	b.WriteString("\n")
 
 	for _, row := range rows {
+		organizationID, organizationName := "", ""
+		apiKeyID, apiKeyName := "", ""
+		modelID, modelName := "", ""
+		switch report.Dimension {
+		case ReportDimensionOrganization:
+			organizationID, organizationName = row.OrganizationID, row.OrganizationName
+		case ReportDimensionAPIKey:
+			apiKeyID, apiKeyName = row.APIKeyID, row.APIKeyName
+		case ReportDimensionModel:
+			modelID, modelName = row.ModelID, row.ModelName
+		}
 		fields := make([]string, 0, len(csvHeader))
 		fields = append(fields,
-			formatBucket(row.Bucket, report.Granularity),
+			formatBucket(row.Bucket, report.Granularity, report.Timezone),
 			report.Timezone,
-			row.OrganizationID,
-			"", // organization_name resolved by the caller
-			row.APIKeyID,
-			"", // api_key_name resolved by the caller
-			row.ModelID,
-			"", // model_name resolved by the caller
+			organizationID,
+			organizationName,
+			apiKeyID,
+			apiKeyName,
+			modelID,
+			modelName,
 			itoa(row.RequestCount),
 			itoa(row.PromptTokens),
 			itoa(row.CompletionTokens),
@@ -51,12 +62,16 @@ func renderCSV(report *Report, rows []ReportBucketRow) (string, error) {
 }
 
 // formatBucket renders a bucket start as a human-readable timestamp in
-// the report's granularity. The bucket is a unix second; the timezone is
-// applied by the caller via the report's timezone field (the CSV carries
-// the timezone column). For simplicity the bucket is rendered in UTC and
-// the timezone column documents the intended interpretation.
-func formatBucket(bucket int64, granularity string) string {
-	t := time.Unix(bucket, 0).UTC()
+// the report's granularity and timezone. The bucket is a unix second;
+// the report's IANA timezone is applied here so the displayed time
+// agrees with the timezone column. An unknown timezone falls back to UTC
+// so rendering never fails.
+func formatBucket(bucket int64, granularity, timezone string) string {
+	loc, err := time.LoadLocation(timezone)
+	if err != nil || timezone == "" {
+		loc = time.UTC
+	}
+	t := time.Unix(bucket, 0).In(loc)
 	if granularity == ReportGranularityHourly {
 		return t.Format("2006-01-02 15:04")
 	}

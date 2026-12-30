@@ -28,10 +28,13 @@ func newRulesDB(t *testing.T) *gorm.DB {
 	exec(t, db, `CREATE TABLE models (id TEXT PRIMARY KEY, name TEXT)`)
 	exec(t, db, `CREATE TABLE model_authorizations (id TEXT PRIMARY KEY, model_id TEXT, organization_id TEXT, granted_by TEXT, created_at DATETIME)`)
 	exec(t, db, `CREATE TABLE organizations (id TEXT PRIMARY KEY, display_name TEXT)`)
+	exec(t, db, `CREATE TABLE projects (id TEXT PRIMARY KEY, display_name TEXT)`)
+	exec(t, db, `CREATE TABLE users (id TEXT PRIMARY KEY, display_name TEXT, username TEXT)`)
 	exec(t, db, `CREATE TABLE price_entries (id TEXT PRIMARY KEY, model_id TEXT, accelerator_type TEXT,
 		input_price_per_million REAL, output_price_per_million REAL, cached_price_per_million REAL,
 		currency TEXT, effective_from INTEGER, tiers_json TEXT, created_at DATETIME, updated_at DATETIME)`)
-	exec(t, db, `CREATE TABLE charge_records (id TEXT PRIMARY KEY, organization_id TEXT, api_key_id TEXT, model_id TEXT,
+	exec(t, db, `CREATE TABLE charge_records (id TEXT PRIMARY KEY, organization_id TEXT, api_key_id TEXT,
+		project_id TEXT, owner_user_id TEXT, model_id TEXT,
 		accelerator_type TEXT, period_start INTEGER, period_end INTEGER, prompt_tokens INTEGER, completion_tokens INTEGER,
 		cached_tokens INTEGER, reasoning_tokens INTEGER, request_count INTEGER, amount REAL, currency TEXT, price_id TEXT,
 		tier_index INTEGER, priced BOOLEAN, month_to_date_tokens INTEGER)`)
@@ -201,6 +204,54 @@ func TestRuleCacheEmitsForLowHitRate(t *testing.T) {
 	assert.Contains(t, row.Arithmetic, "0.50 x 2M uncached prompt x ¥18.00 discount = CNY 18.00/month")
 }
 
+// TestRuleCacheEmitsScopedLevels covers the level rollup: a charge row
+// attributed to a project and a user yields the organization, project
+// and user recommendations, each with its own target identity.
+func TestRuleCacheEmitsScopedLevels(t *testing.T) {
+	db := newRulesDB(t)
+	seedRulesCommon(t, db)
+	exec(t, db, `INSERT INTO projects (id, display_name) VALUES ('proj-1', 'Project One')`)
+	exec(t, db, `INSERT INTO users (id, display_name, username) VALUES ('user-1', 'Alice', 'alice')`)
+	now := time.Now().UTC()
+	exec(t, db, `INSERT INTO images (id, name, tag, accelerator, engine) VALUES ('img-1', 'vllm', 'latest', 'npu', 'vllm')`)
+	exec(t, db, `INSERT INTO inference_services (id, organization_id, name, model_id, image_id, replicas, accelerator_type, state, autoscaling)
+		VALUES ('svc-1', 'org-1', 'prod', 'm-big', 'img-1', 1, 'a800', 'running', '{}')`)
+	exec(t, db, `INSERT INTO charge_records (id, organization_id, api_key_id, project_id, owner_user_id, model_id, accelerator_type, period_start, period_end,
+		prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, request_count, amount, currency, price_id, tier_index, priced, month_to_date_tokens)
+		VALUES ('c1', 'org-1', 'key-1', 'proj-1', 'user-1', 'm-big', 'default', ?, ?, 2000000, 0, 0, 0, 1000, 40, 'CNY', 'p1', -1, 1, 0)`,
+		now.AddDate(0, 0, -1).Unix(), now.Unix())
+
+	cfg := config.OptimizationConfig{
+		WindowDays: 30, TopNPerOrg: 50, Currency: "CNY",
+		R4:                 config.OptimizationR4Config{MinPromptTokens: 1000000, MaxCacheHitRate: 0.05, DefaultHitAssumption: 0.5},
+		PrefixCacheEngines: []string{"vllm"},
+	}
+	engine := NewEngine(db, cfg, nil)
+	_, err := engine.Run(context.Background(), TriggerAdmin)
+	require.NoError(t, err)
+
+	repo := NewRepository(db)
+	rows, _, err := repo.List(context.Background(), Filter{Rule: RuleCache}, SurfaceAdmin, "")
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	byScope := map[string]Recommendation{}
+	for i := range rows {
+		byScope[rows[i].Recommendation.Scope] = rows[i].Recommendation
+	}
+	require.Contains(t, byScope, ScopeOrganization)
+	require.Contains(t, byScope, ScopeProject)
+	require.Contains(t, byScope, ScopeUser)
+	assert.Equal(t, "org-1/m-big", byScope[ScopeOrganization].TargetID)
+	assert.Equal(t, "org-1/proj-1/m-big", byScope[ScopeProject].TargetID)
+	assert.Equal(t, "org-1/user-1/m-big", byScope[ScopeUser].TargetID)
+	assert.Equal(t, "proj-1", byScope[ScopeProject].ProjectID)
+	assert.Equal(t, "user-1", byScope[ScopeUser].OwnerUserID)
+	assert.Equal(t, "Project One / qwen-72b", byScope[ScopeProject].TargetDisplay)
+	assert.Equal(t, "Alice / qwen-72b", byScope[ScopeUser].TargetDisplay)
+	assert.InDelta(t, 18.0, byScope[ScopeProject].EstimatedMonthlySaving, 0.01)
+	assert.InDelta(t, 18.0, byScope[ScopeUser].EstimatedMonthlySaving, 0.01)
+}
+
 // TestRuleSubstitutionSkipsUngranted covers R1's grant gate: a
 // candidate the org is not granted (and that is not public) is not
 // suggested.
@@ -232,6 +283,104 @@ func TestRuleSubstitutionSkipsUngranted(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, total)
 	assert.Empty(t, rows)
+}
+
+// TestRuleSubstitutionMultiCardArithmetic covers R1's per-card totals:
+// the arithmetic sums each priced card instead of overwriting one
+// rate, exposes current/candidate cost, and labels the saving basis.
+func TestRuleSubstitutionMultiCardArithmetic(t *testing.T) {
+	db := newRulesDB(t)
+	seedRulesCommon(t, db)
+	now := time.Now().UTC()
+
+	// A second, more expensive card cell for both models.
+	exec(t, db, `INSERT INTO price_entries (id, model_id, accelerator_type, input_price_per_million, output_price_per_million, cached_price_per_million, currency, effective_from, tiers_json)
+		VALUES ('p1-card', 'm-big', 'a800', 100, 100, 1, 'CNY', ?, '[]')`, now.Unix()-86400)
+	exec(t, db, `INSERT INTO price_entries (id, model_id, accelerator_type, input_price_per_million, output_price_per_million, cached_price_per_million, currency, effective_from, tiers_json)
+		VALUES ('p2-card', 'm-small', 'a800', 5, 5, 0.5, 'CNY', ?, '[]')`, now.Unix()-86400)
+	// Two cards under the same (org, model): default saving 100-2=98,
+	// a800 saving 200-5=195, total 293; current 300, candidate 7.
+	exec(t, db, `INSERT INTO charge_records (id, organization_id, api_key_id, model_id, accelerator_type, period_start, period_end,
+		prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, request_count, amount, currency, price_id, tier_index, priced, month_to_date_tokens)
+		VALUES ('c-default', 'org-1', 'key-1', 'm-big', 'default', ?, ?, 1000000, 0, 0, 0, 20, 100, 'CNY', 'p1', -1, 1, 0)`,
+		now.AddDate(0, 0, -1).Unix(), now.Unix())
+	exec(t, db, `INSERT INTO charge_records (id, organization_id, api_key_id, model_id, accelerator_type, period_start, period_end,
+		prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, request_count, amount, currency, price_id, tier_index, priced, month_to_date_tokens)
+		VALUES ('c-card', 'org-1', 'key-1', 'm-big', 'a800', ?, ?, 1000000, 0, 0, 0, 20, 200, 'CNY', 'p1-card', -1, 1, 0)`,
+		now.AddDate(0, 0, -1).Unix(), now.Unix())
+
+	cfg := config.OptimizationConfig{
+		WindowDays: 30, TopNPerOrg: 50, Currency: "CNY",
+		R1:                  config.OptimizationR1Config{MinRequests: 1, MinBilledTokens: 1000, ContextRatio: 0.8, MinSaving: 1},
+		ModelContextLengths: map[string]int64{"qwen-72b": 131072, "qwen-7b": 131072},
+	}
+	engine := NewEngine(db, cfg, nil)
+	_, err := engine.Run(context.Background(), TriggerAdmin)
+	require.NoError(t, err)
+
+	repo := NewRepository(db)
+	rows, _, err := repo.List(context.Background(), Filter{Rule: RuleSubstitution}, SurfaceAdmin, "")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	row := rows[0].Recommendation
+	assert.InDelta(t, 293.0, row.EstimatedMonthlySaving, 0.01)
+	assert.Equal(t, SavingsBasisBillableSpend, row.SavingsBasis)
+	assert.Equal(t, BeneficiaryCustomer, row.Beneficiary)
+	assert.NotEmpty(t, row.Assumptions)
+	assert.Contains(t, row.Arithmetic, "300.00 current - 7.00 candidate = 293.00 CNY/month")
+
+	var inputs map[string]any
+	require.NoError(t, json.Unmarshal(row.Inputs, &inputs))
+	assert.Equal(t, float64(300), inputs["current_monthly_cost"])
+	assert.Equal(t, float64(7), inputs["candidate_monthly_cost"])
+	perCard, ok := inputs["per_card"].([]any)
+	require.True(t, ok)
+	assert.Len(t, perCard, 2)
+}
+
+// TestRuleSubstitutionCandidateCostUsesCachedAndReasoning verifies the
+// candidate estimate mirrors billing's D2 classes: cached prompt tokens
+// use the cached rate and reasoning tokens are a separate generated
+// token class at the output rate.
+func TestRuleSubstitutionCandidateCostUsesCachedAndReasoning(t *testing.T) {
+	db := newRulesDB(t)
+	seedRulesCommon(t, db)
+	now := time.Now().UTC()
+
+	exec(t, db, `INSERT INTO charge_records (id, organization_id, api_key_id, model_id, accelerator_type, period_start, period_end,
+		prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, request_count, amount, currency, price_id, tier_index, priced, month_to_date_tokens)
+		VALUES ('c1', 'org-1', 'key-1', 'm-big', 'default', ?, ?, 1000000, 100000, 200000, 300000, 1000, 100, 'CNY', 'p1', -1, 1, 0)`,
+		now.AddDate(0, 0, -1).Unix(), now.Unix())
+
+	cfg := config.OptimizationConfig{
+		WindowDays: 30, TopNPerOrg: 50, Currency: "CNY",
+		R1:                  config.OptimizationR1Config{MinRequests: 1, MinBilledTokens: 1000, ContextRatio: 0.8, MinSaving: 1},
+		ModelContextLengths: map[string]int64{"qwen-72b": 131072, "qwen-7b": 131072},
+	}
+	engine := NewEngine(db, cfg, nil)
+	_, err := engine.Run(context.Background(), TriggerAdmin)
+	require.NoError(t, err)
+
+	repo := NewRepository(db)
+	rows, _, err := repo.List(context.Background(), Filter{Rule: RuleSubstitution}, SurfaceAdmin, "")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	row := rows[0].Recommendation
+	// Candidate: 800K uncached*2 + 200K cached*0.2 + 400K generated*6
+	// = 1.6 + 0.04 + 2.4 = 4.04; current 100; saving 95.96.
+	assert.InDelta(t, 95.96, row.EstimatedMonthlySaving, 0.01)
+	assert.Contains(t, row.Arithmetic, "100.00 current - 4.04 candidate = 95.96 CNY/month")
+
+	var inputs map[string]any
+	require.NoError(t, json.Unmarshal(row.Inputs, &inputs))
+	assert.Equal(t, float64(4.04), inputs["candidate_monthly_cost"])
+	perCard, ok := inputs["per_card"].([]any)
+	require.True(t, ok)
+	require.Len(t, perCard, 1)
+	card, ok := perCard[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, float64(200000), card["cached_tokens"])
+	assert.Equal(t, float64(300000), card["reasoning_tokens"])
 }
 
 // TestPeakWindowParsing covers the peak-window helpers.

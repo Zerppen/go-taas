@@ -128,7 +128,7 @@ func (c *EventConsumer) handle(ctx context.Context, msg mq.Message) error {
 			Severity:       severityForEvent(ev.Type),
 			Read:           false,
 			Data:           string(ev.Data),
-			Link:           linkForEvent(ev.Type),
+			Link:           linkForEvent(ev.Type, ev.Data),
 			CreatedAt:      now,
 		})
 		if err != nil {
@@ -180,7 +180,7 @@ func (c *EventConsumer) evaluateThresholds(ctx context.Context, orgID, surface, 
 			Severity:       SeverityWarning,
 			Read:           false,
 			Data:           string(data),
-			Link:           linkForEvent(eventType),
+			Link:           linkForEvent(eventType, data),
 			CreatedAt:      now,
 		})
 		if err != nil {
@@ -258,7 +258,17 @@ func severityForEvent(eventType string) string {
 }
 
 // linkForEvent returns the deep link for an event type (AD8).
-func linkForEvent(eventType string) string {
+func linkForEvent(eventType string, data json.RawMessage) string {
+	// Deployment and scaling events carry the service_id; deep-link to the
+	// affected service so the notification opens its evidence directly.
+	if eventType == "deployment.status_changed" || eventType == "autoscaling.scaled" || eventType == "autoscaling.scale_to_zero" {
+		var payload struct {
+			ServiceID string `json:"service_id"`
+		}
+		if len(data) > 0 && json.Unmarshal(data, &payload) == nil && payload.ServiceID != "" {
+			return "/admin/inference-services/" + payload.ServiceID
+		}
+	}
 	switch eventType {
 	case "deployment.status_changed":
 		return "/admin/inference-services"

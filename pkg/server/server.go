@@ -6,6 +6,7 @@ package server
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"github.com/prometheus/client_golang/prometheus"
@@ -33,6 +34,24 @@ type ServiceWithGateway interface {
 	// GetServiceHandlerRegisterFn returns the grpc-gateway generated
 	// service handler register function.
 	GetServiceHandlerRegisterFn() ServiceHandlerRegisterFn
+}
+
+// HTTPRoute is a raw HTTP route owned by a service. It is used for endpoints
+// that cannot be expressed as gRPC-JSON transcoding, such as a provider
+// callback that must verify a signature over the untouched request body.
+type HTTPRoute struct {
+	Method  string
+	Path    string
+	Handler http.Handler
+}
+
+// ServiceWithHTTPRoutes is implemented by a service that exposes raw HTTP
+// routes in addition to its gRPC service.
+type ServiceWithHTTPRoutes interface {
+	Service
+
+	// HTTPRoutes returns the routes to register on the gateway mux.
+	HTTPRoutes() []HTTPRoute
 }
 
 // Runner is a background task started with the server and cancelled on
