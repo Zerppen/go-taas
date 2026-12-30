@@ -30,6 +30,10 @@ import (
 	"github.com/go-taas/go-taas/pkg/mq"
 )
 
+// eventTypeReconcileRoute is the heartbeat event that re-applies a
+// service's route without changing its running state.
+const eventTypeReconcileRoute = "reconcile_route"
+
 // changeEvent mirrors the desired-state change published by the infer
 // module (architecture Section 4.5.1).
 type changeEvent struct {
@@ -1163,10 +1167,14 @@ func (r *k8sReconciler) applyUpsert(ctx context.Context, evt changeEvent) error 
 
 	// The service is queued the moment the controller picks the change up:
 	// nothing has been scheduled yet, so the console shows "queued" until a
-	// pod actually lands on a node.
-	if err := r.publishStatus(ctx, evt.ServiceID, "queued", nil, nil); err != nil {
-		logger.S().Warnw("controller: publish queued status failed",
-			"service_id", evt.ServiceID, "err", err)
+	// pod actually lands on a node. A route-reconcile heartbeat must not
+	// downgrade a running service: the model router reads the served state,
+	// and a transient queued/starting flap would take the model offline.
+	if evt.EventType != eventTypeReconcileRoute {
+		if err := r.publishStatus(ctx, evt.ServiceID, "queued", nil, nil); err != nil {
+			logger.S().Warnw("controller: publish queued status failed",
+				"service_id", evt.ServiceID, "err", err)
+		}
 	}
 
 	// Ensure the shared model-weights PVC exists before the Deployment

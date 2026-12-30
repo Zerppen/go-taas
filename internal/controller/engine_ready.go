@@ -71,6 +71,10 @@ func (r *k8sReconciler) awaitEngineReady(ctx context.Context, evt changeEvent) e
 	// so the wait must yield instead of holding the consumer for 20 minutes.
 	started := time.Now()
 	reportedStarting := false
+	// A route-reconcile heartbeat re-applies a service that is already
+	// running. Announcing "starting" would flip the served model out of the
+	// router until the engine probe returns; keep the running state instead.
+	quietProgress := evt.EventType == eventTypeReconcileRoute
 	// The zero time makes the first loop iteration check immediately: a
 	// stale change for an already-deleted service must not create pods.
 	var lastStateCheck time.Time
@@ -123,7 +127,7 @@ func (r *k8sReconciler) awaitEngineReady(ctx context.Context, evt changeEvent) e
 			return errors.New(reason)
 		}
 
-		if pod.Spec.NodeName != "" && !reportedStarting {
+		if pod.Spec.NodeName != "" && !reportedStarting && !quietProgress {
 			// The scheduler placed the pod: the engine is pulling weights
 			// and starting up.
 			if err := r.publishStatus(ctx, evt.ServiceID, "starting", nil, nil); err != nil {
