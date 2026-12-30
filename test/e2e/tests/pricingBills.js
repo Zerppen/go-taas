@@ -23,6 +23,16 @@
 
 const api = require('../page-objects/api.js');
 
+// selectAdminScope persists the admin console scope the pages read.
+function selectAdminScope(browser, scopeType, org) {
+  browser.execute(function (scopeType, org) {
+    localStorage.setItem(
+      'go-taas.admin.scope',
+      JSON.stringify({ scopeType, organizationId: org, projectId: '' }),
+    );
+  }, [scopeType, org]);
+}
+
 module.exports = {
   '@tags': ['pricing', 'feature-05'],
 
@@ -252,8 +262,16 @@ module.exports = {
   },
 
   'AC15: bills page renders table and empty state': function (browser) {
+    const org = browser.globals.orgA;
+    // A platform administrator also works inside an organization context;
+    // the Bills entry must be reachable in the platform navigation and the
+    // billing category, not fall back to the first category.
+    selectAdminScope(browser, 'platform', org);
+    browser.execute(`localStorage.setItem('go-taas.admin.org-id', '${org}')`);
     browser.url(browser.globals.baseUrl + '/admin/billing');
     browser.waitForElementPresent('[data-testid="bills-table"], [data-testid="bills-empty"]', 10000, 'AC15: bills page renders');
+    browser.waitForElementPresent('[data-testid="nav-cat-billing"]', 10000, 'AC15: billing category renders');
+    browser.waitForElementPresent('[data-testid="nav-bills"]', 10000, 'AC15: platform nav exposes Bills');
   },
 
   'AC12: bills and charges queries validate ranges and answer empty': function (browser) {
