@@ -1,3 +1,22 @@
+# [1.157.0](https://github.com/go-taas/go-taas/compare/v1.156.0...v1.157.0) (2026-12-30)
+
+
+### Bug Fixes
+
+* **admin:** refine forecast and billing console UX ([7f929c4](https://github.com/go-taas/go-taas/commit/7f929c4997d1bde9244ec95e74c31c77a73cd957))
+* **billing:** store invoice bill id as text ([e726eec](https://github.com/go-taas/go-taas/commit/e726eec757de5758b7a40961c6ee65d029ff256d))
+* **web:** filter request logs from a trace to the exact request ([8e899e7](https://github.com/go-taas/go-taas/commit/8e899e7ffb15c1e58a3f38613d2f7006fa9fa738))
+* **web:** keep the admin request logs route ([bf32f9a](https://github.com/go-taas/go-taas/commit/bf32f9abec4d0bc3084c99059b9be516d25c253a))
+
+
+### Features
+
+* **billing:** support WeChat Pay and Alipay channels ([f7d4cfb](https://github.com/go-taas/go-taas/commit/f7d4cfbc6dc88b6b206a9ea379225893c6f752f0))
+* **metering:** filter request logs by request id and status ([6564b7e](https://github.com/go-taas/go-taas/commit/6564b7e051bb98e1359b5bf389c6c5c9f97e6409))
+* **notification:** deep link service events to the affected service ([ed11273](https://github.com/go-taas/go-taas/commit/ed112737468f5f9c75dd43f90a4eff3a57bbae3f))
+* **observability:** add P99 latency and TTFT summaries ([7ef1c35](https://github.com/go-taas/go-taas/commit/7ef1c35f652e1d47b70b3846e0c9a34191cb0f87))
+* **web:** add shareable observability investigation workspace ([0574cab](https://github.com/go-taas/go-taas/commit/0574cab46b74e1663ae62dc258e8fcbda9727a65))
+
 # [1.156.0](https://github.com/go-taas/go-taas/compare/v1.155.2...v1.156.0) (2026-12-29)
 
 
