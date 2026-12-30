@@ -1639,7 +1639,7 @@ export const en: Record<string, string> = {
 
   // ---- Accelerators ----
   'accelerators.title': 'Accelerators',
-  'accelerators.subtitle': 'GPU fleet capacity and health across NVIDIA, Iluvatar CoreX, and MetaX.',
+  'accelerators.subtitle': 'Capacity and health across the heterogeneous accelerator fleet.',
   'accelerators.stale': 'Showing stale data — the last poll failed.',
   // Nodes with no accelerator: the card table lists only nodes that have
   // cards, so this count tells "2 GPU nodes" apart from
