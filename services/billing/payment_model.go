@@ -67,8 +67,10 @@ func (PaymentIntent) TableName() string { return "payment_intents" }
 type Invoice struct {
 	// ID is the server-generated UUID v4, exposed as invoice_id.
 	ID string `gorm:"primaryKey;type:uuid"`
-	// BillID is the source bill (unique: one invoice per bill).
-	BillID string `gorm:"type:uuid;not null;uniqueIndex"`
+	// BillID identifies the source bill (unique: one invoice per bill).
+	// It is the organization and UTC month-start joined by a colon, so it
+	// must be stored as text rather than a UUID.
+	BillID string `gorm:"size:128;not null;uniqueIndex"`
 	// OrganizationID is the billed org.
 	OrganizationID string `gorm:"size:64;not null;index"`
 	// PeriodStart/PeriodEnd are the bill period bounds (unix seconds).

@@ -127,6 +127,11 @@ func TestGenerateInvoice(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "org-1", resp.GetInvoice().GetOrganizationId())
 	assert.Equal(t, int64(150), resp.GetInvoice().GetTotalCents(), "AC4: total in cents")
+	assert.Equal(t, "org-1:1698796800", resp.GetInvoice().GetBillId(),
+		"AC4: bill id is the org and UTC month start, stored as text")
+	var stored Invoice
+	require.NoError(t, svc.accounts.db.Where("bill_id = ?", "org-1:1698796800").First(&stored).Error,
+		"AC4: the colon-separated bill id must round-trip through the database")
 
 	// Idempotent: a second call returns the same invoice.
 	resp2, err := svc.GenerateInvoice(context.Background(), &billingv1.GenerateInvoiceRequest{

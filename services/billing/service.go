@@ -454,6 +454,9 @@ func NewForFVT(db *gorm.DB, publisher mq.Client) *Service {
 // feature-25 billing_reports / billing_report_schedules tables) onto a
 // caller-provided database for full-verification tests.
 func MigrateSchemaForFVT(db *gorm.DB) error {
+	if err := migrateInvoiceBillIDColumn(db); err != nil {
+		return err
+	}
 	return db.AutoMigrate(&PriceEntry{}, &UsageLine{}, &ChargeRecord{}, &Account{}, &Transaction{}, &PaymentChannel{}, &PaymentIntent{}, &Invoice{}, &Report{}, &ReportSchedule{})
 }
 
@@ -479,6 +482,9 @@ func (s *Service) Migrate(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := migrateInvoiceBillIDColumn(db.WithContext(ctx)); err != nil {
+		return err
+	}
 	if err := db.WithContext(ctx).AutoMigrate(&PriceEntry{}, &UsageLine{}, &ChargeRecord{}, &Account{}, &Transaction{}, &PaymentChannel{}, &PaymentIntent{}, &Invoice{}, &Report{}, &ReportSchedule{}); err != nil {
 		return err
 	}
@@ -489,6 +495,32 @@ func (s *Service) Migrate(ctx context.Context) error {
 		return nil
 	}
 	return NewPaymentRepository(db).SeedMockChannel(ctx)
+}
+
+// migrateInvoiceBillIDColumn upgrades the legacy invoices.bill_id uuid
+// column to text before GORM AutoMigrate runs. A plain ALTER COLUMN TYPE
+// cannot cast uuid to varchar on PostgreSQL without USING, so the
+// AutoMigrate-generated DDL would fail on every upgraded deployment. The
+// migration is idempotent: fresh installs and SQLite see a non-uuid column
+// and skip it.
+func migrateInvoiceBillIDColumn(db *gorm.DB) error {
+	if !db.Migrator().HasTable(&Invoice{}) || !db.Migrator().HasColumn(&Invoice{}, "bill_id") {
+		return nil
+	}
+	columnTypes, err := db.Migrator().ColumnTypes(&Invoice{})
+	if err != nil {
+		return err
+	}
+	for _, columnType := range columnTypes {
+		if columnType.Name() != "bill_id" {
+			continue
+		}
+		if !strings.Contains(strings.ToLower(columnType.DatabaseTypeName()), "uuid") {
+			return nil
+		}
+		return db.Exec("ALTER TABLE invoices ALTER COLUMN bill_id TYPE varchar(128) USING bill_id::text").Error
+	}
+	return nil
 }
 
 // mockPaymentsEnabled reports whether the built-in mock payment channel is
