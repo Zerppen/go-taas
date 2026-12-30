@@ -31,6 +31,15 @@ rules:
   - apiGroups: [""]
     resources: ["services", "persistentvolumeclaims"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # Native SGLang PD creates and later sweeps its router's ServiceAccount and
+  # namespace-scoped RBAC objects. Without these rules a terminated service
+  # leaves the controller retrying a forbidden cleanup forever.
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   # Workloads and their autoscalers. Deployments are also listed cluster-wide
   # to find the workload a model is reported ready on, wherever the serving
   # stack put it (usually the inference namespace). StatefulSets are swept to
