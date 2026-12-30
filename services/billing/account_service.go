@@ -360,7 +360,7 @@ func (s *Service) UpdateAccount(ctx context.Context, req *billingv1.UpdateAccoun
 	if err := validateAccountFields(mode, req.GetMonthlyQuotaCents(), strings.TrimSpace(req.GetOverdrawPolicy())); err != nil {
 		return nil, err
 	}
-	if req.GetMonthlySpendLimitCents() < 0 {
+	if req.MonthlySpendLimitCents != nil && req.GetMonthlySpendLimitCents() < 0 {
 		return nil, apierrors.New(apierrors.CodeAccountInvalid)
 	}
 	repo, err := s.accountRepo()
@@ -403,11 +403,15 @@ func (s *Service) UpdateAccount(ctx context.Context, req *billingv1.UpdateAccoun
 	if autoEnabled && (mode != AccountModePrepaid || autoTopup <= 0) {
 		return nil, apierrors.New(apierrors.CodeAutoRechargeInvalid)
 	}
+	spendLimit := account.MonthlySpendLimitCents
+	if req.MonthlySpendLimitCents != nil {
+		spendLimit = req.GetMonthlySpendLimitCents()
+	}
 	updated, err := repo.UpdateAccount(ctx, account, AccountUpdate{
 		Mode:                       mode,
 		QuotaCents:                 req.GetMonthlyQuotaCents(),
 		Policy:                     strings.TrimSpace(req.GetOverdrawPolicy()),
-		SpendLimitCents:            req.GetMonthlySpendLimitCents(),
+		SpendLimitCents:            spendLimit,
 		AutoRechargeEnabled:        autoEnabled,
 		AutoRechargeThresholdCents: autoThreshold,
 		AutoRechargeTopupCents:     autoTopup,

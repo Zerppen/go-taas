@@ -681,8 +681,9 @@ message UpdateAccountRequest {
   // overdraw_policy is "block" or "warn".
   string overdraw_policy = 4;
   // monthly_spend_limit_cents is the cross-mode monthly spend cap;
-  // 0 = unlimited (feature #11, AD5).
-  int64 monthly_spend_limit_cents = 5;
+  // 0 = unlimited (feature #11, AD5). Omitted keeps the stored value so
+  // an update that only edits the quota does not clear the spend cap.
+  optional int64 monthly_spend_limit_cents = 5;
   // auto_recharge_* configure the per-account auto-recharge rule
   // (prepaid only). Omitted fields keep their stored value, so an update
   // that only edits the quota does not silently reset auto-recharge.
