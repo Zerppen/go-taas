@@ -133,7 +133,7 @@ func TestBuildPodGroup(t *testing.T) {
 	evt.MemoryMiB = 8192
 	evt.Priority = "high"
 
-	group := schedulingReconciler().buildPodGroup(evt)
+	group := schedulingReconciler().buildPodGroup(context.Background(), evt)
 	assert.Equal(t, "PodGroup", group.GetKind())
 	assert.Equal(t, "scheduling.volcano.sh/v1beta1", group.GetAPIVersion())
 	assert.Equal(t, "demo", group.GetName())
@@ -168,7 +168,7 @@ func TestBuildPodGroupMapsPriorityAndQueue(t *testing.T) {
 	} {
 		evt := testChangeEvent("upsert", "demo")
 		evt.Priority = priority
-		group := r.buildPodGroup(evt)
+		group := r.buildPodGroup(context.Background(), evt)
 		spec, _, err := unstructured.NestedMap(group.Object, "spec")
 		require.NoError(t, err)
 		assert.Equal(t, want, spec["priorityClassName"], "priority %q maps onto its class", priority)
@@ -186,7 +186,7 @@ func TestBuildPodGroupPDCountsBothRoles(t *testing.T) {
 	evt.PrefillReplicas = 1
 	evt.DecodeReplicas = 1
 
-	group := schedulingReconciler().buildPodGroup(evt)
+	group := schedulingReconciler().buildPodGroup(context.Background(), evt)
 	spec, _, err := unstructured.NestedMap(group.Object, "spec")
 	require.NoError(t, err)
 	assert.EqualValues(t, 4, spec["minMember"], "2 prefill pods + 2 decode pods")

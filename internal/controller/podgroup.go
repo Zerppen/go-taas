@@ -87,6 +87,14 @@ func usesSlice(evt changeEvent) bool {
 	return evt.PoolID != "" && evt.SliceTemplateID != ""
 }
 
+// usesHAMiScheduler reports whether the service's pods are placed by HAMi:
+// its shared-GPU slices and every Enflame service. Enflame's GCushare device
+// plugin allocates DRS slices from the HAMi-written device annotations, so a
+// whole-card Enflame pod must go through HAMi's scheduler too.
+func (r *k8sReconciler) usesHAMiScheduler(evt changeEvent) bool {
+	return r.hamiOwnsDevices() && (usesSlice(evt) || evt.Accelerator == "enflame")
+}
+
 // priorityClassFor maps a service's priority onto a PriorityClass name. An
 // unmapped priority returns "" so the pod inherits the cluster default rather
 // than naming a class that may not exist.
@@ -113,9 +121,9 @@ func normalizePriority(priority string) string {
 // accounting and for the preemption decision, so an understated value would
 // make the gang look cheaper than it is and let it be scheduled onto a node
 // set that cannot hold it.
-func (r *k8sReconciler) buildPodGroup(evt changeEvent) *unstructured.Unstructured {
+func (r *k8sReconciler) buildPodGroup(ctx context.Context, evt changeEvent) *unstructured.Unstructured {
 	minMember := podsPerReplica(evt)
-	resources := r.podResources(evt)
+	resources := r.podResources(ctx, evt)
 	// Requests are what the gang reserves; limits are the accelerator
 	// devices, which are also requests on every real cluster.
 	requested := resources.Requests

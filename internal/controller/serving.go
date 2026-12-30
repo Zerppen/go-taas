@@ -360,7 +360,7 @@ func (r *k8sReconciler) servePodTemplate(ctx context.Context, evt changeEvent, r
 	// annotation is what makes the PodGroup effective. It is written here and
 	// not in buildPodTemplate because a shared-GPU service is placed by HAMi's
 	// scheduler and joins no gang.
-	if r.gangScheduling() && !usesSlice(evt) {
+	if r.gangScheduling() && !r.usesHAMiScheduler(evt) {
 		annotations[podGroupAnnotation] = podGroupName(evt)
 		specMap["schedulerName"] = SchedulerVolcano
 	}

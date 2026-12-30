@@ -231,6 +231,9 @@ type k8sReconciler struct {
 	// cardTypeLabelKeys caches card model -> node label key ("" = no node
 	// reports that card).
 	cardTypeLabelKeys map[string]string
+	// enflameSlicesPerCard caches the DRS capacity of one physical Enflame
+	// card per card model, read from the GCushare capacity annotation.
+	enflameSlicesPerCard map[string]int64
 	// vendorSelectors caches accelerator vendor -> the vendor-owned node
 	// label that marks a node as carrying that vendor's hardware. A cached
 	// empty map means no node publishes such a label, so the pod relies on
@@ -1175,11 +1178,11 @@ func (r *k8sReconciler) applyUpsert(ctx context.Context, evt changeEvent) error 
 		}
 	}
 	if isSGLangNativePD(evt) {
-		if r.gangScheduling() && !usesSlice(evt) {
-			if err := applyPodGroup(ctx, r.dynamic, r.buildPodGroup(evt)); err != nil {
+		if r.gangScheduling() && !r.usesHAMiScheduler(evt) {
+			if err := applyPodGroup(ctx, r.dynamic, r.buildPodGroup(ctx, evt)); err != nil {
 				return r.reportFailure(ctx, evt, err)
 			}
-		} else if usesSlice(evt) {
+		} else if r.usesHAMiScheduler(evt) {
 			if err := deleteUnstructuredOwnedBy(ctx, r.dynamic, podGroupGVR, r.namespace, podGroupName(evt), evt.ServiceID); err != nil {
 				return r.reportFailure(ctx, evt, err)
 			}
@@ -1201,11 +1204,11 @@ func (r *k8sReconciler) applyUpsert(ctx context.Context, evt changeEvent) error 
 		// placed by HAMi's scheduler instead (see buildPodTemplate), so it
 		// joins no gang and a leftover group from an earlier whole-card
 		// deployment of the same name is removed.
-		if r.gangScheduling() && !usesSlice(evt) {
-			if err := applyPodGroup(ctx, r.dynamic, r.buildPodGroup(evt)); err != nil {
+		if r.gangScheduling() && !r.usesHAMiScheduler(evt) {
+			if err := applyPodGroup(ctx, r.dynamic, r.buildPodGroup(ctx, evt)); err != nil {
 				return r.reportFailure(ctx, evt, err)
 			}
-		} else if usesSlice(evt) {
+		} else if r.usesHAMiScheduler(evt) {
 			if err := deleteUnstructuredOwnedBy(ctx, r.dynamic, podGroupGVR, r.namespace,
 				podGroupName(evt), evt.ServiceID); err != nil {
 				return r.reportFailure(ctx, evt, err)
@@ -1531,7 +1534,7 @@ func (r *k8sReconciler) buildPodTemplate(ctx context.Context, evt changeEvent, r
 	// A pod owns gpu_per_pod devices (default one). Multi-machine layouts
 	// split their parallelism across pods of this size, so the devices a
 	// container sees and the world size the engine is told always agree.
-	resources := r.podResources(evt)
+	resources := r.podResources(ctx, evt)
 	// Volcano schedules the pods of one replica as a gang and preempts a
 	// lower priority gang for a higher one (see podgroup.go). Without a
 	// configured scheduler the cluster default places them one by one, which
@@ -1541,7 +1544,7 @@ func (r *k8sReconciler) buildPodTemplate(ctx context.Context, evt changeEvent, r
 	// from an annotation only the HAMi scheduler writes. A whole-card pod
 	// must stay on the platform scheduler, so the vGPU contract cannot change
 	// whole-card placement or make HAMi's device split count matter.
-	if slice && r.hamiOwnsDevices() {
+	if r.usesHAMiScheduler(evt) {
 		schedulerName = r.hamiSchedulerName
 	}
 	if slice {
@@ -1668,6 +1671,12 @@ func gpuResourceName(accelerator string) string {
 		return "iluvatar.ai/vgpu"
 	case "metax":
 		return "metax-tech.com/gpu"
+	case "enflame":
+		// GCushare schedules Enflame cards through their DRS slice
+		// resource. One physical card is the 6-slice profile on S60; the
+		// full-card quantity is resolved from the node's capacity
+		// annotation in podResources.
+		return "enflame.com/drs-gcu"
 	default:
 		return ""
 	}
@@ -1701,12 +1710,30 @@ func engineResourcesFor(accelerator string, cards int) corev1.ResourceRequiremen
 // accelerator devices the operator asked for, plus the CPU and memory
 // requests. A zero request is left out of the list entirely, which keeps the
 // pod's shape identical to what it was before these fields existed.
-func (r *k8sReconciler) podResources(evt changeEvent) corev1.ResourceRequirements {
+func (r *k8sReconciler) podResources(ctx context.Context, evt changeEvent) corev1.ResourceRequirements {
 	cards := evt.GPUPerPod
 	if cards < 1 {
 		cards = 1
 	}
 	res := engineResourcesFor(evt.Accelerator, cards)
+	// Enflame advertises GCushare DRS slices, not one card as one resource
+	// unit: the full-card profile is the node's per-device capacity. Scale
+	// the device request so a whole-card service reserves all slices of
+	// its cards; a shared-GPU request keeps one DRS slice.
+	if evt.Accelerator == "enflame" && !usesSlice(evt) {
+		if perCard := r.enflameCardDRSSlices(ctx, evt.AcceleratorType); perCard > 0 {
+			quantity := resource.MustParse(strconv.FormatInt(int64(cards)*perCard, 10))
+			name := corev1.ResourceName(gpuResourceName("enflame"))
+			if res.Limits == nil {
+				res.Limits = corev1.ResourceList{}
+			}
+			if res.Requests == nil {
+				res.Requests = corev1.ResourceList{}
+			}
+			res.Limits[name] = quantity
+			res.Requests[name] = quantity.DeepCopy()
+		}
+	}
 	if evt.CPUMilli > 0 {
 		quantity := *resource.NewMilliQuantity(evt.CPUMilli, resource.DecimalSI)
 		if res.Requests == nil {
@@ -1725,6 +1752,47 @@ func (r *k8sReconciler) podResources(evt changeEvent) corev1.ResourceRequirement
 		res.Requests[corev1.ResourceMemory] = quantity
 	}
 	return res
+}
+
+// enflameCardDRSSlices returns the DRS slice capacity of one physical
+// Enflame card of the requested model. The GCushare capacity annotation is
+// the same card truth the accelerator inventory uses; the maximum device
+// capacity is the full-card profile (6 slices on S60).
+func (r *k8sReconciler) enflameCardDRSSlices(ctx context.Context, cardType string) int64 {
+	r.accelKeyMu.Lock()
+	defer r.accelKeyMu.Unlock()
+	if r.enflameSlicesPerCard == nil {
+		r.enflameSlicesPerCard = map[string]int64{}
+	}
+	if perCard := r.enflameSlicesPerCard[cardType]; perCard > 0 {
+		return perCard
+	}
+	if r.clientset == nil {
+		return 0
+	}
+	nodes, err := r.clientset.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return 0
+	}
+	var perCard int64
+	for i := range nodes.Items {
+		node := &nodes.Items[i]
+		if cardType != "" && node.Labels["enflame.com/gcu.model"] != cardType {
+			continue
+		}
+		for _, device := range parseEnflameDRSDevices(node.Annotations["enflame.com/gcu-drs-capacity"]) {
+			if device.capacity > perCard {
+				perCard = device.capacity
+			}
+		}
+		if perCard > 0 {
+			break
+		}
+	}
+	if perCard > 0 {
+		r.enflameSlicesPerCard[cardType] = perCard
+	}
+	return perCard
 }
 
 // sliceResources returns the container resource requests for a
