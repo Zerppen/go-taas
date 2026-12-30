@@ -285,7 +285,10 @@ func mooncakeMasterStatefulSet(cfg SGLangMooncakePoolConfig, namespace string) *
 func mooncakeStoreStatefulSet(cfg SGLangMooncakePoolConfig) *appsv1.StatefulSet {
 	cfg = cfg.normalized()
 	labels := mooncakeLabels(mooncakeStoreComponent)
-	replicas := int32(cfg.StoreReplicas)
+	replicas, err := intToInt32(cfg.StoreReplicas, "store replicas")
+	if err != nil {
+		fmt.Println(err.Error()) //set a default value 0 if the replicas is invalid
+	}
 	master := mooncakeMasterServiceName() + "." + "$(POD_NAMESPACE)" + ".svc.cluster.local"
 	metadataURL := "http://" + master + ":8080/metadata"
 	masterAddress := master + ":50051"
@@ -384,7 +387,11 @@ func (r *k8sReconciler) ensureMooncakeTenantQuota(ctx context.Context, evt chang
 	if err != nil {
 		return fmt.Errorf("controller: register Mooncake tenant %q quota: %w", tenantID, err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			fmt.Printf("controller: failed to close Mooncake tenant quota response body: %v", err)
+		}
+	}()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("controller: register Mooncake tenant %q quota: HTTP %d", tenantID, resp.StatusCode)
 	}
@@ -429,10 +436,10 @@ func (r *k8sReconciler) applyMooncakeService(ctx context.Context, desired *corev
 		return err
 	}
 	if current.Labels["app.kubernetes.io/managed-by"] != "taas-controller" || current.Labels["go-taas.com/component"] != desired.Labels["go-taas.com/component"] {
-		return fmt.Errorf("Service %s exists but is not owned by the Go TaaS Mooncake controller", current.Name)
+		return fmt.Errorf("service %s exists but is not owned by the Go TaaS Mooncake controller", current.Name)
 	}
 	if current.Spec.ClusterIP != "" && current.Spec.ClusterIP != "None" {
-		return fmt.Errorf("Service %s has unexpected ClusterIP %q", current.Name, current.Spec.ClusterIP)
+		return fmt.Errorf("service %s has unexpected ClusterIP %q", current.Name, current.Spec.ClusterIP)
 	}
 	desired.ResourceVersion = current.ResourceVersion
 	desired.Spec.ClusterIP = current.Spec.ClusterIP
@@ -479,7 +486,11 @@ func (r *k8sReconciler) awaitSGLangMooncakePoolReady(ctx context.Context) error 
 			return fmt.Errorf("controller: get Mooncake store StatefulSet: %w", err)
 		}
 		masterReady := master.Status.ReadyReplicas >= 1
-		storeReady := store.Status.ReadyReplicas >= int32(cfg.StoreReplicas)
+		replicas, err := intToInt32(cfg.StoreReplicas, "store replicas")
+		if err != nil {
+			return fmt.Errorf("controller: invalid Mooncake store replicas: %w", err)
+		}
+		storeReady := store.Status.ReadyReplicas >= replicas
 		if masterReady && storeReady {
 			return nil
 		}

@@ -95,7 +95,17 @@ func dnsNameWithSuffix(base, suffix string) string {
 }
 
 func sglangRoleParallelism(evt changeEvent, roleName string) (tp, pp, pods int32, err error) {
-	tp, pp = int32(evt.TensorParallelSize), int32(evt.PipelineParallelSize)
+	tpValue, err := intToInt32(evt.TensorParallelSize, "tensor parallel size")
+	if err != nil {
+		return 0, 0, 0, err
+	}
+
+	ppValue, err := intToInt32(evt.PipelineParallelSize, "pipeline parallel size")
+	if err != nil {
+		return 0, 0, 0, err
+	}
+
+	tp, pp = tpValue, ppValue
 	if tp < 1 {
 		tp = 1
 	}
@@ -109,7 +119,12 @@ func sglangRoleParallelism(evt changeEvent, roleName string) (tp, pp, pods int32
 			if parseErr != nil || v < 1 {
 				return 0, 0, 0, fmt.Errorf("controller: SGLang %s role has invalid --%s=%q", roleName, flag, raw)
 			}
-			*target = int32(v)
+			converted, err := intToInt32(v, "SGLang configuration")
+			if err != nil {
+				return 0, 0, 0, err
+			}
+
+			*target = converted
 		}
 	}
 	gpuPerPod := evt.GPUPerPod
@@ -123,7 +138,11 @@ func sglangRoleParallelism(evt changeEvent, roleName string) (tp, pp, pods int32
 	if world < gpuPerPod || world%gpuPerPod != 0 {
 		return 0, 0, 0, fmt.Errorf("controller: SGLang %s TP×PP (%d×%d=%d) must be a positive multiple of gpu_per_pod (%d)", roleName, tp, pp, world, gpuPerPod)
 	}
-	pods = int32(world / gpuPerPod)
+	podsInt := world / gpuPerPod
+	pods, err = intToInt32(podsInt, "pods")
+	if err != nil {
+		return 0, 0, 0, err
+	}
 	if pods > 100 {
 		return 0, 0, 0, fmt.Errorf("controller: SGLang %s role may span at most 100 pods", roleName)
 	}
@@ -285,11 +304,7 @@ func validateSGLangNativePD(evt changeEvent) error {
 			return errors.New("controller: current SGLang decode allocation policy does not support Decode HiCache")
 		}
 	}
-
-	if err := validateSGLangRouterArgs(evt.SGLangRouterArgs); err != nil {
-		return err
-	}
-	return nil
+	return validateSGLangRouterArgs(evt.SGLangRouterArgs)
 }
 
 func validateSGLangRouterArgs(args []string) error {
@@ -409,10 +424,7 @@ func (r *k8sReconciler) applySGLangPD(ctx context.Context, evt changeEvent) erro
 	if err := r.applySGLangRouterRBAC(ctx, effective); err != nil {
 		return err
 	}
-	if err := r.applySGLangRouter(ctx, effective); err != nil {
-		return err
-	}
-	return nil
+	return r.applySGLangRouter(ctx, effective)
 }
 
 func (r *k8sReconciler) applySGLangRole(ctx context.Context, evt changeEvent, role serveRole) error {
@@ -429,9 +441,12 @@ func (r *k8sReconciler) applySGLangRole(ctx context.Context, evt changeEvent, ro
 	if role.Name == serveRolePrefill {
 		bootstrap := sglangBootstrapPort
 		if raw := strings.TrimSpace(mustRoleArgs(evt, role.Name)["disaggregation-bootstrap-port"]); raw != "" {
-			if v, err := strconv.Atoi(raw); err == nil {
-				bootstrap = int32(v)
+			v, err := strconv.ParseInt(raw, 10, 32)
+			if err != nil {
+				return fmt.Errorf("invalid bootstrap value %d: %w", v, err)
 			}
+			bootstrap = int32(v)
+
 		}
 		if annotations == nil {
 			annotations = map[string]string{}
@@ -515,7 +530,7 @@ func (r *k8sReconciler) restartStaleSGLangGroups(ctx context.Context, evt change
 	if err != nil {
 		return fmt.Errorf("controller: list SGLang %s pods for group rollout: %w", role.Name, err)
 	}
-	staleGroups := map[int32]bool{}
+	staleGroups := map[int]bool{}
 	prefix := setName + "-"
 	desiredPods := role.Replicas * role.PodGroupSize
 	for i := range pods.Items {
@@ -527,11 +542,11 @@ func (r *k8sReconciler) restartStaleSGLangGroups(ctx context.Context, evt change
 		if err != nil {
 			return fmt.Errorf("controller: parse SGLang pod ordinal %s: %w", pod.Name, err)
 		}
-		if int32(ordinal) >= desiredPods {
+		if int64(ordinal) >= int64(desiredPods) {
 			continue
 		}
 		if pod.Annotations[sglangPodTemplateHashAnnotation] != desiredHash {
-			staleGroups[int32(ordinal)/role.PodGroupSize] = true
+			staleGroups[ordinal/int(role.PodGroupSize)] = true
 		}
 	}
 	if len(staleGroups) == 0 {
@@ -546,7 +561,8 @@ func (r *k8sReconciler) restartStaleSGLangGroups(ctx context.Context, evt change
 		if err != nil {
 			return fmt.Errorf("controller: parse SGLang pod ordinal %s: %w", pod.Name, err)
 		}
-		if int32(ordinal) >= desiredPods || !staleGroups[int32(ordinal)/role.PodGroupSize] {
+
+		if int64(ordinal) >= int64(desiredPods) || !staleGroups[ordinal/int(role.PodGroupSize)] {
 			continue
 		}
 		if err := r.clientset.CoreV1().Pods(r.namespace).Delete(ctx, pod.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
@@ -595,7 +611,7 @@ func (r *k8sReconciler) applySGLangRouterRBAC(ctx context.Context, evt changeEve
 			return getErr
 		}
 		if !ownedByService(existing.Labels, evt.ServiceID) {
-			return fmt.Errorf("Role %s is not owned by this service", role.Name)
+			return fmt.Errorf("role %s is not owned by this service", role.Name)
 		}
 		patch, _ := json.Marshal(map[string]any{"rules": role.Rules})
 		if _, err = r.clientset.RbacV1().Roles(r.namespace).Patch(ctx, role.Name, types.StrategicMergePatchType, patch, metav1.PatchOptions{}); err != nil {
@@ -732,7 +748,7 @@ func (r *k8sReconciler) applySGLangService(ctx context.Context, svc *corev1.Serv
 		return err
 	}
 	if !ownedByService(existing.Labels, svc.Labels[labelServiceID]) {
-		return fmt.Errorf("Service %s is not owned by this service", svc.Name)
+		return fmt.Errorf("service %s is not owned by this service", svc.Name)
 	}
 	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"labels": svc.Labels}, "spec": map[string]any{"selector": svc.Spec.Selector, "ports": svc.Spec.Ports, "publishNotReadyAddresses": svc.Spec.PublishNotReadyAddresses}})
 	if err != nil {
