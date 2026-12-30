@@ -24,7 +24,7 @@
 | --- | --- | --- |
 | AD1 | **支付渠道是可插拔注册表** —— `payment_channels` 表（渠道 id、类型、显示名、配置、启用状态）与 `PaymentIntent` 流程：`CreatePaymentIntent` → 渠道跳转/二维码 → 渠道回调 → 幂等入账。内置的**模拟渠道**（`mock`）通过 `billing.payment.mockEnabled` **显式开启**（默认 false），仅开启时播种，禁用期间创建/支付会被拒绝。真实渠道通过适配器实现：**Stripe Checkout**（`type=stripe`）、**微信支付 v3 Native**（`type=wechat`）与**支付宝预下单**（`type=alipay`）。渠道凭据只写，并以 `billing.payment.secretEncryptionKey` 加密后存于 `payment_channels.config`；非敏感标识（app id、商户号、notify URL）保持可读 | 流程本身才是价值所在；但在一次 POST 上自动入账的模拟渠道不能默认启用；显式开启让 compose 演示自包含且不把生产变成免费加钱路径（设计 D1）。同一适配器契约验证各渠道的创建、跳转/二维码、回调与幂等入账路径 |
 | AD2 | **支付意图恰好入账一次** —— `payment_intents` 表（意图 id、账户 id、金额分、渠道、状态、幂等键、引用、创建/支付/过期时间戳）；渠道回调将其标记为已支付并写入一条 `recharge` 交易（复用功能 #8 的幂等键机制） | 镜像功能 #8 的充值幂等；重试的回调不会重复入账（设计 D2） |
-| AD3 | **发票由账单派生** —— `invoices` 表（发票 id、账单键、组织 id、周期、总金额分、币种、状态、开具/支付时间戳）；`ListInvoices`/`GetInvoice`/`DownloadInvoice` RPC，以及 `GenerateInvoice`、`MarkInvoicePaid`、`VoidInvoice`。`GenerateInvoice` 从计费记录计算 UTC 月账单，并按确定性账单键 `org:<monthStart>` 每个 `(organization, month)` 至多创建一张发票；状态为 `issued`/`paid`/`void`。标记已支付与作废是状态迁移，已支付与已作废互斥（10515） | 账单是事实来源，发票是其上的呈现层；账单键让生成幂等，显式状态迁移保持文档可审计（设计 D3） |
+| AD3 | **发票由账单派生** —— `invoices` 表（发票 id、文本账单键、组织 id、周期、总金额分、币种、状态、开具/支付时间戳）；`ListInvoices`/`GetInvoice`/`DownloadInvoice` RPC，以及 `GenerateInvoice`、`MarkInvoicePaid`、`VoidInvoice`。`GenerateInvoice` 从计费记录计算 UTC 月账单，并按确定性文本账单键 `<organizationId>:<monthStartUnix>` 每个 `(organization, month)` 至多创建一张发票，该键存储在 `bill_id varchar(128)`；状态为 `issued`/`paid`/`void`。标记已支付与作废是状态迁移，已支付与已作废互斥（10515） | 账单是事实来源，发票是其上的呈现层；账单键让生成幂等，显式状态迁移保持文档可审计（设计 D3） |
 | AD4 | **自动充值是一条按账户的阈值规则** —— 账户上的 `auto_recharge` 字段（启用、阈值分、充值分、每日上限分）；runner 仅在 `billing.autoRecharge.enabled` 与 `billing.payment.mockEnabled` 同时为真时注册，检查预付账户，当余额低于阈值且 UTC 当日上限未耗尽时发起充值支付意图，并将金额钳制到剩余上限。意图键 `auto:<account>:<unix>`、引用 `auto-recharge`、流水来源 `auto_recharge`；无启用的模拟渠道时不执行操作 | 有界、可预测的充值；每日上限防止失控支出，受模拟开关约束可避免遗留无法支付的待处理意图（设计 D4） |
 | AD5 | **新增错误码** —— `CodePaymentChannelInvalid`、`CodePaymentIntentInvalid`、`CodeInvoiceNotFound`、`CodeAutoRechargeInvalid`、`CodeInvoiceInvalid`（10515）、`CodePaymentProviderError`（10517） | 校验、不存在、非法状态迁移与真实 PSP 调用失败保持区分，镜像功能 #8 的模式（设计 D5） |
 | AD6 | **模拟渠道可显式开启且是一等公民** —— 仅当 `billing.payment.mockEnabled` 为 true 时播种；其 `:pay` 回调是同步、幂等的入账。真实 PSP 适配器实现与模拟渠道相同的支付意图/入账契约，但通过 PSP 托管支付与签名回调结算 | 接口即契约，模拟渠道证明它；显式播种避免模拟渠道成为意外的入账路径，同时 compose 可显式开启 |
@@ -66,7 +66,7 @@ flowchart TD
 | | `payment_keys.go` | 微信与支付宝适配器共用的 RSA PEM 解析与签验辅助函数 |
 | | `payment_callback.go` | 公共回调处理器：读取原始请求体、解析渠道配置、验签、解析意图、金额/币种/渠道校验、幂等状态迁移与入账 |
 | | `payment_service.go` | RPC：`CreatePaymentChannel`（mock/stripe/微信/支付宝配置写入）、`ListPaymentChannels`、`EnablePaymentChannel`、`DisablePaymentChannel`、`CreatePaymentIntent`（各渠道分支、幂等重放/冲突、渠道下单创建）、`PayPaymentIntent`/`completePaymentIntent`（仅 mock）、`ListPaymentIntents`；全部支付 RPC 要求平台管理员 |
-| | `invoice_repository.go` | `InvoiceRepository`：`GenerateFromBill`（按账单键 `org:<monthStart>` 幂等）、`FindInvoiceByID`、`ListInvoices`、`MarkPaid`、`Void`、`DownloadContent` |
+| | `invoice_repository.go` | `InvoiceRepository`：`GenerateFromBill`（按账单键 `<organizationId>:<monthStartUnix>` 幂等）、`FindInvoiceByID`、`ListInvoices`、`MarkPaid`、`Void`、`DownloadContent` |
 | | `invoice_service.go` | RPC：`GenerateInvoice`（计算月账单，每次调用发布 `billing.invoice_created`）、`ListInvoices`、`GetInvoice`、`DownloadInvoice`、`MarkInvoicePaid`（实际转为 paid 时发出一次 `billing.invoice_paid`）、`VoidInvoice` |
 | | `auto_recharge_runner.go` | `AutoRechargeRunner`（server.Runner，ticker）+ 为测试抽取的 `RunOnce(ctx)`；`autoRechargeOne` 检查 UTC 当日上限、钳制充值额、创建模拟渠道意图（`auto:<account>:<unix>`，引用 `auto-recharge`），并以来源 `auto_recharge` 自动支付 |
 | | `account_model.go` | `Account` 增加自动充值字段：`AutoRechargeEnabled`、`AutoRechargeThresholdCents`、`AutoRechargeTopupCents`、`AutoRechargeDailyCapCents` |
@@ -90,7 +90,7 @@ flowchart TD
 | 页面 / 组件 | 用途 | 关键 testid |
 | --- | --- | --- |
 | **支付页**（`/admin/billing/payments`） | 渠道表含添加渠道对话框、渠道 ID/Webhook 路径与启用/禁用；添加渠道对话框支持 mock、Stripe、微信支付与支付宝，暴露各渠道凭据、返回地址与 notify URL 提示；支付意图含创建意图对话框与 mock "模拟支付"、Stripe "前往支付"或微信/支付宝二维码链接 | `payments-table`、`payment-channel-create-open`、`payment-channel-row-{id}`、`payment-channel-actions-{id}`、`payment-channel-webhook-{id}`、`payment-channel-id`、`payment-channel-type`、`payment-channel-display-name`、`payment-stripe-secret-key`、`payment-stripe-webhook-secret`、`payment-stripe-success-url`、`payment-stripe-cancel-url`、`payment-stripe-webhook-path`、`payment-wechat-app-id`、`payment-wechat-mch-id`、`payment-wechat-merchant-serial`、`payment-wechat-private-key`、`payment-wechat-api-v3-key`、`payment-wechat-platform-serial`、`payment-wechat-platform-cert`、`payment-wechat-webhook-path`、`payment-alipay-app-id`、`payment-alipay-private-key`、`payment-alipay-public-key`、`payment-alipay-webhook-path`、`payment-intent-create-open`、`payment-intent-row-{id}`、`payment-intent-account`、`payment-intent-amount`、`payment-intent-channel`、`payment-intent-reference`、`payment-intent-idempotency-key`、`payment-intent-create-submit`、`payment-intent-pay-{id}`、`payment-intent-status-{id}` |
-| **发票页**（`/admin/billing/invoices`） | 发票列表（周期、总额、状态）、按组织与月份生成对话框、下载、标记已支付与作废行操作 | `invoices-table`、`invoice-row-{id}`、`invoice-generate-open`、`invoice-organization`、`invoice-month`、`invoice-generate-submit`、`invoice-download-{id}`、`invoice-mark-paid-{id}`、`invoice-void-{id}` |
+| **发票页**（`/admin/billing/invoices`） | 发票列表显示组织名称与 ID、周期、总额与状态，并带组织列；生成对话框的组织选择器从组织目录加载，展示目标组织的名称与 ID；下载按响应内容类型保存为 HTML 或 JSON 文件并显示成功反馈，而非浏览器弹窗；标记已支付与作废行操作 | `invoices-table`、`invoice-row-{id}`、`invoice-generate-open`、`invoice-organization`、`invoice-month`、`invoice-generate-submit`、`invoice-download-{id}`、`invoice-mark-paid-{id}`、`invoice-void-{id}` |
 | **账户配额对话框 / 详情** | 配额对话框中的自动充值字段（启用、阈值、充值、每日上限）；账户详情上的只读自动充值摘要 | `quota-auto-recharge-enabled`、`quota-auto-recharge-threshold`、`quota-auto-recharge-topup`、`quota-auto-recharge-daily-cap`、`quota-submit`、`detail-auto-recharge-state`、`detail-auto-recharge-threshold`、`detail-auto-recharge-topup`、`detail-auto-recharge-daily-cap` |
 
 ## 4. 数据模型
@@ -128,7 +128,7 @@ flowchart TD
 | 列 | PostgreSQL 类型 | 约束 | 描述 |
 | --- | --- | --- | --- |
 | `id` | `uuid` | PRIMARY KEY | 服务端生成的 UUID v4 |
-| `bill_id` | `uuid` | NOT NULL，唯一 | 确定性账单键 `org:<monthStart>`（每个 `(org, month)` 一张发票） |
+| `bill_id` | `varchar(128)` | NOT NULL，唯一 | 确定性文本账单键 `<organizationId>:<monthStartUnix>`（每个 `(org, month)` 一张发票） |
 | `organization_id` | `varchar(64)` | NOT NULL，索引 | 被开票的组织 |
 | `period_start` | `bigint` | NOT NULL | 账单周期开始（unix） |
 | `period_end` | `bigint` | NOT NULL | 账单周期结束（unix） |
@@ -137,6 +137,8 @@ flowchart TD
 | `status` | `varchar(16)` | NOT NULL | `issued` / `paid` / `void` |
 | `issued_at` | `timestamptz` | NOT NULL | 开具时间 |
 | `paid_at` | `timestamptz` | | 支付时间 |
+
+`bill_id` 保存的是确定性文本键，而非 UUID。AutoMigrate 之前，`Migrate` 与 `MigrateSchemaForFVT` 都会执行 `migrateInvoiceBillIDColumn`：当 `invoices` 表及其 `bill_id` 列已存在，且 PostgreSQL 报告该列类型包含 `uuid` 时，执行 `ALTER TABLE invoices ALTER COLUMN bill_id TYPE varchar(128) USING bill_id::text`。全新安装与 SQLite 跳过该转换，因此对已完成迁移的数据库该迁移是幂等的。
 
 ### 4.4 账户自动充值字段
 
@@ -272,11 +274,11 @@ sequenceDiagram
 | AC1 创建意图，尚未入账 | `CreatePaymentIntent` 插入 `pending` 意图；无 recharge 交易 | 单元 + FVT |
 | AC2 模拟支付恰好入账一次 | `PayPaymentIntent` 标记已支付并写入一条 recharge 交易 | 单元 + FVT |
 | AC3 重试回调幂等 | 意图状态守卫 + recharge 幂等键 | 单元 |
-| AC4 从账单生成发票，幂等 | `GenerateInvoice` 计算月账单；唯一账单键 `org:<monthStart>` 保证每个 `(org, month)` 一张发票 | 单元 + FVT |
+| AC4 从账单生成发票，幂等 | `GenerateInvoice` 计算月账单；唯一账单键 `<organizationId>:<monthStartUnix>` 保证每个 `(org, month)` 一张发票 | 单元 + FVT |
 | AC5 下载返回文档 | `DownloadInvoice` 返回 JSON/HTML 呈现 | FVT |
 | AC6 自动充值受每日上限约束 | `AutoRechargeRunner.RunOnce` 发起受上限约束的意图 | 单元 + FVT |
 | AC7 支付页渲染 | 控制台支付页 | E2E |
-| AC8 发票页渲染 | 控制台发票页 | E2E |
+| AC8 发票页渲染 | 控制台发票页；生成时从组织目录按名称与 ID 选择组织，列表显示组织名称与 ID，下载按内容类型保存为 HTML 或 JSON 并显示成功反馈 | E2E |
 | AC9 自动充值控件渲染 | 账户详情页 | E2E |
 | AC10 模拟渠道显式开启 | 仅当 `billing.payment.mockEnabled` 时启动播种 `mock`；禁用时创建/支付模拟渠道返回 10511；compose 设置 `BILLING_PAYMENT_MOCK_ENABLED=true` | 单元 + FVT |
 | AC11 发票状态迁移 | `MarkInvoicePaid` 将 issued→paid 并仅发出一次 `billing.invoice_paid`（`inv-paid-<id>`）；重放为空操作；作废已支付发票或支付已作废发票返回 10515 | 单元 + FVT |
@@ -291,7 +293,7 @@ sequenceDiagram
 ## 9. 发布与升级说明
 
 1. **部署顺序**：单一二进制（`taas-server`）。proto 重新生成、新表（AutoMigrate）、runner 与控制台一起发布。
-2. **数据库**：三张新表（`payment_channels`、`payment_intents`、`invoices`）与四个新 `accounts` 列，经 GORM AutoMigrate（增量）。不保留手写 DDL（仓库约定）。
+2. **数据库**：三张新表（`payment_channels`、`payment_intents`、`invoices`）与四个新 `accounts` 列，经 GORM AutoMigrate（增量）。保留一步手写 PostgreSQL DDL：§4.3 所述、AutoMigrate 之前幂等执行的 `bill_id` `uuid` → `varchar(128)` 转换；全新安装与 SQLite 跳过。
 3. **播种**：仅当 `billing.payment.mockEnabled` 为 true 时于启动播种 mock 渠道（生产默认 false；compose 通过 `BILLING_PAYMENT_MOCK_ENABLED` 开启）。自动充值 runner 仅在自动充值与模拟支付均启用时注册。
 4. **真实渠道**：Chart 生成/复用 `payment-secret-encryption-key` 并在未通过 `secretConfig` 提供时注入 `CONFIG_BILLING_PAYMENT_SECRETENCRYPTIONKEY`；生产必须提供稳定主密钥。管理员在控制台添加 Stripe 渠道并把它显示的 Webhook 端点注册到 Stripe，订阅 `checkout.session.completed`、`checkout.session.async_payment_succeeded`、`checkout.session.async_payment_failed`、`checkout.session.expired`。微信渠道需登记 app id 与商户凭据、保存平台证书并配置 notify URL；支付宝渠道需提供 app id、商户私钥、支付宝公钥与 notify URL。微信与支付宝意图必须使用 CNY。回调端点必须公网可达，生产必须 HTTPS。
 5. **向后兼容**：现有账户默认禁用自动充值；mock 行为仅在显式开启时生效；新增意图字段通过 GORM AutoMigrate 增量添加，旧 mock 意图按 `channel=mock` 回退生成 `pay_url`。

@@ -40,9 +40,9 @@ go-taas 对每个推理请求进行计量与计费（特性 #4、#5、#8、#14�
 | --- | --- | --- |
 | D1 | **计费报表存在于两个面，作用域清晰拆分。** 管理面（`/admin/billing/reports`、`/api/v1/admin/billing/reports/*`）是**集群级**报表构建器 — 任意组织、任意 API 密钥、任意模型，跨所有租户 — 用于对账与计费。终端用户面（`/billing/reports`、`/api/v1/billing/reports/*`）是**租户作用域**报表构建器 — 租户自己的组织、自己的 API 密钥、自己的用量 — 用于财务与容量规划 | 运营者需要跨租户报表来对账账单（特性 #8、#14）；租户需要自己的用量报表交给财务。按面拆分遵循特性 #17 的掩码投影规则：租户绝不能看到其他租户数据，运营者的集群报表也是运营者作用域。两个面共享相同的报表构建器、CSV 格式与定时机制 |
 | D2 | **报表异步生成为任务。** `CreateReport` 返回 `status = pending` 的报表；报表变为 `ready`（带可下载 CSV）或 `failed`。控制台轮询 `GetReport` 直到 `ready`，然后启用下载 | 大范围聚合耗时；同步导出会阻塞或超时。基于任务的生成是通用模式（OpenAI、中国平台），并保持客户端响应 |
-| D3 | **报表由维度、时间范围与粒度定义。** 维度为 `organization`（按组织行）、`api_key`（按密钥行）或 `model`（按模型行）之一；范围为 `since`/`until`（unix 秒，上限 **366 天**）；粒度为 `daily` 或 `hourly`。CSV 每（桶 × 维度值）一行，携带请求数、输入/输出/总 token 与成本。`input_tokens` 为 prompt token 合计，`output_tokens` 为 completion token 合计，`total_tokens` 为 `prompt + completion + reasoning`；cached token 是 prompt token 的子集，不再重复相加。CSV 没有单独的 cached 或 reasoning 列 | 三个维度正是竞品暴露的维度（按组织 / 按密钥 / 按模型），范围 + 粒度对是通用报表形态。成本与 token 并存使报表对财务与工程都可用。总 token 定义与用量仪表盘和成本分析一致，保证报表总额能与这些界面核对 |
-| D4 | **定时报表复用相同的报表定义加频率。** 定时持有报表定义（维度、粒度与**相对**范围，如「最近 7 天」或「上月」）与频率（`daily` / `weekly` / `monthly`）。每次定时运行在相同的历史列表中产生一份报表，带自己的状态与下载 | 定时只是按节奏运行的报表定义；复用定义使构建器与定时保持一致，运行历史就是用户已知的同一报表历史 |
-| D5 | **CSV 对 Excel 友好且时区显式。** CSV 为带 BOM 的 UTF-8、带引号字段、有表头行，并有 `timezone` 列或文件名中的时区说明；报表时区在构建时选择并应用于每个桶 | Excel 是计费导出最常见的消费者；BOM 与带引号字段防止乱码与逗号拆分。显式时区避免对账陷阱（阿里云） |
+| D3 | **报表由维度、时间范围与粒度定义。** 维度为 `organization`（按组织行）、`api_key`（按密钥行）或 `model`（按模型行）之一；范围为 `since`/`until`（unix 秒，上限 **366 天**）；粒度为 `daily` 或 `hourly`。CSV 每（桶 × 维度值）一行，携带请求数、输入/输出/总 token 与成本。`input_tokens` 为 prompt token 合计，`output_tokens` 为 completion token 合计，`total_tokens` 为 `prompt + completion + reasoning`；cached token 是 prompt token 的子集，不再重复相加。CSV 没有单独的 cached 或 reasoning 列。仅所选维度的 id 与 name 列有值；名称按维度批量查询解析：组织取 `display_name`，API 密钥与模型取 `name` | 三个维度正是竞品暴露的维度（按组织 / 按密钥 / 按模型），范围 + 粒度对是通用报表形态。成本与 token 并存使报表对财务与工程都可用。总 token 定义与用量仪表盘和成本分析一致，保证报表总额能与这些界面核对。只填充所选维度，避免暗示无关标识属于该报表 |
+| D4 | **定时报表复用相同的报表定义加频率。** 定时持有报表定义（维度、粒度与**相对**范围，如「最近 7 天」或「上月」）与频率（`daily` / `weekly` / `monthly`）。是否到期由 `last_run_at` 与频率在定时的 IANA 时区中推导：从未运行的定时立即到期；日频下一次在本地午夜，周频在下个周一本地午夜，月频在下个本地月首日；每次运行在该时区物化相对范围（`last_month` 为上一个本地日历月），并在相同的历史列表中产生一份报表，带自己的状态与下载 | 定时只是按节奏运行的报表定义；复用定义使构建器与定时保持一致，运行历史就是用户已知的同一报表历史。本地日历边界使运行与定时时区对齐，而非运行器 tick |
+| D5 | **CSV 对 Excel 友好且时区显式。** CSV 为带 BOM 的 UTF-8、带引号字段、有表头行，并有 `timezone` 列或文件名中的时区说明；报表时区在构建时选择并应用于每个桶。日桶在该时区以本地午夜对齐，小时桶以本地整点对齐，CSV 以该时区渲染每个桶；空或无效时区回退到 `UTC` | Excel 是计费导出最常见的消费者；BOM 与带引号字段防止乱码与逗号拆分。显式时区避免对账陷阱（阿里云），本地桶边界使对账与租户日历一致 |
 | D6 | **终端用户面是租户作用域且掩码。** 用户前缀的 `CreateReport` 只接受调用者自己的组织与自己的 API 密钥；用户前缀的 `organization` 维度为调用者组织产生单行。用户报表中绝不出现其他租户数据 | 遵循特性 #17 的掩码投影规则：租户报表绝不能泄露另一租户的用量。管理面是唯一可构建跨租户报表之处 |
 | D7 | **计费报表块（10901–10999）中的新错误码。** **10901 `CodeReportNotFound`**（未知 `report_id`）、**10902 `CodeScheduleNotFound`**（未知 `schedule_id`）、**10903 `CodeReportInvalidDimension`**、**10904 `CodeReportInvalidGranularity`**、**10905 `CodeReportInvalidFrequency`**、**10906 `CodeReportNameConflict`**（定时名称重复）、**10907 `CodeReportNotReady`**（就绪前下载）。范围校验复用 **10404**（计量范围契约），报表上限为 366 天 | 计费报表是新能力，因此其错误码位于可观测性块（108xx）之后的新块；不同错误码使每个失败可操作，而范围契约与计量保持一致（D3） |
 | D8 | **计费报表只读，且对访问与生成审计。** 报表生成与定时变更被审计（特性 #15）为 `report.generated` / `schedule.created` / `schedule.updated` / `schedule.deleted`；底层用量已由计量写入审计。计费流水线无变化 | 该特性聚合现有数据，仅写入报表产物与定时；审计追踪（特性 #15）已覆盖底层用量写入，因此只需为新的报表/定时动作新增审计事件 |
@@ -68,7 +68,7 @@ go-taas 对每个推理请求进行计量与计费（特性 #4、#5、#8、#14�
 
 ### FR1 — 报表构建器（两个面）
 
-- **FR1.1** `CreateReport`（用户 `POST /api/v1/billing/reports` · 管理 `POST /api/v1/admin/billing/reports`）从报表定义创建按需报表：`dimension`（`organization` / `api_key` / `model`）、`since`/`until`（unix 秒；默认 `until = now`、`since = until − 30d`）、`granularity`（`daily` / `hourly`）与 `timezone`（IANA 名称，默认 `UTC`）。返回 `status = pending` 的报表（D2、D3）。
+- **FR1.1** `CreateReport`（用户 `POST /api/v1/billing/reports` · 管理 `POST /api/v1/admin/billing/reports`）从报表定义创建按需报表：`dimension`（`organization` / `api_key` / `model`）、`since`/`until`（unix 秒；默认 `until = now`、`since = until − 30d`）、`granularity`（`daily` / `hourly`）与 `timezone`（IANA 名称，默认 `UTC`；空或无效回退到 `UTC`）。返回 `status = pending` 的报表（D2、D3）。
 - **FR1.2** `since > until` 或范围 > 366 天返回 **10404**（D7）。无效 `dimension` 返回 **10903**，无效 `granularity` 返回 **10904**（D7）。
 - **FR1.3** 在用户前缀上，`CreateReport` 是租户作用域（D6）：`organization` 维度为调用者组织产生单行，报表只聚合调用者自己的 API 密钥与用量。不接受 `organization_id` 过滤（调用者组织是隐式的）。
 - **FR1.4** 在管理前缀上，`CreateReport` 接受可选的 `organization_id` 过滤（通过 `X-Organization-Id` 或请求体字段）将集群报表限定到一个组织；无过滤时报表跨所有组织。
@@ -78,11 +78,11 @@ go-taas 对每个推理请求进行计量与计费（特性 #4、#5、#8、#14�
 - **FR2.1** `GetReport`（用户 `GET /api/v1/billing/reports/{report_id}` · 管理 `GET /api/v1/admin/billing/reports/{report_id}`）返回报表状态（`pending` / `ready` / `failed`）、定义、行数与 `data_through`。未知 `report_id` 返回 **10901**（D7）。
 - **FR2.2** `ListReports`（用户 `GET /api/v1/billing/reports` · 管理 `GET /api/v1/admin/billing/reports`）返回报表历史，最新在前，带点分页。每行携带 `report_id`、`name`、`dimension`、`since`/`until`、`granularity`、`status`、`created_at` 与 `row_count`。
 - **FR2.3** `DownloadReport`（用户 `GET /api/v1/billing/reports/{report_id}/download` · 管理 `GET /api/v1/admin/billing/reports/{report_id}/download`）在 `status = ready` 时返回 CSV。就绪前下载返回 **10907**（D7）。响应为带 UTF-8 BOM 的 `text/csv`，`Content-Disposition` 文件名如 `billing-report-<report_id>.csv`（D5）。
-- **FR2.4** CSV 有表头行，每（桶 × 维度值）一行：`bucket`、`timezone`、`organization_id`、`organization_name`、`api_key_id`、`api_key_name`、`model_id`、`model_name`、`request_count`、`input_tokens`、`output_tokens`、`total_tokens`、`cost`、`currency`。与所选维度无关的列为空（D3、D5）。
+- **FR2.4** CSV 有表头行，每（桶 × 维度值）一行：`bucket`、`timezone`、`organization_id`、`organization_name`、`api_key_id`、`api_key_name`、`model_id`、`model_name`、`request_count`、`input_tokens`、`output_tokens`、`total_tokens`、`cost`、`currency`。仅所选维度的 id 与 name 有值；名称来自组织的 `display_name`、API 密钥的 `name` 与模型的 `name`。桶在报表时区按本地午夜（日）或本地整点（时）对齐，并以该时区渲染（D3、D5）。
 
 ### FR3 — 定时报表（两个面）
 
-- **FR3.1** `CreateSchedule`（用户 `POST /api/v1/billing/reports/schedules` · 管理 `POST /api/v1/admin/billing/reports/schedules`）从报表定义加 `frequency`（`daily` / `weekly` / `monthly`）与**相对**范围（`last_7_days` / `last_30_days` / `last_month`）创建定时。返回 `status = active` 的定时。重复 `name` 返回 **10906**，无效 `frequency` 返回 **10905**（D7）。
+- **FR3.1** `CreateSchedule`（用户 `POST /api/v1/billing/reports/schedules` · 管理 `POST /api/v1/admin/billing/reports/schedules`）从报表定义加 `frequency`（`daily` / `weekly` / `monthly`）与**相对**范围（`last_7_days` / `last_30_days` / `last_month`）创建定时。返回 `status = active` 的定时。到期状态遵循 D4：从未运行的定时立即到期，之后的运行按定时时区的本地午夜 / 下个周一 / 下个本地月首日推进；`last_month` 为上一个本地日历月。重复 `name` 返回 **10906**，无效 `frequency` 返回 **10905**（D7）。
 - **FR3.2** `ListSchedules`（用户 `GET /api/v1/billing/reports/schedules` · 管理 `GET /api/v1/admin/billing/reports/schedules`）返回调用者的定时（用户：租户自己的；管理：所有定时，可选按 `organization_id` 过滤）。
 - **FR3.3** `UpdateSchedule`（用户 `PATCH /api/v1/billing/reports/schedules/{schedule_id}` · 管理 `PATCH /api/v1/admin/billing/reports/schedules/{schedule_id}`）更新定时的 `name`、`frequency` 或相对范围。未知 `schedule_id` 返回 **10902**（D7）。
 - **FR3.4** `DeleteSchedule`（用户 `DELETE /api/v1/billing/reports/schedules/{schedule_id}` · 管理 `DELETE /api/v1/admin/billing/reports/schedules/{schedule_id}`）删除定时。未知 `schedule_id` 返回 **10902**（D7）。
@@ -242,11 +242,11 @@ sequenceDiagram
 
 **给架构师代理的契约说明**：
 
-1. `CreateReport` 校验 `since`/`until`（int64 unix 秒；默认 `until = now`、`since = until − 30d`）；`since > until` 或范围 > 366 天返回 10404（D7）。`dimension` 必须为 `organization` / `api_key` / `model`（否则 10903）；`granularity` 必须为 `daily` / `hourly`（否则 10904）。`timezone` 为 IANA 名称，默认 `UTC`。
+1. `CreateReport` 校验 `since`/`until`（int64 unix 秒；默认 `until = now`、`since = until − 30d`）；`since > until` 或范围 > 366 天返回 10404（D7）。`dimension` 必须为 `organization` / `api_key` / `model`（否则 10903）；`granularity` 必须为 `daily` / `hourly`（否则 10904）。`timezone` 为 IANA 名称，默认 `UTC`；空或无效值回退到 `UTC`。
 2. 在用户前缀上，`CreateReport` 是租户作用域（D6）：不接受 `organization_id` 过滤，报表只聚合调用者自己的组织与自己的 API 密钥。在管理前缀上，可选的 `organization_id` 将集群报表限定到一个组织。
 3. 报表是异步的（D2）：`CreateReport` 返回 `status = pending`；报表变为 `ready`（带可下载 CSV）或 `failed`。就绪前 `DownloadReport` 返回 10907（D7）。
-4. CSV 为带 BOM 的 UTF-8、带引号字段、有表头行，每（桶 × 维度值）一行，含 `bucket`、`timezone`、`organization_id`、`organization_name`、`api_key_id`、`api_key_name`、`model_id`、`model_name`、`request_count`、`input_tokens`、`output_tokens`、`total_tokens`、`cost`、`currency`（D3、D5）。与所选维度无关的列为空。
-5. 定时持有报表定义加 `frequency`（`daily` / `weekly` / `monthly`，否则 10905）与相对范围（`last_7_days` / `last_30_days` / `last_month`）。重复定时 `name` 返回 10906（D7）。每次定时运行在相同的历史列表中产生一份报表（D4）。
+4. CSV 为带 BOM 的 UTF-8、带引号字段、有表头行，每（桶 × 维度值）一行，含 `bucket`、`timezone`、`organization_id`、`organization_name`、`api_key_id`、`api_key_name`、`model_id`、`model_name`、`request_count`、`input_tokens`、`output_tokens`、`total_tokens`、`cost`、`currency`（D3、D5）。仅所选维度的 id 与 name 有值；名称来自组织 `display_name`、API 密钥 `name` 与模型 `name`，按维度批量查询。桶在报表时区按本地午夜（日）或本地整点（时）对齐，并以该时区渲染。
+5. 定时持有报表定义加 `frequency`（`daily` / `weekly` / `monthly`，否则 10905）与相对范围（`last_7_days` / `last_30_days` / `last_month`）。重复定时 `name` 返回 10906（D7）。每次定时运行在相同的历史列表中产生一份报表（D4）。是否到期由 `last_run_at` 与频率在定时时区按 D4 的本地日历边界计算；`last_month` 为上一个本地日历月。
 6. 聚合读取 `usage_records`（特性 #4）与 `request_logs`（特性 #12）的 token 与成本总计；仅写入报表产物与定时（D8）。报表生成与定时变更被审计（特性 #15）为 `report.generated` / `schedule.created` / `schedule.updated` / `schedule.deleted`。
 7. 线上约定不变：列表用点分页，成功 HTTP 200，业务错误为 `{"code": <int>, "message": "..."}`，int64 字段序列化为 JSON 字符串。
 
