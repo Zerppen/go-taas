@@ -193,6 +193,7 @@ func TestGetAndDownloadReport(t *testing.T) {
 
 	day := time.Date(2026, 9, 24, 0, 0, 0, 0, time.UTC).Unix()
 	seedCharge(t, db, "org-a", "key-1", "model-a", day, 10, 20, 0, 0, 1, 1.25, "USD")
+	createReportNameTables(t, db)
 
 	created, err := svc.CreateReport(adminCtx(), &billingv1.CreateReportRequest{
 		Name: "r", Dimension: billingv1.ReportDimension_REPORT_DIMENSION_MODEL,

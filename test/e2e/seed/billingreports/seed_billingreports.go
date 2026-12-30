@@ -84,6 +84,16 @@ func main() {
 			log.Fatalf("clear other-org charge_records: %v", err)
 		}
 	}
+	// Resolve the seeded model id to a catalog row so the report CSV can
+	// carry a non-empty model_name. The id is fixed for the suite, so the
+	// upsert stays idempotent across runs.
+	if _, err := db.Exec(`
+		INSERT INTO models (id, name, created_at, updated_at)
+		VALUES ($1, $2, now(), now())
+		ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name`,
+		*model, "e2e-billing-report-model"); err != nil {
+		log.Fatalf("seed model: %v", err)
+	}
 
 	// Seed a few charge records for the org across the last 3 days so a
 	// report over the last 7 days has data. Each row is one (key, model,

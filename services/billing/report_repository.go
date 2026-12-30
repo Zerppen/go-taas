@@ -301,8 +301,11 @@ func (r *ReportRepository) MarkScheduleRun(ctx context.Context, id string, at ti
 type ReportBucketRow struct {
 	Bucket           int64
 	OrganizationID   string
+	OrganizationName string
 	APIKeyID         string
+	APIKeyName       string
 	ModelID          string
+	ModelName        string
 	RequestCount     int64
 	PromptTokens     int64
 	CompletionTokens int64

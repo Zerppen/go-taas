@@ -166,7 +166,8 @@ module.exports = {
       body: {
         name: 'Monthly',
         dimension: 'REPORT_DIMENSION_MODEL',
-        granularity: 'REPORT_GRANULARITY_DAILY',
+        granularity: 'REPORT_GRANULARITY_HOURLY',
+        timezone: 'Asia/Shanghai',
         since: now - 7 * 24 * 3600,
         until: now
       }
@@ -206,6 +207,11 @@ module.exports = {
               browser.assert.ok(d.csv.indexOf('\uFEFF') === 0, 'AC3: CSV has UTF-8 BOM');
               browser.assert.ok(d.csv.indexOf('bucket') !== -1, 'AC3: CSV has header row');
               browser.assert.ok(d.csv.indexOf(MODEL_A) !== -1, 'AC3: CSV contains the model');
+              browser.assert.ok(d.csv.indexOf('e2e-billing-report-model') !== -1, 'AC3: CSV resolves the model name');
+              browser.assert.ok(d.csv.indexOf('Asia/Shanghai') !== -1, 'AC3: CSV carries the report timezone');
+              // The seed stores buckets at 00:00 UTC; in Asia/Shanghai the
+              // hourly row must display as 08:00.
+              browser.assert.ok(d.csv.indexOf(' 08:00') !== -1, 'AC3: CSV bucket is rendered in the report timezone');
             });
           } else if (attempts > 0) {
             browser.pause(3000);
