@@ -184,7 +184,7 @@ type k8sReconciler struct {
 	sglangRouterArgs []string
 	// mooncakePool is a namespace-scoped shared KV cache pool used by
 	// SGLang HiCache. It is not deleted when an individual model stops.
-	mooncakePool SGLangMooncakePoolConfig
+	mooncake SGLangMooncakeConfig
 	// namespace is the namespace the controller manages resources in.
 	// Defaults to "taas-infer" when empty (backward compatible).
 	namespace string
@@ -357,15 +357,18 @@ func (r *k8sReconciler) SetSGLangRouterConfig(image string, args []string) error
 	return nil
 }
 
-// SetSGLangMooncakePoolConfig installs the shared Mooncake Store configuration.
-// The controller provisions the pool lazily on the first native SGLang PD
-// service and reuses it for every SGLang service in the namespace.
-func (r *k8sReconciler) SetSGLangMooncakePoolConfig(cfg SGLangMooncakePoolConfig) error {
+// SetSGLangMooncakeConfig configures an externally managed Mooncake
+// dependency used by SGLang HiCache.
+func (r *k8sReconciler) SetSGLangMooncakeConfig(
+	cfg SGLangMooncakeConfig,
+) error {
 	cfg = cfg.normalized()
+
 	if err := cfg.validate(); err != nil {
 		return err
 	}
-	r.mooncakePool = cfg
+
+	r.mooncake = cfg
 	return nil
 }
 
@@ -1605,10 +1608,13 @@ func (r *k8sReconciler) buildPodTemplate(ctx context.Context, evt changeEvent, r
 			SupplementalGroups: []int64{weightsGroupID},
 		},
 	}
-	if r.mooncakePool.Enabled && isSGLangNativePD(evt) {
+	if r.mooncake.Enabled && isSGLangNativePD(evt) {
 		roleArgs, _ := args.argsForRole(role.Name)
 		if strings.TrimSpace(roleArgs["hicache-storage-backend"]) == "mooncake" {
-			spec.Containers[0].Env = mergeEnvVars(spec.Containers[0].Env, r.mooncakeEngineEnv(evt))
+			spec.Containers[0].Env = mergeEnvVars(
+				spec.Containers[0].Env,
+				r.mooncakeEngineEnv(),
+			)
 		}
 	}
 	// RDMA devices come from the service's ResourceClaimTemplate: each pod

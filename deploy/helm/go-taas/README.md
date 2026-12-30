@@ -581,16 +581,12 @@ Three mechanisms, highest precedence first:
 | `controller.config.controller.namespace` | `taas-infer` | namespace the controller manages |
 | `controller.config.controller.sglangRouterImage` | `lmsysorg/sgl-router:latest` | standalone Rust Router image for native SGLang PD; pin a tested tag in production |
 | `configOverrides.controller.sglangRouterArgs` | `[]` | extra `sgl-router` arguments, e.g. external KV indexer or cache-aware routing |
-| `controller.config.controller.mooncakePool.enabled` | `false` | provision a shared namespace-scoped Mooncake Master and Store pool for SGLang HiCache |
-| `controller.config.controller.mooncakePool.image` | `""` | operator-provided image containing `mooncake_master` and `mooncake_store_service` |
-| `controller.config.controller.mooncakePool.storeReplicas` | `2` | number of Store client pods contributing memory segments |
-| `controller.config.controller.mooncakePool.globalSegmentSize` | `64gb` | memory segment contributed by each Store pod |
-| `controller.config.controller.mooncakePool.protocol` | `rdma` | Mooncake data transport (`rdma` or `tcp`) |
-| `controller.config.controller.mooncakePool.deviceName` | `""` | RDMA device list; empty enables Mooncake auto-discovery |
-| `controller.config.controller.mooncakePool.enableDecodeHiCache` | `false` | opt in to Decode async KV offload to the same HiCache pool |
-| `controller.config.controller.mooncakePool.enableMultiTenants` | `false` | enable Mooncake strict tenant registration/quota admission (requires external etcd and `STORE_USE_ETCD=ON`) |
-| `controller.config.controller.mooncakePool.tenantQuotaConnectorURI` | `""` | etcd endpoint list used by Mooncake's tenant quota connector |
-| `controller.config.controller.mooncakePool.tenantQuotaBytes` | `68719476736` | fixed quota bytes assigned to each registered organization |
+| `controller.config.controller.mooncake.enabled` | `false` | Enable consumption of an externally managed Mooncake service for SGLang HiCache. Go TaaS does not provision or manage Mooncake infrastructure. |
+| `controller.config.controller.mooncake.masterServerAddress` | `""` | External Mooncake Master RPC endpoint, including host and port. Required when Mooncake is enabled. |
+| `controller.config.controller.mooncake.metadataServer` | `""` | External Mooncake HTTP metadata endpoint. Required when Mooncake is enabled. |
+| `controller.config.controller.mooncake.protocol` | `rdma` | Mooncake transport protocol: `rdma` or `tcp`. |
+| `controller.config.controller.mooncake.deviceName` | `""` | Optional RDMA device name, for example `mlx5_0`. Only applicable when using RDMA. |
+| `controller.config.controller.mooncake.enableDecodeHiCache` | `false` | Explicitly enable Decode-side HiCache and asynchronous KV cache offload. Disabled by default. |
 | `controller.config.controller.weights.*` | `model-weights` / `/data/weights` / `""` | shared weights PVC name, mount path, StorageClass |
 | `controller.config.controller.scheduling.schedulerName` | `volcano` | Scheduler inference pods ask for; `volcano` turns on gang scheduling with the PodGroups the controller writes. Set `""` only on a cluster without Volcano |
 | `controller.config.controller.scheduling.priorityClassHigh` / `Normal` / `Low` | `high-priority` / `normal-priority` / `low-priority` | PriorityClasses a service priority maps onto, carried by both the pod and its Volcano PodGroup. They must exist in the cluster; an empty entry leaves the pod with the cluster default class |
@@ -772,6 +768,28 @@ value is empty the cluster default StorageClass is used, which is rarely
 mount the same filesystem into the server with
 `taasServer.extraVolumes` / `taasServer.extraVolumeMounts` paired with
 `taasServer.config.model.weightsDir`.
+
+## External Mooncake dependency
+
+Go TaaS treats Mooncake as an external infrastructure dependency. It does not
+create, upgrade, scale, or delete Mooncake Master or Store workloads.
+
+Deploy and operate Mooncake independently before enabling SGLang HiCache.
+Configure the external Master RPC endpoint and metadata endpoint through
+`controller.config.controller.mooncake`.
+Example:
+```yaml
+controller:
+  config:
+    controller:
+      mooncake:
+        enabled: true
+        masterServerAddress: "mooncake-master.mooncake-system.svc:50051"
+        metadataServer: "http://mooncake-master.mooncake-system.svc:8080/metadata"
+        protocol: rdma
+        deviceName: mlx5_0
+        enableDecodeHiCache: false
+```
 
 ## Production checklist
 
