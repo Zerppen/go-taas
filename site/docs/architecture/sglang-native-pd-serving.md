@@ -1,116 +1,236 @@
-# Native SGLang PD serving
+# SGLang Native Prefill-Decode Disaggregated Serving
 
-Go TaaS uses a native SGLang deployment path for Prefill/Decode (PD), separate from the KServe vLLM PD preset. The controller manages P/D Engine Groups and Kubernetes resources; SGLang Router discovers workers and coordinates request routing/bootstrap; SGLang Engines execute the model and transfer KV.
+## Overview
 
-> Implementation status: control-plane resource generation, role-local TP/PP calculation, validation, StatefulSets, per-group discovery Services and Router deployment are implemented. NIXL/RDMA, multi-node collectives, real KV transfer, failure injection and performance tests still require a GPU cluster.
+Go TaaS supports SGLang native Prefill-Decode (PD) disaggregated serving. In this mode, Prefill and Decode are deployed as separate worker roles. A Prefill worker processes the prompt and produces the KV cache required by generation. A Decode worker consumes the transferred KV cache and generates output tokens.
+
+The integration keeps the SGLang-native PD data path and lets Go TaaS manage the Kubernetes-facing serving lifecycle, role-specific engine configuration, and router integration.
+
+This document describes the serving architecture and the responsibilities of Go TaaS. It also explains the boundary between SGLang PD KV transfer and the optional Mooncake HiCache integration.
 
 ## Architecture
 
 ```text
-Client / Model Router
-        |
-        v
-SGLang Router Service
-        |
-        +-- Router replicas
-        +-- Kubernetes EndpointSlice discovery
-                |
-                +-- one Prefill leader Service per logical Engine Group
-                +-- one Decode leader Service per logical Engine Group
+                         Client
+                           |
+                           v
+                    SGLang Router
+                     /          \
+                    /            \
+             Prefill role     Decode role
+                 |                |
+                 v                v
+          SGLang Prefill     SGLang Decode
+                 |                ^
+                 |                |
+                 +---- KV --------+
+                  transfer path
 
-Prefill Engine ===== NIXL / Mooncake PD transfer =====> Decode Engine
-      |
-      +-- HiCache L1/L2 (engine-local GPU/Host cache)
-      +-- HiCache L3 (external storage backend / KV pool)
+       Optional HiCache / external Mooncake service
+                 ^                ^
+                 |                |
+           Prefill client    Decode client
+                 \                /
+                  \--------------/
 ```
 
-Each role has a StatefulSet and a headless Service. Each logical Engine Group has a separate discovery Service selecting only rank 0. This prevents Router from treating every TP/PP rank as an independent model worker. Remaining ranks rendezvous through stable StatefulSet DNS. The Router has an internal Service (`<service>-sgl-router-svc`) and the model has a stable frontend Service (`<service>-svc`); the frontend is switched to Router Pods only after all Engine Group endpoints and Router `/readyz` are ready.
+The diagram shows two logically independent cache paths:
 
-For each role:
+- **PD KV transfer** moves the KV cache associated with an active request from Prefill to Decode so that generation can continue.
+- **HiCache** provides an additional cache-storage and reuse path. When configured, SGLang workers act as Mooncake clients and communicate with an independently operated Mooncake service.
 
-```text
-role_pod_count = role_replica_groups × (TP × PP / GPUPerPod)
-```
+Mooncake HiCache is not a replacement for the native PD transfer path.
 
-P and D may use different TP, PP and node counts. Role-local overrides are supplied through the existing `RoleEngineArgs` fields `tp-size` and `pp-size`.
+## Components and responsibilities
 
-## Current SGLang PD constraints
+### Go TaaS controller
 
-- Decode `pp-size` must be 1.
-- Prefill `pp-size > 1` is currently accepted only with Mooncake PD transfer.
-- Prefill and Decode must use the same `disaggregation-transfer-backend`.
-- NIXL is the controller default. The selected Engine image must contain a working NIXL backend and compatible UCX/NIXL dependencies.
-- One service currently uses one `GPUPerPod` value, while role TP/PP and replica counts are independent.
+The controller is responsible for reconciling the serving workload and its Kubernetes resources. For native PD serving, its responsibilities include:
 
-These are conservative checks against the current SGLang PD runtime, not permanent platform limits. Relax them only after validating a new SGLang release with GPU E2E tests.
+- Reconciling the Prefill and Decode worker roles.
+- Applying role-specific SGLang engine arguments and environment variables.
+- Validating PD-related configuration before workloads are created or updated.
+- Configuring the SGLang router for the PD deployment.
+- Applying the consumer-side Mooncake HiCache configuration when the external Mooncake integration is enabled.
 
-## PD transfer and networking
+The controller does not implement the SGLang KV transfer protocol. The SGLang runtime and router are responsible for the runtime PD request flow.
 
-The default transfer backend is NIXL. Prefill receives `--disaggregation-mode prefill`, `--disaggregation-transfer-backend nixl`, and `--disaggregation-bootstrap-port 8998`; Decode receives `--disaggregation-mode decode` and the same transfer backend. The bootstrap port is advertised through the Pod annotation `sglang.ai/bootstrap-port`.
+### Prefill workers
 
-NIXL data movement relies on UCX network configuration. Validate `UCX_TLS`, `UCX_NET_DEVICES`, RDMA device allocation, NIC/PCIe topology and NetworkPolicy rules. `NCCL_SOCKET_IFNAME` is not a substitute for UCX/NIXL configuration. Allow the required rendezvous, bootstrap and NIXL/UCX traffic between Engine Pods.
+Prefill workers process input prompts and compute prompt KV cache. They participate in the configured SGLang PD transfer mechanism and make the resulting KV cache available to the Decode side.
 
-## KV Cache Pool / Store
+When Mooncake HiCache is enabled, the Prefill workers can also use Mooncake as the HiCache storage backend. This is a separate cache path from the KV transfer required for the active PD request.
 
-There are two independent paths:
+### Decode workers
 
-1. **PD KV transfer** moves request KV from Prefill to Decode through `disaggregation-transfer-backend`.
-2. **HiCache L3 Store** stores reusable KV for cache hierarchy/prefix reuse through `hicache-storage-backend`.
+Decode workers consume the KV cache delivered through the PD transfer path and perform autoregressive token generation.
 
-The controller passes HiCache configuration through existing `EngineArgs` / `RoleEngineArgs`. When `hicache-storage-backend` is set, it automatically adds `--enable-hierarchical-cache`. SGLang PD supports two modes:
+Decode-side HiCache is separately configurable. It is not enabled implicitly merely because Prefill-side HiCache is enabled. Use the Decode HiCache option only when the deployed SGLang version and the operational design require Decode-side cache offload or reuse.
 
-- **Prefill-only HiCache**: configure the L3 backend on Prefill only, useful for shared system prompts/prefixes.
-- **Full HiCache with Decode async offload**: configure the same L3 backend on Prefill and Decode, and set `disaggregation-decode-enable-offload-kvcache=flag:true` on Decode. The controller validates that both roles use the same backend.
+### SGLang router
 
-Prefill-only Mooncake example (existing `role_engine_args` structure):
+The router is the request-facing component for the disaggregated deployment. It routes requests to Prefill and Decode workers and coordinates the PD serving flow according to the SGLang router implementation and its configured arguments.
 
-```json
-[
-  {
-    "role": "prefill",
-    "engine_args": {
-      "hicache-storage-backend": "mooncake",
-      "hicache-write-policy": "write_through",
-      "hicache-mem-layout": "page_first_direct",
-      "hicache-io-backend": "direct"
-    },
-    "env": {
-      "MOONCAKE_TE_META_DATA_SERVER": "http://mooncake-meta.infra.svc:8080/metadata",
-      "MOONCAKE_GLOBAL_SEGMENT_SIZE": "<segment-size-in-bytes>",
-      "MOONCAKE_PROTOCOL": "rdma",
-      "MOONCAKE_DEVICE": "mlx5_0",
-      "MOONCAKE_MASTER": "mooncake-master.infra.svc:50051"
-    }
-  }
-]
-```
+Go TaaS supplies the router configuration and workload integration; it does not replace the router's runtime scheduling logic.
 
-For full HiCache, set the same storage backend and Mooncake environment on Decode and add:
+## Native PD KV transfer
 
-```json
-{ "disaggregation-decode-enable-offload-kvcache": "flag:true" }
-```
+The native PD path separates prompt processing from token generation:
 
-For cross-TP deployments sharing one HiCache store, SGLang supports `tp_lcm_size` in `hicache-storage-backend-extra-config`. For example, TP sizes 4 and 8 have an LCM of 8. Whether this is needed depends on model architecture and backend layout (for example MHA + Mooncake + `page_head`). Do not share a namespace across incompatible models or KV layouts.
+1. A request is admitted by the router.
+2. The prompt is sent to a Prefill worker.
+3. The Prefill worker computes the prompt KV cache.
+4. The KV cache is transferred to the selected Decode worker through the configured SGLang PD transfer backend.
+5. The Decode worker uses the transferred KV cache to generate tokens.
+6. The response is returned through the serving path.
 
-The controller can provision a namespace-scoped shared Mooncake pool through `controller.mooncakePool`: one `mooncake_master` StatefulSet with its embedded HTTP metadata endpoint, plus a Store StatefulSet whose `mooncake_store_service` pods each contribute `globalSegmentSize`. The controller waits for the Master and all Store pods to become Ready before starting SGLang engines. Engine-side HiCache clients use `global_segment_size=0` because Store pods contribute the memory, and `MOONCAKE_LOCAL_HOSTNAME=status.hostIP` advertises a routable node address. Prefill HiCache is enabled by default when the pool is enabled; Decode async offload is opt-in through `enableDecodeHiCache`. When `enableMultiTenants=true`, the controller registers each OrganizationID (falling back to ServiceID) through the Master tenant-quota API and passes it as `tenant_id`; the fixed `tenantQuotaBytes` value is the quota for each organization. This requires an external etcd cluster and a Mooncake image built with `STORE_USE_ETCD=ON`. When strict multi-tenancy is disabled, Mooncake ignores tenant IDs and all objects use the default namespace. `tenant_id` is a namespace/quota identifier, not an authentication credential. Protect Master and metadata endpoints with network policy and trusted workload boundaries.
-The same fixed quota is assigned to every organization; size it against expected tenant count and aggregate Store capacity. The controller does not yet enforce a total quota budget across tenants.
+The transfer path is part of the active request lifecycle. Its availability, compatibility, and performance are therefore prerequisites for a functioning PD deployment.
 
-This is a namespace-scoped shared pool, not yet a user-facing KV Pool CRD/API. The Master is currently a single replica; etcd-backed Master HA, automatic RDMA/DRA allocation for Store nodes, per-project variable quotas, quota lifecycle APIs, SSD/HF3FS persistence and tenant usage metering remain future work. Operators must provide an image containing both `mooncake_master` and `python -m mooncake.mooncake_store_service`.
-## Router configuration
+The exact transfer transport and its runtime options are determined by the SGLang version and the deployment's PD configuration. Keep the Prefill and Decode configurations compatible with one another and with the selected transfer backend.
 
-The Router uses a standalone Rust image, not the SGLang Python Engine image:
+### Prefill and Decode are separate roles
+
+The two roles have different runtime responsibilities and may use different engine arguments and resource profiles. Role-specific configuration must be applied to the corresponding worker only.
+
+Do not assume that an option valid for Prefill is also valid for Decode. In particular, Decode-side HiCache is controlled independently from the default Prefill-side HiCache behavior.
+
+## Mooncake HiCache as an external dependency
+
+### Integration boundary
+
+Mooncake is treated as an external dependency. Go TaaS configures SGLang's Mooncake client; it does not install, provision, or manage Mooncake infrastructure.
+
+The external Mooncake service is expected to be deployed and operated independently. Its Master and Store components, service endpoints, capacity, availability, credentials, and network reachability are outside the lifecycle managed by this Go TaaS integration.
+
+Go TaaS does not create or reconcile Mooncake Master/Store StatefulSets or Services, create Mooncake pools, register tenant quotas, or manage Mooncake infrastructure replicas.
+
+### Consumer-side configuration
+
+When Mooncake integration is enabled, Go TaaS passes the external service settings to the SGLang worker configuration. The consumer configuration includes:
+
+- The external Mooncake Master RPC address.
+- The external Mooncake metadata service endpoint.
+- The Mooncake transport protocol.
+- An optional device name for RDMA deployments.
+- Whether Decode-side HiCache is enabled.
+
+The corresponding configuration fields are:
+
+| Field | Purpose |
+|---|---|
+| `enabled` | Enables consumer-side Mooncake HiCache configuration. |
+| `masterServerAddress` | External Mooncake Master RPC endpoint, including host and port. |
+| `metadataServer` | External Mooncake metadata HTTP endpoint. |
+| `protocol` | Mooncake transport protocol, such as `rdma` or `tcp`. |
+| `deviceName` | Optional RDMA device name, used when applicable to the selected transport. |
+| `enableDecodeHiCache` | Explicitly opts in to Decode-side HiCache. |
+
+Example:
 
 ```yaml
 controller:
   config:
     controller:
-      sglangRouterImage: lmsysorg/sgl-router:latest
-      sglangRouterArgs: []
+      mooncake:
+        enabled: true
+        masterServerAddress: "mooncake-master.mooncake-system.svc:50051"
+        metadataServer: "http://mooncake-master.mooncake-system.svc:8080/metadata"
+        protocol: rdma
+        deviceName: mlx5_0
+        enableDecodeHiCache: false
 ```
 
-Pin a tested image tag in production. `sglangRouterArgs` is controller-wide and applies to every native SGLang PD service; there is not yet a per-model Router-argument API. The default policy is `power_of_two` without loading a tokenizer. To use the Router-local KV prefix tree, configure `--policy cache_aware`. Router replicas keep independent local trees; peer bootstrap is not enabled automatically because a simultaneous cold start would leave every replica waiting for a warm peer. During a controlled rolling upgrade with a known warm peer, you may configure `--kv-peer-selector kubernetes.io/service-name={{router_service}}`; the controller replaces `{{router_service}}` with the internal model Router Service (`<service>-sgl-router-svc`). The stable TaaS frontend Service (`<service>-svc`) is switched to Router Pods only after Router readiness. For an external KV indexer, configure `--policy cache_aware`, `--cache-prefix-provider indexer`, and `--kv-indexer-endpoint`. External-indexer mode does not use peer KV-tree bootstrap. Multi-replica `session_aware` requires sticky routing at the load balancer.
+The example values are illustrative. Replace the endpoints, protocol, and device name with values supplied by the operator of the external Mooncake service.
 
-## Acceptance
+When `enabled` is `false`, Go TaaS does not apply the Mooncake consumer configuration. When it is `true`, the external endpoints must be supplied and reachable from the SGLang worker environment. The selected protocol and any device configuration must also be valid for the worker nodes and the external Mooncake deployment.
 
-Start with 1P1D, TP=1, PP=1 on a GPU node. Verify discovery, bootstrap and real KV transfer. Then add multiple P/D groups, increase role-local TP, test Prefill PP with Mooncake, and finally integrate HiCache L3. Validate worker registration, TTFT/TPOT, KV transfer latency, cache hit rate, Store capacity, fault recovery and rolling upgrades. Unit tests do not replace GPU/RDMA E2E tests.
+### HiCache engine configuration
+
+The consumer integration configures SGLang HiCache to use the Mooncake storage backend and supplies the external-service settings through the SGLang HiCache backend's extra configuration.
+
+The effective engine arguments are applied to the relevant SGLang worker role. Existing user-provided engine arguments must be checked for conflicts: Go TaaS must not silently produce an ambiguous or contradictory HiCache configuration.
+
+By default, the integration applies HiCache to the Prefill role. Decode-side HiCache is an explicit opt-in controlled by `enableDecodeHiCache`. This separation avoids enabling additional Decode-side cache behavior without an operator decision.
+
+The exact spelling and accepted values of SGLang engine arguments are version-dependent. Use an SGLang release that supports the configured HiCache Mooncake backend and verify the arguments against that release's documentation.
+
+### Network and operational prerequisites
+
+Before enabling the consumer integration, the operator of the external Mooncake service must provide:
+
+- A reachable Master RPC endpoint.
+- A reachable metadata endpoint.
+- A compatible Mooncake client/server version combination.
+- The required network connectivity between SGLang workers and Mooncake services.
+- RDMA device availability and configuration when `protocol` is `rdma`.
+- The required permissions, runtime libraries, and device access for the Mooncake client.
+
+A valid Kubernetes Service name alone does not prove that the endpoint is reachable from a worker. Validate DNS, routing, ports, network policy, node-level RDMA configuration, and service health in the target cluster.
+
+Go TaaS configures the client but does not provision or repair the external service. Failures in the external Mooncake deployment must be diagnosed and remediated by its operator.
+
+## PD transfer and HiCache are independent
+
+The two paths solve different problems:
+
+| Aspect | Native PD KV transfer | Mooncake HiCache |
+|---|---|---|
+| Primary purpose | Transfer KV cache for an active request from Prefill to Decode | Store and reuse cache beyond the immediate PD handoff |
+| Runtime role | Required by the selected PD serving design | Optional |
+| Main participants | SGLang Prefill and Decode workers and the PD transfer mechanism | SGLang HiCache clients and external Mooncake services |
+| Managed by Go TaaS | PD worker and router configuration | Consumer configuration only |
+| Mooncake infrastructure lifecycle | Not applicable | External to Go TaaS |
+
+A Prefill worker replacement or failure during an active request is fundamentally a PD transfer and request-recovery concern. The existence of a shared HiCache backend does not, by itself, guarantee that a replacement Prefill worker can resume an in-flight request or that the required KV state has been durably written and is immediately usable. Recovery semantics depend on the SGLang PD implementation, transfer backend, cache consistency, and timing.
+
+Similarly, enabling Mooncake HiCache does not remove the need to configure and validate the native PD transfer path.
+
+## Parallelism and compatibility
+
+Prefill and Decode parallelism must be compatible with the selected SGLang PD implementation and transfer mechanism. Validate tensor-parallel and pipeline-parallel settings, model configuration, and worker topology as a combined deployment rather than treating each role independently.
+
+Where the implementation uses an LCM-based compatibility constraint such as `tp_lcm_size`, follow the controller's validation rules and the SGLang version's requirements. Do not infer compatibility solely from matching replica counts: the relevant parallelism dimensions and runtime constraints must also agree.
+
+The same principle applies to cache layout and transfer compatibility. A successful Kubernetes rollout does not prove that Prefill and Decode can exchange KV cache successfully.
+
+## Deployment and troubleshooting
+
+### Recommended rollout sequence
+
+1. Confirm that the external Mooncake service has been deployed and is healthy, if HiCache is required.
+2. Confirm that the Master RPC and metadata endpoints are reachable from the intended SGLang worker nodes.
+3. Validate the protocol and, for RDMA, the device and node-level configuration.
+4. Configure the SGLang PD Prefill and Decode roles with compatible model and parallelism settings.
+5. Configure and validate the native PD transfer path.
+6. Enable Mooncake consumer-side HiCache only after the external dependency is ready.
+7. Start with Decode-side HiCache disabled unless it is an explicit requirement.
+8. Verify request routing, Prefill-to-Decode KV transfer, token generation, and HiCache behavior independently.
+
+### Troubleshooting guide
+
+| Symptom | Areas to inspect |
+|---|---|
+| Worker fails during startup after Mooncake is enabled | SGLang version support, engine argument syntax, client libraries, environment variables, and endpoint configuration |
+| Master connection errors | Master RPC address, DNS, port reachability, network policies, and external service health |
+| Metadata lookup errors | Metadata endpoint, HTTP reachability, service routing, and compatibility |
+| RDMA initialization errors | Protocol selection, device name, node drivers, device exposure, and runtime permissions |
+| PD request cannot proceed from Prefill to Decode | Native PD transfer configuration, role compatibility, router behavior, and worker logs; do not assume this is a HiCache failure |
+| Cache is not reused as expected | HiCache configuration, Mooncake client/server compatibility, metadata service, cache key/layout compatibility, and SGLang logs |
+| Decode behavior changes after enabling Decode HiCache | Decode-specific engine arguments, resource pressure, and the external Mooncake service |
+
+## Scope and non-goals
+
+This integration provides the Go TaaS side of SGLang native PD serving and optional consumer-side Mooncake HiCache configuration.
+
+It does not:
+
+- Deploy or upgrade Mooncake Master or Store.
+- Create or manage Mooncake pools.
+- Manage Mooncake tenant registration or quota lifecycle.
+- Guarantee recovery of an in-flight request after a Prefill or Decode worker failure.
+- Replace SGLang's native PD transfer mechanism.
+- Replace the external Mooncake operator's monitoring, capacity planning, security, or availability responsibilities.
+
+## Summary
+
+Go TaaS manages the SGLang PD serving workload, role-specific configuration, and router integration. SGLang's native PD mechanism transfers active-request KV cache from Prefill to Decode. Optionally, SGLang workers can use an independently operated Mooncake deployment as a HiCache backend. The Go TaaS integration is consumer-side only: it configures external endpoints and client behavior, while the Mooncake infrastructure lifecycle remains outside the Go TaaS controller.

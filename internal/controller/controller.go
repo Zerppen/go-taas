@@ -48,9 +48,8 @@ type Reconciler interface {
 	// optional process-wide arguments. It must be called before serving.
 	SetSGLangRouterConfig(image string, args []string) error
 
-	// SetSGLangMooncakePoolConfig configures the namespace-scoped Mooncake
-	// Store pool used by SGLang HiCache. It must be called before serving.
-	SetSGLangMooncakePoolConfig(cfg SGLangMooncakePoolConfig) error
+	// SetSGLangMooncakeConfig configures the namespace-scoped Mooncake
+	SetSGLangMooncakeConfig(cfg SGLangMooncakeConfig) error
 }
 
 // Controller wires the message queue subscriptions to a Reconciler.

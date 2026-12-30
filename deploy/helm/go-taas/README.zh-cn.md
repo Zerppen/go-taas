@@ -452,16 +452,12 @@ secrets:
 | `controller.config.controller.namespace` | `taas-infer` | 控制器管理的命名空间 |
 | `controller.config.controller.sglangRouterImage` | `lmsysorg/sgl-router:latest` | 原生 SGLang PD 使用的独立 Rust Router 镜像；生产环境请固定为已验证版本 |
 | `configOverrides.controller.sglangRouterArgs` | `[]` | 传给 `sgl-router` 的额外参数，例如外部 KV Indexer 和 cache-aware 路由 |
-| `controller.config.controller.mooncakePool.enabled` | `false` | 为 SGLang HiCache 创建 namespace 级共享 Mooncake Master/Store Pool |
-| `controller.config.controller.mooncakePool.image` | `""` | 用户提供的镜像，必须包含 `mooncake_master` 和 `mooncake_store_service` |
-| `controller.config.controller.mooncakePool.storeReplicas` | `2` | 提供内存段的 Store Client Pod 数量 |
-| `controller.config.controller.mooncakePool.globalSegmentSize` | `64gb` | 每个 Store Pod 贡献的内存段大小 |
-| `controller.config.controller.mooncakePool.protocol` | `rdma` | Mooncake 数据传输协议（`rdma` 或 `tcp`） |
-| `controller.config.controller.mooncakePool.deviceName` | `""` | RDMA 设备列表；留空由 Mooncake 自动发现 |
-| `controller.config.controller.mooncakePool.enableDecodeHiCache` | `false` | 显式启用 Decode 异步 KV offload 到同一 HiCache Pool |
-| `controller.config.controller.mooncakePool.enableMultiTenants` | `false` | 启用 Mooncake 严格租户注册/配额准入（需要外部 etcd 和 `STORE_USE_ETCD=ON`） |
-| `controller.config.controller.mooncakePool.tenantQuotaConnectorURI` | `""` | Mooncake 租户配额连接器使用的 etcd endpoint 列表 |
-| `controller.config.controller.mooncakePool.tenantQuotaBytes` | `68719476736` | 分配给每个已注册组织的固定配额（字节） |
+| `controller.config.controller.mooncake.enabled` | `false` | 启用外部 Mooncake 服务，供 SGLang HiCache 使用。Go TaaS 不负责部署和管理 Mooncake 基础设施。 |
+| `controller.config.controller.mooncake.masterServerAddress` | `""` | 外部 Mooncake Master RPC 地址，包含主机名和端口。启用 Mooncake 时必填。 |
+| `controller.config.controller.mooncake.metadataServer` | `""` | 外部 Mooncake HTTP Metadata 服务地址。启用 Mooncake 时必填。 |
+| `controller.config.controller.mooncake.protocol` | `rdma` | Mooncake 传输协议，支持 `rdma` 或 `tcp`。 |
+| `controller.config.controller.mooncake.deviceName` | `""` | 可选 RDMA 设备名称，例如 `mlx5_0`。仅 RDMA 模式适用。 |
+| `controller.config.controller.mooncake.enableDecodeHiCache` | `false` | 显式启用 Decode 端 HiCache 和异步 KV Cache Offload，默认关闭。 |
 | `controller.config.controller.weights.*` | `model-weights` / `/data/weights` / `""` | 共享权重 PVC 名称、挂载路径、StorageClass |
 | `controller.config.controller.scheduling.schedulerName` | `volcano` | 推理 Pod 使用的调度器；`volcano` 启用 gang 调度（控制器写入 PodGroup）。仅在集群未安装 Volcano 时设为 `""` |
 | `controller.config.controller.scheduling.priorityClassHigh` / `Normal` / `Low` | `high-priority` / `normal-priority` / `low-priority` | 服务优先级映射到的 PriorityClass，同时写到 Pod 和 Volcano PodGroup；类必须已存在于集群，留空则 Pod 使用集群默认类 |
@@ -515,6 +511,25 @@ harbor:
 `taasServer.harbor` 是旧文档写法的兼容别名；两条路径渲染出同样的 `CONFIG_IMAGE_HARBOR_*` 环境变量，
 两者同时设置时以顶层 `harbor` 为准。`hostname` 为空时，控制台会禁用导入/上传并说明原因，而不是在传输
 途中失败。
+
+### 外部 Mooncake 依赖
+
+Go TaaS 将 Mooncake 视为外部基础设施依赖，不负责创建、升级、扩缩容或删除 Mooncake Master 和 Store 工作负载。
+启用 SGLang HiCache 前，需要独立部署和运维 Mooncake，并通过
+`controller.config.controller.mooncake` 配置外部 Master RPC 地址和 Metadata 地址。
+配置示例：
+```yaml
+controller:
+  config:
+    controller:
+      mooncake:
+        enabled: true
+        masterServerAddress: "mooncake-master.mooncake-system.svc:50051"
+        metadataServer: "http://mooncake-master.mooncake-system.svc:8080/metadata"
+        protocol: rdma
+        deviceName: mlx5_0
+        enableDecodeHiCache: false
+```
 
 ## 存储后端、搬运 Job 与模型预热
 
