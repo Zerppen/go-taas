@@ -72,7 +72,11 @@ func (s *Service) generateReport(ctx context.Context, report *Report) error {
 	if report.Granularity == ReportGranularityHourly {
 		bucketSize = 3600
 	}
-	rows, err := repo.AggregateChargeRecords(ctx, report.OrganizationID, report.Since, report.Until, bucketSize, report.Dimension)
+	location, err := time.LoadLocation(report.Timezone)
+	if err != nil || report.Timezone == "" {
+		location = time.UTC
+	}
+	rows, err := repo.AggregateChargeRecords(ctx, report.OrganizationID, report.Since, report.Until, bucketSize, report.Dimension, location)
 	if err != nil {
 		_ = repo.UpdateReportStatus(ctx, report.ID, ReportStatusFailed, 0, 0, "", "aggregation failed")
 		return err
@@ -81,7 +85,7 @@ func (s *Service) generateReport(ctx context.Context, report *Report) error {
 		_ = repo.UpdateReportStatus(ctx, report.ID, ReportStatusFailed, 0, 0, "", "name lookup failed")
 		return err
 	}
-	watermark, err := repo.ChargeWatermark(ctx, report.OrganizationID, report.Since, report.Until, bucketSize)
+	watermark, err := repo.ChargeWatermark(ctx, report.OrganizationID, report.Since, report.Until, bucketSize, location)
 	if err != nil {
 		_ = repo.UpdateReportStatus(ctx, report.ID, ReportStatusFailed, 0, 0, "", "watermark failed")
 		return err

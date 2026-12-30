@@ -322,7 +322,7 @@ type ReportBucketRow struct {
 // 86400 (daily). The aggregation is computed in Go over the range's
 // charge rows to stay portable across the SQLite FVT/unit-test database
 // and the production PostgreSQL database (the observability pattern).
-func (r *ReportRepository) AggregateChargeRecords(ctx context.Context, orgFilter string, since, until, bucketSize int64, dimension string) ([]ReportBucketRow, error) {
+func (r *ReportRepository) AggregateChargeRecords(ctx context.Context, orgFilter string, since, until, bucketSize int64, dimension string, location *time.Location) ([]ReportBucketRow, error) {
 	base := r.DB(ctx).Model(&ChargeRecord{}).
 		Where("period_start >= ? AND period_start < ?", since, until)
 	if orgFilter != "" {
@@ -335,7 +335,7 @@ func (r *ReportRepository) AggregateChargeRecords(ctx context.Context, orgFilter
 	byKey := make(map[string]*ReportBucketRow)
 	for i := range rows {
 		cr := &rows[i]
-		bucket := bucketStart(cr.PeriodStart, bucketSize)
+		bucket := bucketStartInLocation(cr.PeriodStart, bucketSize, location)
 		key := reportBucketKey(bucket, dimension, cr)
 		acc := byKey[key]
 		if acc == nil {
@@ -368,7 +368,7 @@ func (r *ReportRepository) AggregateChargeRecords(ctx context.Context, orgFilter
 // records for the filters and range: the most recent period_start
 // truncated to the bucket boundary, minus one bucket. 0 when no charge
 // records match.
-func (r *ReportRepository) ChargeWatermark(ctx context.Context, orgFilter string, since, until, bucketSize int64) (int64, error) {
+func (r *ReportRepository) ChargeWatermark(ctx context.Context, orgFilter string, since, until, bucketSize int64, location *time.Location) (int64, error) {
 	base := r.DB(ctx).Model(&ChargeRecord{}).
 		Where("period_start >= ? AND period_start < ?", since, until)
 	if orgFilter != "" {
@@ -381,7 +381,7 @@ func (r *ReportRepository) ChargeWatermark(ctx context.Context, orgFilter string
 	if max == 0 {
 		return 0, nil
 	}
-	last := bucketStart(max, bucketSize)
+	last := bucketStartInLocation(max, bucketSize, location)
 	return last - bucketSize, nil
 }
 
@@ -401,6 +401,25 @@ func reportBucketKey(bucket int64, dimension string, cr *ChargeRecord) string {
 // bucketStart truncates a unix timestamp to the bucket boundary.
 func bucketStart(ts, bucketSize int64) int64 {
 	return ts - ts%bucketSize
+}
+
+// bucketStartInLocation truncates a unix timestamp to a bucket boundary
+// on the report's local calendar: local midnight for daily buckets and
+// the local wall-clock hour for hourly buckets. A nil location falls
+// back to UTC.
+func bucketStartInLocation(ts, bucketSize int64, location *time.Location) int64 {
+	if location == nil {
+		location = time.UTC
+	}
+	t := time.Unix(ts, 0).In(location)
+	switch bucketSize {
+	case 86400:
+		return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, location).Unix()
+	case 3600:
+		return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), 0, 0, 0, location).Unix()
+	default:
+		return bucketStart(ts, bucketSize)
+	}
 }
 
 // sortReportRows orders aggregation rows by bucket then dimension value

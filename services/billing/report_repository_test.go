@@ -173,7 +173,7 @@ func TestReportRepositoryAggregate(t *testing.T) {
 	seedCharge(t, db, "org-a", "key-2", "model-b", h1, 100, 200, 0, 0, 2, 3.0, "USD")
 
 	// Daily aggregation by model.
-	rows, err := repo.AggregateChargeRecords(ctx, "org-a", day, day+86400, 86400, ReportDimensionModel)
+	rows, err := repo.AggregateChargeRecords(ctx, "org-a", day, day+86400, 86400, ReportDimensionModel, time.UTC)
 	require.NoError(t, err)
 	require.Len(t, rows, 2)
 	// model-a: 15 prompt + 25 completion = 40 total, cost 1.75.
@@ -191,13 +191,13 @@ func TestReportRepositoryAggregate(t *testing.T) {
 	assert.Equal(t, int64(300), mb.CostCents)
 
 	// Hourly aggregation by api_key.
-	rows, err = repo.AggregateChargeRecords(ctx, "org-a", day, day+86400, 3600, ReportDimensionAPIKey)
+	rows, err = repo.AggregateChargeRecords(ctx, "org-a", day, day+86400, 3600, ReportDimensionAPIKey, time.UTC)
 	require.NoError(t, err)
 	require.Len(t, rows, 3) // key-1 h1, key-1 h2, key-2 h1
 
 	// Watermark: last complete bucket = day (the last period_start is h2,
 	// truncated to daily = day, minus one day = day-86400).
-	wm, err := repo.ChargeWatermark(ctx, "org-a", day, day+86400, 86400)
+	wm, err := repo.ChargeWatermark(ctx, "org-a", day, day+86400, 86400, time.UTC)
 	require.NoError(t, err)
 	assert.Equal(t, day-86400, wm)
 }
@@ -217,4 +217,33 @@ func TestReportRepositoryDueSchedules(t *testing.T) {
 	rows, err := repo.DueSchedules(ctx)
 	require.NoError(t, err)
 	assert.Len(t, rows, 1)
+}
+
+// F9: report buckets follow the report timezone's local calendar, so a
+// late-evening UTC charge lands in the next Shanghai day.
+func TestReportRepositoryAggregateUsesReportTimezone(t *testing.T) {
+	db := newBillingTestDB(t)
+	repo := NewReportRepository(db)
+	ctx := context.Background()
+	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	require.NoError(t, err)
+
+	// 2026-12-04 15:00 UTC = 2026-12-04 23:00 Shanghai.
+	late := time.Date(2026, 12, 4, 15, 0, 0, 0, time.UTC).Unix()
+	// 2026-12-04 17:00 UTC = 2026-12-05 01:00 Shanghai.
+	nextDay := time.Date(2026, 12, 4, 17, 0, 0, 0, time.UTC).Unix()
+	seedCharge(t, db, "org-a", "key-1", "model-a", late, 1, 1, 0, 0, 1, 1.0, "USD")
+	seedCharge(t, db, "org-a", "key-1", "model-a", nextDay, 1, 1, 0, 0, 1, 1.0, "USD")
+
+	rows, err := repo.AggregateChargeRecords(ctx, "org-a", late, nextDay+3600, 86400, ReportDimensionModel, shanghai)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.Equal(t, time.Date(2026, 12, 4, 0, 0, 0, 0, shanghai).Unix(), rows[0].Bucket)
+	assert.Equal(t, time.Date(2026, 12, 5, 0, 0, 0, 0, shanghai).Unix(), rows[1].Bucket)
+
+	hourly, err := repo.AggregateChargeRecords(ctx, "org-a", late, nextDay+3600, 3600, ReportDimensionModel, shanghai)
+	require.NoError(t, err)
+	require.Len(t, hourly, 2)
+	assert.Equal(t, time.Date(2026, 12, 4, 23, 0, 0, 0, shanghai).Unix(), hourly[0].Bucket)
+	assert.Equal(t, time.Date(2026, 12, 5, 1, 0, 0, 0, shanghai).Unix(), hourly[1].Bucket)
 }
