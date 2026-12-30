@@ -1,3 +1,22 @@
+# [1.158.0](https://github.com/go-taas/go-taas/compare/v1.157.0...v1.158.0) (2026-12-30)
+
+
+### Bug Fixes
+
+* **billing:** keep unfiltered admin reports fleet-wide ([6ede055](https://github.com/go-taas/go-taas/commit/6ede0558875d99201a9f3c96a57da9b1f43df3aa))
+* **billing:** let platform admins manage any account ([df175ad](https://github.com/go-taas/go-taas/commit/df175add1bc92d1e4a0a5be3099dd9ef48cce71d))
+* **billing:** load bill history beyond the default range ([1cd3466](https://github.com/go-taas/go-taas/commit/1cd34668a8322c3660eb65aab30552ce9b0913c7))
+* **billing:** preserve spend limit when it is omitted ([92192da](https://github.com/go-taas/go-taas/commit/92192da005831bda2256de951dd80a4e11aa9bea))
+* **billing:** run schedules on their configured cadence ([6715213](https://github.com/go-taas/go-taas/commit/6715213c068d223fb5c9c5b2896cf477e9cca0da))
+* **web:** edit billing report schedules ([4c60f47](https://github.com/go-taas/go-taas/commit/4c60f4736fe29ddd91dfd1b4244289cc8c1b40f6))
+
+
+### Features
+
+* **sglang:** add native SGLang support ([12b1d24](https://github.com/go-taas/go-taas/commit/12b1d24748943201ba5d27999b8a8d2c67768e09))
+* **sglang:** fix lint errors ([e474207](https://github.com/go-taas/go-taas/commit/e4742073d363ea04863388598d1be10163f03a0a))
+* **web:** view billing report details ([9cd76ac](https://github.com/go-taas/go-taas/commit/9cd76acde256724281d7a49dadeffc08732c1718))
+
 # [1.157.0](https://github.com/go-taas/go-taas/compare/v1.156.0...v1.157.0) (2026-12-30)
 
 
