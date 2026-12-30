@@ -514,6 +514,7 @@ type RequestLogFilter struct {
 	OrganizationID string
 	APIKeyID       string
 	ModelID        string
+	RequestID      string
 	Status         string
 	Since          int64
 	Until          int64
@@ -559,6 +560,9 @@ func (r *Repository) ListRequestLogs(ctx context.Context, filter RequestLogFilte
 	}
 	if filter.ModelID != "" {
 		query = query.Where("model_id = ?", filter.ModelID)
+	}
+	if filter.RequestID != "" {
+		query = query.Where("request_id = ?", filter.RequestID)
 	}
 	if filter.Status != "" {
 		query = query.Where("status = ?", filter.Status)
