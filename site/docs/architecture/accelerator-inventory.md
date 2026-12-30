@@ -190,17 +190,31 @@ new vendor is one registry entry.
 | Huawei Ascend (`huawei`) | `huawei.com/Ascend*` | resource suffix (`Ascend910B4`); HAMi register annotation | `huawei.com/npu-driver-version` |
 | Cambricon (`cambricon`) | `cambricon.com/*`, `cambricon.com/mlu*` | `Model` label or resource (`MLU370`) | `DriverVersion` |
 | Biren (`biren`) | `birentech.com/*`, `birentech.com/gpu` | `birentech.com/gpu.product`; HAMi register annotation | `birentech.com/gpu.driver-version` |
-| Enflame (`enflame`) | `enflame.com/*`, `enflame.com/gcu`, `/vgcu` | `enflame.com/gcu.product` | `enflame.com/gcu.driverVer` |
+| Enflame (`enflame`) | `enflame.com/*`, `enflame.com/gcu`, `/vgcu`, `/drs-gcu`, `/shared-gcu` | `enflame.com/gcu.model` (fallback `enflame.com/gcu.product`) | `enflame.com/gcu.driverVer` |
 | Hygon (`hygon`) | `hygon.com/*`, `hygon.com/dcunum`, `/hcunum` | `hygon.com/gpu.product`; HAMi register annotation | `hygon.com/dcu.driver-version` |
 | Kunlunxin (`kunlunxin`) | `kunlunxin.com/*`, `kunlunxin.com/xpu`, `/vxpu`, `baidu.com/xpu` | `kunlunxin.com/xpu.product`; HAMi register annotation | `kunlunxin.com/xpu.driver-version` |
 | Moore Threads (`mthreads`) | `mthreads.com/*`, `mthreads.ai/*`, `mthreads.com/gpu`, `/vgpu` | `mthreads.com/gpu.product` | `mthreads.com/gpu.driver-version` |
 
 Precedence per node: explicit `go-taas.com/accelerator` or `gpu-vendor`
 (only when it names a known vendor) → vendor label namespace → vendor
-extended resource. Per resource: vendor product label → HAMi node
+extended resource. Per resource: vendor model/product label → HAMi node
 registration annotation → model encoded in the resource name → device
 family. The card model is never the bare `gpu` family when the vendor
 publishes a product name.
+
+**Negative presence labels.** Some vendors' labelers publish
+`*.installed=false` / `*.present=false` on every node (for example
+`metax.com/gpu.installed=false` on a node that is not MetaX). Such a label
+is not a vendor presence signal and must be ignored, or it masks the real
+vendor's labels on the same node (for example
+`enflame.com/gcu.present=true`).
+
+**vGPU card truth.** A HAMi node is slicing only while it carries the
+opt-in label `gpu=on`; a registration annotation left behind after that
+label is removed is stale and ignored. An Enflame GCushare node uses
+`enflame.com/gcu-drs-capacity` (DRS) or
+`enflame.com/gcu-shared-capacity` (legacy shared mode) as its physical-card
+truth, with the slice capacity summed from each card's `capacity`.
 
 References (vendor documentation and source):
 

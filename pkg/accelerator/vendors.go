@@ -24,6 +24,12 @@ const (
 	LabelDriver          = "go-taas.com/driver-version"
 	LabelLegacyVendor    = "gpu-vendor"
 	LabelAcceleratorType = "go-taas.com/accelerator-type"
+	// LabelHAMIOptIn is the node label HAMi's device plugin selects on.
+	// A node with a registration annotation but without this opt-in label
+	// is not currently managed by HAMi: its annotation may be stale from a
+	// removed device plugin, so it must not be projected as slicing.
+	LabelHAMIOptIn = "gpu"
+	HAMIOptInValue = "on"
 )
 
 // VendorProfile is one vendor's auto-labelling contract.
@@ -171,9 +177,14 @@ var vendorProfiles = []VendorProfile{
 		DisplayName:   "Enflame",
 		LabelPrefixes: []string{"enflame.com/"},
 		ModelLabelKeys: []string{
+			// The GCU operator publishes the concrete card model (S60)
+			// separately from the product family (scorpio). The model is
+			// the card type the compatibility matrix and deploy form use.
+			"enflame.com/gcu.model",
 			"enflame.com/gcu.product",
 			"enflame.com/product",
 		},
+		CountLabelKeys: []string{"enflame.com/gcu.count"},
 		DriverLabelKeys: []string{
 			"enflame.com/gcu.driverVer",
 			"enflame.com/gcu.driver-version",
@@ -263,7 +274,10 @@ func DetectVendor(labels map[string]string, resources map[corev1.ResourceName]in
 	}
 	for _, p := range vendorProfiles {
 		for _, prefix := range p.LabelPrefixes {
-			for key := range labels {
+			for key, value := range labels {
+				if isNegativePresenceSignal(key, value) {
+					continue
+				}
 				if strings.HasPrefix(key, prefix) {
 					return p.ID
 				}
@@ -278,6 +292,38 @@ func DetectVendor(labels map[string]string, resources map[corev1.ResourceName]in
 		}
 	}
 	return ""
+}
+
+// isNegativePresenceSignal reports whether a vendor-owned label explicitly
+// says the hardware is absent. Operators that install a labeler on every
+// node publish `*.installed=false` / `*.present=false` on nodes that carry
+// a different vendor's hardware; matching the prefix alone would classify
+// such a node as the absent vendor and hide its real accelerators.
+func isNegativePresenceSignal(key, value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "false", "0", "no", "off", "disabled":
+	default:
+		return false
+	}
+	lower := strings.ToLower(key)
+	for _, suffix := range []string{
+		".present", "/present",
+		".installed", "/installed",
+		".ready", "/ready",
+	} {
+		if strings.HasSuffix(lower, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// HAMIOptIn reports whether the node carries HAMi's device-plugin opt-in
+// label (gpu=on). A registration annotation on a node without this label
+// is stale: removing the opt-in label removes the node from HAMi, so it is
+// no longer slicing.
+func HAMIOptIn(labels map[string]string) bool {
+	return strings.TrimSpace(labels[LabelHAMIOptIn]) == HAMIOptInValue
 }
 
 // PresenceLabel returns the vendor-owned node label that marks a node as
@@ -362,8 +408,6 @@ func ClassifyResource(name corev1.ResourceName) (vendor, family string, ok bool)
 		{"huawei.com/Ascend", "huawei", ""},
 		{"cambricon.com/mlu", "cambricon", "mlu"},
 		{"birentech.com/gpu", "biren", "gpu"},
-		{"enflame.com/gcu", "enflame", "gcu"},
-		{"enflame.com/vgcu", "enflame", "vgcu"},
 		{"hygon.com/dcunum", "hygon", "dcu"},
 		{"hygon.com/hcunum", "hygon", "hcu"},
 		{"kunlunxin.com/xpu", "kunlunxin", "xpu"},
@@ -371,6 +415,23 @@ func ClassifyResource(name corev1.ResourceName) (vendor, family string, ok bool)
 		{"baidu.com/xpu", "kunlunxin", "xpu"},
 		{"mthreads.com/gpu", "mthreads", "gpu"},
 		{"mthreads.com/vgpu", "mthreads", "vgpu"},
+	}
+	// Enflame's resource names share the `enflame.com/gcu` prefix with
+	// non-schedulable accounting labels (gcu-count, gcu-memory, gcu-core),
+	// so only the exact resource names are cards. The DRS and shared
+	// resources are the two GCushare modes; the DRS and shared
+	// capacity annotations are what make them slices of physical cards.
+	switch key {
+	case "enflame.com/gcu":
+		return "enflame", "gcu", true
+	case "enflame.com/vgcu":
+		return "enflame", "vgcu", true
+	case "enflame.com/drs-gcu":
+		return "enflame", "gcu-drs", true
+	case "enflame.com/shared-gcu":
+		return "enflame", "gcu-shared", true
+	case "enflame-tech.com/gcu":
+		return "enflame", "gcu", true
 	}
 	// Intel also advertises monitoring resources with the same device
 	// count; they are not schedulable cards and must not be counted twice.
@@ -406,7 +467,8 @@ func SlicingResource(name corev1.ResourceName) bool {
 		return false
 	}
 	switch rest {
-	case "gpumem", "gpucores", "gpumem-percentage", "gpucores-percentage":
+	case "gpumem", "gpucores", "gpumem-percentage", "gpucores-percentage",
+		"gcu-memory", "gcu-core", "vgcu-percentage":
 		return true
 	}
 	return false

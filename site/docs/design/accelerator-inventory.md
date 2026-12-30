@@ -110,8 +110,8 @@ Pitfalls to avoid: exposing raw `kubectl`/`nvidia-smi` output as the product sur
 
 ### FR6 — vGPU slicing projection
 
-- **FR6.1** A node whose HAMi device plugin registers physical cards is flagged `vgpu_slicing`; its `card_types` is deduplicated (one entry per card type) and its per-card `gpus` rows carry the card model, memory, slot capacity, slicing mode and health.
-- **FR6.2** Card-level allocation is not derived: HAMi publishes cards and node-level slot usage, not which card a slice landed on. The node reports `vgpu_slots_total` (sum of the registered slot counts) and `vgpu_slots_allocated` (the node's vGPU requests), capped at the total.
+- **FR6.1** Only a node currently managed by HAMi is flagged `vgpu_slicing`: it must carry HAMi's opt-in label `gpu=on`, and the device-plugin register annotation is the physical-card truth. A register annotation left behind after that label is removed is stale and does not keep the node in the slicing projection. An Enflame GCushare node's card truth comes from `enflame.com/gcu-drs-capacity` (DRS) or `enflame.com/gcu-shared-capacity` (legacy shared mode), and it is flagged `vgpu_slicing` too. `card_types` is deduplicated (one entry per card type) and the per-card `gpus` rows carry the card model, memory, slot capacity, slicing mode and health.
+- **FR6.2** Card-level allocation is not derived: HAMi and GCushare publish cards and node-level slot usage, not which card a slice landed on. The node reports `vgpu_slots_total` (sum of the registered/capacity slot counts) and `vgpu_slots_allocated` (the node's vGPU requests), capped at the total. An Enflame node counts requests against `enflame.com/drs-gcu` (or `enflame.com/shared-gcu` when only the shared mode is present).
 - **FR6.3** Card health is not allocation: a healthy card is `free`; `allocated` is reported only for whole-card resources where the device plugin's card count is the schedulable unit.
 
 ## 5. UI Design

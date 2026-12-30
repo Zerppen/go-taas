@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/go-taas/go-taas/pkg/accelerator"
 	"github.com/go-taas/go-taas/pkg/config"
 	"github.com/go-taas/go-taas/pkg/logger"
 	"github.com/go-taas/go-taas/pkg/mq"
@@ -174,29 +175,10 @@ func (c *SnapshotConsumer) handle(_ context.Context, msg mq.Message) error {
 // device-plugin or driver signals; its health is based on node readiness
 // alone (design FR4.2).
 func computeHealth(n *AcceleratorNode) string {
-	if n.Vendor == VendorUnspecified {
-		switch n.Readiness {
-		case ReadinessReady:
-			return HealthHealthy
-		case ReadinessNotReady:
-			return HealthDegraded
-		default:
-			return HealthUnknown
-		}
-	}
-	// Any unknown signal -> unknown.
-	if n.Readiness == ReadinessUnknown || n.DevicePluginState == DevicePluginUnknown {
-		return HealthUnknown
-	}
-	// Healthy when the node is ready and its device plugin is healthy.
-	//
 	// The driver version is deliberately not part of this: it is reported
 	// for the operator's benefit, and a cluster whose nodes do not publish it
 	// as a label is not unhealthy. Requiring it made every node on a real
 	// install read "degraded" — a status that means "something is wrong" and
 	// therefore must not fire on a healthy node.
-	if n.Readiness == ReadinessReady && n.DevicePluginState == DevicePluginHealthy {
-		return HealthHealthy
-	}
-	return HealthDegraded
+	return accelerator.ComputeHealth(n.Vendor, n.Readiness, n.DevicePluginState)
 }

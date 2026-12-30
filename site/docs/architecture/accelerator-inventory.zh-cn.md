@@ -188,15 +188,25 @@ accelerator 服务运行一个 `server.Runner`，订阅 `accelerator.inventory`�
 | 华为昇腾 (`huawei`) | `huawei.com/Ascend*` | 资源后缀（`Ascend910B4`）；HAMi 注册注解 | `huawei.com/npu-driver-version` |
 | 寒武纪 (`cambricon`) | `cambricon.com/*`、`cambricon.com/mlu*` | `Model` 标签或资源名（`MLU370`） | `DriverVersion` |
 | 壁仞 (`biren`) | `birentech.com/*`、`birentech.com/gpu` | `birentech.com/gpu.product`；HAMi 注册注解 | `birentech.com/gpu.driver-version` |
-| 燧原 (`enflame`) | `enflame.com/*`、`enflame.com/gcu`、`/vgcu` | `enflame.com/gcu.product` | `enflame.com/gcu.driverVer` |
+| 燧原 (`enflame`) | `enflame.com/*`、`enflame.com/gcu`、`/vgcu`、`/drs-gcu`、`/shared-gcu` | `enflame.com/gcu.model`（回退 `enflame.com/gcu.product`） | `enflame.com/gcu.driverVer` |
 | 海光 (`hygon`) | `hygon.com/*`、`hygon.com/dcunum`、`/hcunum` | `hygon.com/gpu.product`；HAMi 注册注解 | `hygon.com/dcu.driver-version` |
 | 昆仑芯 (`kunlunxin`) | `kunlunxin.com/*`、`kunlunxin.com/xpu`、`/vxpu`、`baidu.com/xpu` | `kunlunxin.com/xpu.product`；HAMi 注册注解 | `kunlunxin.com/xpu.driver-version` |
 | 摩尔线程 (`mthreads`) | `mthreads.com/*`、`mthreads.ai/*`、`mthreads.com/gpu`、`/vgpu` | `mthreads.com/gpu.product` | `mthreads.com/gpu.driver-version` |
 
 节点级优先级：显式 `go-taas.com/accelerator` 或 `gpu-vendor`（仅当值
 是已知厂商）→ 厂商标签命名空间 → 厂商扩展资源。资源级优先级：厂商
-product 标签 → HAMi 节点注册注解 → 资源名中编码的型号 → 设备族。厂商
+型号/产品标签 → HAMi 节点注册注解 → 资源名中编码的型号 → 设备族。厂商
 发布 product 名称时，卡型绝不能退化成裸的 `gpu` 族。
+
+**否定性存在标签。** 某些厂商的 labeler 会在每台节点上发布
+`*.installed=false` / `*.present=false`（例如不在 MetaX 节点上的
+`metax.com/gpu.installed=false`）。这类标签不是厂商存在信号，必须忽略，
+否则会盖过同一节点上真正的厂商标签（例如 `enflame.com/gcu.present=true`）。
+
+**vGPU 卡事实。** HAMi 节点只有带 opt-in 标签 `gpu=on` 时才算切片节点；
+标签移除后遗留的注册注解是陈旧数据，忽略。燧原 GCushare 节点使用
+`enflame.com/gcu-drs-capacity`（DRS）或 `enflame.com/gcu-shared-capacity`
+（旧共享模式）作为物理卡事实，切片容量取自每卡 `capacity` 之和。
 
 参考（厂商文档与源码）：
 
