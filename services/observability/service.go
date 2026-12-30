@@ -332,8 +332,14 @@ func (s *Service) GetObservabilityOverview(ctx context.Context, req *observabili
 	if err != nil {
 		return nil, err
 	}
+	ttft, err := repo.TTFTSummary(ctx, orgFilter, modelFilter, since, until)
+	if err != nil {
+		return nil, err
+	}
 
 	cards := buildCards(buckets, watermark)
+	cards.TtftP50Ms = ttft.P50Ms
+	cards.TtftP95Ms = ttft.P95Ms
 	modelRows := make([]*observabilityv1.ModelObservabilityRow, 0, len(models))
 	for _, m := range models {
 		name, _ := repo.ModelName(ctx, m.ModelID)
@@ -344,6 +350,7 @@ func (s *Service) GetObservabilityOverview(ctx context.Context, req *observabili
 			ErrorCount:         m.ErrorCount,
 			AvgLatencyMs:       m.AvgLatencyMs,
 			P95LatencyMs:       m.P95LatencyMs,
+			P99LatencyMs:       m.P99LatencyMs,
 			OutputTokensPerSec: tokensPerSec(m.OutputTokens, m.BucketSeconds),
 			DataThrough:        m.DataThrough,
 		})
@@ -416,8 +423,14 @@ func (s *Service) GetModelObservability(ctx context.Context, req *observabilityv
 	if err != nil {
 		return nil, err
 	}
+	ttft, err := repo.TTFTSummary(ctx, orgFilter, modelID, since, until)
+	if err != nil {
+		return nil, err
+	}
 
 	cards := buildCards(buckets, watermark)
+	cards.TtftP50Ms = ttft.P50Ms
+	cards.TtftP95Ms = ttft.P95Ms
 	keyRows := make([]*observabilityv1.ObservabilityKeyRow, 0, len(keys))
 	for _, k := range keys {
 		name, _ := repo.APIKeyName(ctx, k.APIKeyID)
@@ -428,6 +441,7 @@ func (s *Service) GetModelObservability(ctx context.Context, req *observabilityv
 			ErrorCount:         k.ErrorCount,
 			AvgLatencyMs:       k.AvgLatencyMs,
 			P95LatencyMs:       k.P95LatencyMs,
+			P99LatencyMs:       k.P99LatencyMs,
 			OutputTokensPerSec: tokensPerSec(k.OutputTokens, k.BucketSeconds),
 		})
 	}
@@ -455,12 +469,11 @@ func buildCards(buckets []BucketRow, watermark int64) *observabilityv1.Observabi
 		card.InputTokensPerSec += tokensPerSec(b.InputTokens, b.BucketSeconds)
 		latencySum += b.AvgLatencyMs * b.RequestCount
 		latencyCount += b.RequestCount
-		for i := int64(0); i < b.RequestCount; i++ {
-			latencies = append(latencies, b.AvgLatencyMs)
-		}
+		latencies = append(latencies, b.latencies...)
 	}
 	card.AvgLatencyMs = avg(latencySum, latencyCount)
 	card.P95LatencyMs = percentile(latencies, 0.95)
+	card.P99LatencyMs = percentile(latencies, 0.99)
 	return card
 }
 
@@ -474,6 +487,7 @@ func buildSeries(buckets []BucketRow) []*observabilityv1.ObservabilitySeriesPoin
 			ErrorCount:         b.ErrorCount,
 			AvgLatencyMs:       b.AvgLatencyMs,
 			P95LatencyMs:       b.P95LatencyMs,
+			P99LatencyMs:       b.P99LatencyMs,
 			OutputTokensPerSec: tokensPerSec(b.OutputTokens, b.BucketSeconds),
 			InputTokensPerSec:  tokensPerSec(b.InputTokens, b.BucketSeconds),
 		})

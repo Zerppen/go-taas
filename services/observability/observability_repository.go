@@ -3,6 +3,7 @@ package observability
 import (
 	"context"
 	"sort"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -137,6 +138,53 @@ func (r *Repository) APIKeyName(ctx context.Context, apiKeyID string) (string, e
 	return name, nil
 }
 
+// traceRow is the read-only projection of tracing's traces table used for
+// the TTFT summary. It is defined locally so observability does not import
+// the tracing package.
+type traceRow struct {
+	OrganizationID string
+	APIKeyID       string
+	ModelID        string
+	TTFTMs         int64
+	CreatedAt      time.Time
+}
+
+// TableName overrides the default GORM table name to tracing's table.
+func (traceRow) TableName() string { return "traces" }
+
+// TTFTSummary returns the time-to-first-token summary for the filters and
+// range. Tracing is a separate table owned by the tracing module; when it
+// is absent (for example in an observability-only database) the summary is
+// zero rather than an error. Zero TTFTs are excluded because they are
+// non-streaming or not-yet-instrumented requests.
+func (r *Repository) TTFTSummary(ctx context.Context, orgFilter, modelFilter string, since, until int64) (TTFTStats, error) {
+	db := r.db.DB(ctx)
+	if !db.Migrator().HasTable(&traceRow{}) {
+		return TTFTStats{}, nil
+	}
+	base := db.Model(&traceRow{}).
+		Where("created_at >= ? AND created_at < ?", unixTime(since), unixTime(until)).
+		Where("ttft_ms > 0")
+	if orgFilter != "" {
+		base = base.Where("organization_id = ?", orgFilter)
+	}
+	if modelFilter != "" {
+		base = base.Where("model_id = ?", modelFilter)
+	}
+	var ttfts []int64
+	if err := base.Pluck("ttft_ms", &ttfts).Error; err != nil {
+		return TTFTStats{}, err
+	}
+	if len(ttfts) == 0 {
+		return TTFTStats{}, nil
+	}
+	return TTFTStats{
+		Count: int64(len(ttfts)),
+		P50Ms: percentile(ttfts, 0.50),
+		P95Ms: percentile(ttfts, 0.95),
+	}, nil
+}
+
 // aggregateBuckets groups rows into time buckets and computes each
 // bucket's counts, latency aggregates and token sums.
 func aggregateBuckets(rows []requestLogRow, bucketSize int64) []BucketRow {
@@ -237,9 +285,11 @@ func (a *bucketAccum) row(bucketSize int64) BucketRow {
 		ErrorCount:    a.errorCount,
 		AvgLatencyMs:  avg(a.latencySum, a.requestCount),
 		P95LatencyMs:  percentile(a.latencies, 0.95),
+		P99LatencyMs:  percentile(a.latencies, 0.99),
 		OutputTokens:  a.outputTokens,
 		InputTokens:   a.inputTokens,
 		BucketSeconds: bucketSize,
+		latencies:     a.latencies,
 	}
 }
 
@@ -270,6 +320,7 @@ func (a *modelAccum) row(bucketSize int64) ModelRow {
 		ErrorCount:    a.errorCount,
 		AvgLatencyMs:  avg(a.latencySum, a.requestCount),
 		P95LatencyMs:  percentile(a.latencies, 0.95),
+		P99LatencyMs:  percentile(a.latencies, 0.99),
 		OutputTokens:  a.outputTokens,
 		BucketSeconds: bucketSize,
 	}
@@ -302,6 +353,7 @@ func (a *keyAccum) row(bucketSize int64) KeyRow {
 		ErrorCount:    a.errorCount,
 		AvgLatencyMs:  avg(a.latencySum, a.requestCount),
 		P95LatencyMs:  percentile(a.latencies, 0.95),
+		P99LatencyMs:  percentile(a.latencies, 0.99),
 		OutputTokens:  a.outputTokens,
 		BucketSeconds: bucketSize,
 	}
