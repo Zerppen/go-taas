@@ -179,6 +179,15 @@ type Importer interface {
 	Import(ctx context.Context, srcRef string, srcCreds *registry.Credentials, dstRef string, dstCreds *registry.Credentials) error
 }
 
+// ProgressImporter is the optional capability of an Importer that can
+// report source bytes copied while the image is being transferred. The import
+// worker prefers it so the console can render a determinate progress bar;
+// an importer that only implements Importer still works, with an
+// indeterminate bar.
+type ProgressImporter interface {
+	ImportWithProgress(ctx context.Context, srcRef string, srcCreds *registry.Credentials, dstRef string, dstCreds *registry.Credentials, progress func(done, total int64)) error
+}
+
 // Deleter removes one image reference from the registry that holds it. It
 // is implemented by the registry package (skopeo delete) and injected at
 // wiring time so the image module never shells out itself.
@@ -752,15 +761,15 @@ func (s *Service) ImportImage(ctx context.Context, req *imagev1.ImportImageReque
 		return nil, errors.New(errors.CodeImageExists)
 	}
 	task := &ImportTask{
-		ID:                 uuid.NewString(),
-		SourceReference:    sourceRef,
+		ID:                   uuid.NewString(),
+		SourceReference:      sourceRef,
 		DestinationReference: destRef,
-		Accelerator:        accelerator,
-		Engine:             engine,
-		Description:        description,
-		SourceUsername:     srcUser,
-		SourcePassword:     srcPass,
-		State:              ImportStatePending,
+		Accelerator:          accelerator,
+		Engine:               engine,
+		Description:          description,
+		SourceUsername:       srcUser,
+		SourcePassword:       srcPass,
+		State:                ImportStatePending,
 	}
 	if err := taskRepo.Create(ctx, task); err != nil {
 		return nil, err
@@ -850,6 +859,8 @@ func importTaskProjection(task *ImportTask) *imagev1.ImportTaskSummary {
 		ImageId:              task.ImageID,
 		CreatedAt:            task.CreatedAt.Unix(),
 		UpdatedAt:            task.UpdatedAt.Unix(),
+		BytesDone:            task.BytesDone,
+		TotalBytes:           task.TotalBytes,
 	}
 }
 

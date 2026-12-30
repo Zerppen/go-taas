@@ -14,11 +14,11 @@ import (
 // registers the catalog row. It implements server.Runner so the
 // framework starts it with the server and cancels it on shutdown.
 type ImportWorker struct {
-	tasks      *ImportTaskRepository
-	images     *Repository
-	importer   Importer
+	tasks       *ImportTaskRepository
+	images      *Repository
+	importer    Importer
 	concurrency int
-	interval   time.Duration
+	interval    time.Duration
 }
 
 // NewImportWorker constructs an ImportWorker.
@@ -92,8 +92,32 @@ func (w *ImportWorker) processTask(ctx context.Context, task *ImportTask) {
 	}
 	dstCreds := &registry.Credentials{Username: cfg.Image.Harbor.Username, Password: cfg.Image.Harbor.Password}
 
-	if err := w.importer.Import(ctx, task.SourceReference, srcCreds, task.DestinationReference, dstCreds); err != nil {
-		_ = w.tasks.ApplyFailure(ctx, task.ID, err.Error())
+	var copyErr error
+	if progressImporter, ok := w.importer.(ProgressImporter); ok {
+		lastUpdate := time.Time{}
+		lastDone, lastTotal := int64(-1), int64(-1)
+		report := func(done, total int64) {
+			// Progress bars fire many times per second; persist at most one
+			// sample per second so polling stays useful without hammering the
+			// database. Always record the first denominator and the final
+			// sample.
+			if done == lastDone && total == lastTotal {
+				return
+			}
+			if !lastUpdate.IsZero() && time.Since(lastUpdate) < time.Second && total > 0 && done < total {
+				return
+			}
+			lastUpdate, lastDone, lastTotal = time.Now(), done, total
+			if err := w.tasks.UpdateProgress(ctx, task.ID, done, total); err != nil {
+				logger.S().Warnw("image: record import progress failed", "task", task.ID, "err", err)
+			}
+		}
+		copyErr = progressImporter.ImportWithProgress(ctx, task.SourceReference, srcCreds, task.DestinationReference, dstCreds, report)
+	} else {
+		copyErr = w.importer.Import(ctx, task.SourceReference, srcCreds, task.DestinationReference, dstCreds)
+	}
+	if copyErr != nil {
+		_ = w.tasks.ApplyFailure(ctx, task.ID, copyErr.Error())
 		return
 	}
 

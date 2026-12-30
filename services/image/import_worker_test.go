@@ -27,11 +27,11 @@ func TestImportWorkerProcessesTask(t *testing.T) {
 	ctx := context.Background()
 
 	task := &ImportTask{
-		SourceReference:    "docker.io/library/vllm:v0.6.3",
+		SourceReference:      "docker.io/library/vllm:v0.6.3",
 		DestinationReference: "hub.example.com/taas/vllm:v0.6.3",
-		Accelerator:        "nvidia",
-		Engine:             "vllm",
-		State:              ImportStatePending,
+		Accelerator:          "nvidia",
+		Engine:               "vllm",
+		State:                ImportStatePending,
 	}
 	require.NoError(t, tasks.Create(ctx, task))
 
@@ -59,11 +59,11 @@ func TestImportWorkerFailure(t *testing.T) {
 	ctx := context.Background()
 
 	task := &ImportTask{
-		SourceReference:    "docker.io/library/vllm:v0.6.3",
+		SourceReference:      "docker.io/library/vllm:v0.6.3",
 		DestinationReference: "hub.example.com/taas/vllm:v0.6.3",
-		Accelerator:        "nvidia",
-		Engine:             "vllm",
-		State:              ImportStatePending,
+		Accelerator:          "nvidia",
+		Engine:               "vllm",
+		State:                ImportStatePending,
 	}
 	require.NoError(t, tasks.Create(ctx, task))
 
@@ -89,11 +89,11 @@ func TestImportWorkerUnconfiguredHarbor(t *testing.T) {
 	ctx := context.Background()
 
 	task := &ImportTask{
-		SourceReference:    "docker.io/library/vllm:v0.6.3",
+		SourceReference:      "docker.io/library/vllm:v0.6.3",
 		DestinationReference: "hub.example.com/taas/vllm:v0.6.3",
-		Accelerator:        "nvidia",
-		Engine:             "vllm",
-		State:              ImportStatePending,
+		Accelerator:          "nvidia",
+		Engine:               "vllm",
+		State:                ImportStatePending,
 	}
 	require.NoError(t, tasks.Create(ctx, task))
 
@@ -113,3 +113,51 @@ func TestImportWorkerRunnerName(t *testing.T) {
 // fakeImporterOnly implements the registry importer but not the archive
 // one, so the worker can be exercised with a real importer seam.
 var _ registry.Importer = (*fakeImporter)(nil)
+
+// fakeProgressImporter implements the optional progress capability.
+var _ ProgressImporter = (*fakeProgressImporter)(nil)
+
+type fakeProgressImporter struct {
+	total int64
+}
+
+func (f *fakeProgressImporter) Import(context.Context, string, *registry.Credentials, string, *registry.Credentials) error {
+	return nil
+}
+
+func (f *fakeProgressImporter) ImportWithProgress(_ context.Context, _ string, _ *registry.Credentials, _ string, _ *registry.Credentials, progress func(done, total int64)) error {
+	if progress != nil {
+		progress(0, f.total)
+		progress(f.total/2, f.total)
+		progress(f.total, f.total)
+	}
+	return nil
+}
+
+// TestImportWorkerPersistsProgress pins the data the console needs for a
+// determinate import bar: the task carries the sampled bytes and the source
+// manifest's total.
+func TestImportWorkerPersistsProgress(t *testing.T) {
+	db := newImageTestDB(t)
+	tasks := NewImportTaskRepository(db)
+	images := NewRepository(db)
+	setTestHarbor("hub.example.com", "admin", "secret", "taas")
+	worker := NewImportWorker(tasks, images, &fakeProgressImporter{total: 1 << 30}, 1, time.Millisecond)
+	ctx := context.Background()
+
+	task := &ImportTask{
+		SourceReference:      "docker.io/library/vllm:v0.6.3",
+		DestinationReference: "hub.example.com/taas/vllm:v0.6.3",
+		Accelerator:          "nvidia",
+		Engine:               "vllm",
+		State:                ImportStatePending,
+	}
+	require.NoError(t, tasks.Create(ctx, task))
+	worker.RunOnce(ctx)
+
+	found, err := tasks.FindByID(ctx, task.ID)
+	require.NoError(t, err)
+	assert.Equal(t, ImportStateSucceeded, found.State)
+	assert.EqualValues(t, 1<<30, found.TotalBytes)
+	assert.EqualValues(t, 1<<30, found.BytesDone)
+}

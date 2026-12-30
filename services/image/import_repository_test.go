@@ -20,11 +20,11 @@ func TestImportTaskRepositoryCreateAndFind(t *testing.T) {
 	ctx := context.Background()
 
 	task := &ImportTask{
-		SourceReference:    "docker.io/library/vllm:v0.6.3",
+		SourceReference:      "docker.io/library/vllm:v0.6.3",
 		DestinationReference: "hub.example.com/taas/vllm:v0.6.3",
-		Accelerator:        "nvidia",
-		Engine:             "vllm",
-		State:              ImportStatePending,
+		Accelerator:          "nvidia",
+		Engine:               "vllm",
+		State:                ImportStatePending,
 	}
 	require.NoError(t, repo.Create(ctx, task))
 	assert.NotEmpty(t, task.ID)
@@ -146,15 +146,36 @@ func TestImportTaskRepositoryList(t *testing.T) {
 
 	for i := 0; i < 3; i++ {
 		require.NoError(t, repo.Create(ctx, &ImportTask{
-			SourceReference:    "a:1",
+			SourceReference:      "a:1",
 			DestinationReference: "h/p/a:1",
-			Accelerator:        "nvidia",
-			Engine:             "vllm",
-			State:              ImportStatePending,
+			Accelerator:          "nvidia",
+			Engine:               "vllm",
+			State:                ImportStatePending,
 		}))
 	}
 	rows, total, err := repo.List(ctx, 0, 2)
 	require.NoError(t, err)
 	assert.Equal(t, int64(3), total)
 	assert.Len(t, rows, 2)
+}
+
+// TestImportTaskRepositoryUpdateProgressOnlyWhileRunning keeps a late sample
+// from reviving a finished task's progress.
+func TestImportTaskRepositoryUpdateProgressOnlyWhileRunning(t *testing.T) {
+	repo := newImportTestRepo(t)
+	ctx := context.Background()
+	task := &ImportTask{SourceReference: "a:1", DestinationReference: "h/p/a:1", Accelerator: "nvidia", Engine: "vllm", State: ImportStatePending}
+	require.NoError(t, repo.Create(ctx, task))
+
+	require.NoError(t, repo.UpdateProgress(ctx, task.ID, 10, 100))
+	found, err := repo.FindByID(ctx, task.ID)
+	require.NoError(t, err)
+	assert.Zero(t, found.BytesDone, "pending tasks are not running yet")
+
+	require.NoError(t, repo.DB(ctx).Model(&ImportTask{}).Where("id = ?", task.ID).Update("state", ImportStateRunning).Error)
+	require.NoError(t, repo.UpdateProgress(ctx, task.ID, 250, 100))
+	found, err = repo.FindByID(ctx, task.ID)
+	require.NoError(t, err)
+	assert.EqualValues(t, 100, found.BytesDone, "progress is capped at the total")
+	assert.EqualValues(t, 100, found.TotalBytes)
 }

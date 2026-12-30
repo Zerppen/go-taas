@@ -390,6 +390,11 @@ export interface ImageImportTask {
   state: string;
   failureReason: string;
   imageId: string;
+  // bytesDone/totalBytes drive the console progress bar while the copy
+  // runs. totalBytes is the compressed source layer sum; a zero total
+  // means progress is indeterminate.
+  bytesDone: string | number;
+  totalBytes: string | number;
   // createdAt is the enqueue time in unix seconds (formatTime reads it).
   createdAt: string | number;
   updatedAt: string | number;

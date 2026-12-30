@@ -4,8 +4,10 @@
 package registry
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
 )
@@ -39,15 +41,24 @@ func DefaultCommandRunner(ctx context.Context, name string, args ...string) ([]b
 type SkopeoImporter struct {
 	// Runner executes skopeo. Defaults to DefaultCommandRunner.
 	Runner CommandRunner
+	// ProgressRunner streams a command's combined output. It is used to
+	// read skopeo's per-blob progress bars through `script` (a pseudo
+	// terminal). Nil falls back to the unbuffered Import path.
+	ProgressRunner ProgressRunner
 }
 
 // NewSkopeoImporter builds a SkopeoImporter.
 func NewSkopeoImporter() *SkopeoImporter {
-	return &SkopeoImporter{Runner: DefaultCommandRunner}
+	imp := &SkopeoImporter{Runner: DefaultCommandRunner}
+	if shellAvailable() {
+		imp.ProgressRunner = DefaultProgressRunner
+	}
+	return imp
 }
 
-// Import implements Importer using `skopeo copy`.
-func (s *SkopeoImporter) Import(ctx context.Context, srcRef string, srcCreds *Credentials, dstRef string, dstCreds *Credentials) error {
+// copyArgs builds the skopeo copy command shared by the plain and
+// progress-reporting import paths.
+func copyArgs(srcRef string, srcCreds *Credentials, dstRef string, dstCreds *Credentials) []string {
 	args := []string{"copy"}
 	if srcCreds != nil && srcCreds.Username != "" {
 		args = append(args, "--src-creds", srcCreds.Username+":"+srcCreds.Password)
@@ -55,12 +66,41 @@ func (s *SkopeoImporter) Import(ctx context.Context, srcRef string, srcCreds *Cr
 	if dstCreds != nil && dstCreds.Username != "" {
 		args = append(args, "--dest-creds", dstCreds.Username+":"+dstCreds.Password)
 	}
-	args = append(args, "docker://"+srcRef, "docker://"+dstRef)
+	return append(args, "docker://"+srcRef, "docker://"+dstRef)
+}
 
-	out, err := s.Runner(ctx, "skopeo", args...)
+// Import implements Importer using `skopeo copy`.
+func (s *SkopeoImporter) Import(ctx context.Context, srcRef string, srcCreds *Credentials, dstRef string, dstCreds *Credentials) error {
+	runner := s.Runner
+	if runner == nil {
+		runner = DefaultCommandRunner
+	}
+	out, err := runner(ctx, "skopeo", copyArgs(srcRef, srcCreds, dstRef, dstCreds)...)
 	if err != nil {
 		return fmt.Errorf("registry: skopeo copy %s -> %s failed: %w: %s", srcRef, dstRef, err, strings.TrimSpace(string(out)))
 	}
+	return nil
+}
+
+// ImportWithProgress copies the image and reports source layer bytes copied
+// so far. It runs skopeo under a pseudo-terminal because skopeo 1.9 only
+// renders progress bars for a TTY; without one it prints a single line and
+// then stays silent for the whole transfer.
+func (s *SkopeoImporter) ImportWithProgress(ctx context.Context, srcRef string, srcCreds *Credentials, dstRef string, dstCreds *Credentials, progress func(done, total int64)) error {
+	if progress == nil || s.ProgressRunner == nil {
+		return s.Import(ctx, srcRef, srcCreds, dstRef, dstCreds)
+	}
+	total := s.sourceTotalBytes(ctx, srcRef, srcCreds)
+	parser := newSkopeoProgress(total, progress)
+	progress(0, total)
+
+	var captured bytes.Buffer
+	out := io.MultiWriter(&captured, parser)
+	args := skopeoProgressCommand(copyArgs(srcRef, srcCreds, dstRef, dstCreds))
+	if err := s.ProgressRunner(ctx, "script", args, out); err != nil {
+		return progressError(srcRef, dstRef, err, captured.Bytes())
+	}
+	parser.finish()
 	return nil
 }
 

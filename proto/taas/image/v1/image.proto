@@ -252,6 +252,11 @@ message ImportTaskSummary {
   string image_id = 9;
   int64 created_at = 10;
   int64 updated_at = 11;
+  // BytesDone/TotalBytes drive the console progress bar while the image
+  // transfer runs. TotalBytes is the compressed source layer sum; a zero
+  // total means progress is indeterminate.
+  int64 bytes_done = 12;
+  int64 total_bytes = 13;
 }
 
 message ListImagesRequest {
