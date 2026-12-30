@@ -122,7 +122,7 @@ Pitfalls to avoid: exposing raw `kubectl`/`nvidia-smi` output as the product sur
 
 **Surface**: admin — route `/admin/accelerators`, API `/api/v1/admin/accelerators/*`.
 
-**Layout**: rendered inside `AdminShell` (feature #17). A page header ("Accelerators", subtitle "GPU fleet capacity and health across NVIDIA, Iluvatar CoreX, and MetaX") with a **Refresh** action (secondary) and a **Last updated** timestamp. Below the header, two stacked regions:
+**Layout**: rendered inside `AdminShell` (feature #17). A page header ("Accelerators", subtitle "Capacity and health across the heterogeneous accelerator fleet") with a **Refresh** action (secondary) and a **Last updated** timestamp. Below the header, two stacked regions:
 
 1. **Capacity strips** — two summaries with explicit units. **Whole-card capacity** (one card per schedulable unit) renders a card per `(vendor, card_type, whole card)` with vendor badge, card type, `Allocated / Total` cards, a utilization bar and a "No free capacity" flag. **vGPU slicing capacity** renders a card per `(vendor, card_type, slicing)` with the distinct node count, physical cards, `Allocated / Total` slices and a "shared, best-effort isolation" note; the whole strip is hidden when the fleet has no slicing node. A "0 nodes" vendor banner sits above the strips when a supported vendor has no nodes.
 2. **Node table** — the per-node table (FR2.1) with its mode column, vendor and health filters, node-name search, and pagination. Each row's **Node** cell links to the detail view.
