@@ -311,7 +311,7 @@ func (s *Service) resolveAccountInOrg(ctx context.Context, repo *AccountReposito
 	if account == nil {
 		return nil, apierrors.New(apierrors.CodeAccountNotFound)
 	}
-	if orgID != "" && account.OrganizationID != orgID {
+	if orgID != "" && account.OrganizationID != orgID && !authctx.IsPlatformAdmin(ctx) {
 		return nil, apierrors.New(apierrors.CodeAccountNotFound)
 	}
 	if orgID == "" && !authctx.IsPlatformAdmin(ctx) {
@@ -337,6 +337,11 @@ func (s *Service) GetAccount(ctx context.Context, req *billingv1.GetAccountReque
 	account, err := s.resolveAccountInOrg(ctx, repo, orgID, req.GetAccountId())
 	if err != nil {
 		return nil, err
+	}
+	if authctx.IsPlatformAdmin(ctx) && account.OrganizationID != orgID {
+		if err := s.checkOrg(ctx, account.OrganizationID, false); err != nil {
+			return nil, err
+		}
 	}
 	return &billingv1.GetAccountResponse{Response: okResponse(), Account: summarizeAccount(account)}, nil
 }
@@ -365,6 +370,16 @@ func (s *Service) UpdateAccount(ctx context.Context, req *billingv1.UpdateAccoun
 	account, err := s.resolveAccountInOrg(ctx, repo, orgID, req.GetAccountId())
 	if err != nil {
 		return nil, err
+	}
+	// A platform administrator may act on an account outside their active
+	// organization. The account names the tenant that owns the mutation,
+	// so validation, audit and balance-low events target that tenant rather
+	// than the administrator's current organization.
+	if authctx.IsPlatformAdmin(ctx) && account.OrganizationID != orgID {
+		orgID = account.OrganizationID
+		if err := s.checkOrg(ctx, orgID, true); err != nil {
+			return nil, err
+		}
 	}
 	autoEnabled := account.AutoRechargeEnabled
 	if req.AutoRechargeEnabled != nil {
@@ -507,6 +522,12 @@ func (s *Service) moneyTx(ctx context.Context, accountID string, amountCents int
 	account, err := s.validateMoneyTx(ctx, repo, orgID, accountID, amountCents, idempotencyKey, true)
 	if err != nil {
 		return nil, err
+	}
+	if authctx.IsPlatformAdmin(ctx) && account.OrganizationID != orgID {
+		orgID = account.OrganizationID
+		if err := s.checkOrg(ctx, orgID, true); err != nil {
+			return nil, err
+		}
 	}
 	updated, tx, err := repo.Recharge(ctx, account, amountCents, strings.TrimSpace(idempotencyKey), movement, txType)
 	if err != nil {
