@@ -477,6 +477,18 @@ module.exports = {
     // The generator runner (5s tick) marks the report ready; wait for the
     // download button to become enabled (not disabled).
     browser.waitForElementPresent('[data-testid^="report-download-"]:not([disabled])', 30000, 'AC8: download enabled when ready');
+
+    // View opens the detail drawer and refreshes the report via GetReport.
+    browser.getAttribute('[data-testid^="report-row-"]', 'data-testid', (result) => {
+      browser.globals.ac8ReportId = result.value.replace('report-row-', '');
+    });
+    browser.click(`[data-testid="report-actions-${browser.globals.ac8ReportId}"]`);
+    browser.click(`[data-testid="report-view-${browser.globals.ac8ReportId}"]`);
+    browser.waitForElementPresent('[data-testid="report-detail-dialog"]', 10000, 'AC8: detail dialog');
+    browser.assert.containsText('[data-testid="report-detail-name"]', 'E2E Report', 'AC8: detail name');
+    browser.waitForElementPresent('[data-testid="report-detail-timezone"]', 10000, 'AC8: detail body');
+    browser.click('[data-testid="report-detail-close"]');
+    browser.waitForElementNotPresent('[data-testid="report-detail-dialog"]', 10000, 'AC8: detail closed');
   },
 
   'AC9: empty states render for a fresh org': function (browser) {
@@ -610,6 +622,13 @@ module.exports = {
     // No org dropdown on the user surface.
     browser.assert.not.elementPresent('[data-testid="report-org"]', 'AC11: no org dropdown');
     browser.waitForElementPresent('[data-testid="reports-table"]', 10000, 'AC11: reports table');
+
+    // View opens the detail drawer on the end-user surface too.
+    browser.click('[data-testid^="report-view-"]');
+    browser.waitForElementPresent('[data-testid="report-detail-dialog"]', 10000, 'AC11: detail dialog');
+    browser.assert.containsText('[data-testid="report-detail-name"]', 'AC11 report', 'AC11: detail name');
+    browser.click('[data-testid="report-detail-close"]');
+    browser.waitForElementNotPresent('[data-testid="report-detail-dialog"]', 10000, 'AC11: detail closed');
 
     // Switch to Schedules; no org dropdown there either.
     browser.click('[data-testid="schedules-tab"]');

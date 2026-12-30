@@ -156,6 +156,9 @@ export default function UserBillingReportsPage() {
   const [reportsLoading, setReportsLoading] = useState(true);
   const [reportsError, setReportsError] = useState('');
   const [lastUpdated, setLastUpdated] = useState<number | null>(null);
+  const [detailReport, setDetailReport] = useState<Report | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState('');
 
   const [builderOpen, setBuilderOpen] = useState(true);
   const [reportName, setReportName] = useState('');
@@ -293,6 +296,25 @@ export default function UserBillingReportsPage() {
       downloadCSV(data.csv, data.filename || `billing-report-${reportId}.csv`);
     } catch (e) {
       setReportsError(e instanceof Error ? e.message : t('reports.downloadFailed'));
+    }
+  };
+
+  // openReport shows the row's data immediately, then refreshes it from
+  // GetReport so the detail drawer reflects the latest status and row count.
+  const openReport = async (report: Report) => {
+    setDetailReport(report);
+    setDetailError('');
+    setDetailLoading(true);
+    try {
+      const data = await api.get<GetReportResponse>(
+        `/api/v1/billing/reports/${report.reportId}`,
+        orgId,
+      );
+      setDetailReport(data.report);
+    } catch (e) {
+      setDetailError(e instanceof Error ? e.message : t('reports.detailLoadFailed'));
+    } finally {
+      setDetailLoading(false);
     }
   };
 
@@ -581,6 +603,13 @@ export default function UserBillingReportsPage() {
                       <td>
                         <button
                           className="link"
+                          data-testid={`report-view-${r.reportId}`}
+                          onClick={() => void openReport(r)}
+                        >
+                          {t('reports.view')}
+                        </button>
+                        <button
+                          className="link"
                           data-testid={`report-download-${r.reportId}`}
                           disabled={r.status !== 'ready'}
                           onClick={() => void download(r.reportId)}
@@ -815,6 +844,85 @@ export default function UserBillingReportsPage() {
             </button>
             <button className="primary danger" data-testid="confirm-delete-schedule" disabled={deleting} onClick={() => void confirmDelete()}>
               {deleting ? t('common.deleting') : t('common.delete')}
+            </button>
+          </div>
+        </Dialog>
+      )}
+
+      {detailReport && (
+        <Dialog
+          title={t('reports.detailTitle')}
+          onClose={() => setDetailReport(null)}
+          testId="report-detail-dialog"
+        >
+          {detailError && <ErrorBanner message={detailError} />}
+          {detailLoading && <div className="muted small" data-testid="report-detail-loading">{t('common.loading')}</div>}
+          <div className="detail-grid" data-testid="report-detail">
+            <div className="detail-item">
+              <div className="muted">{t('reports.colName')}</div>
+              <div data-testid="report-detail-name">{detailReport.name}</div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.detailId')}</div>
+              <div data-testid="report-detail-id">{detailReport.reportId}</div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.colDimension')}</div>
+              <div data-testid="report-detail-dimension">
+                {dimensionLabel(detailReport.dimension, t)}
+              </div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.colRange')}</div>
+              <div data-testid="report-detail-range">{rangeLabel(detailReport)}</div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.colGranularity')}</div>
+              <div data-testid="report-detail-granularity">
+                {granularityLabel(detailReport.granularity, t)}
+              </div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.fieldTimezone')}</div>
+              <div data-testid="report-detail-timezone">{detailReport.timezone || 'UTC'}</div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.colStatus')}</div>
+              <div data-testid="report-detail-status">
+                <StateBadge state={detailReport.status} />
+              </div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.colRows')}</div>
+              <div data-testid="report-detail-rows">{detailReport.rowCount}</div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.detailDataThrough')}</div>
+              <div data-testid="report-detail-data-through">
+                {detailReport.dataThrough ? formatTime(detailReport.dataThrough) : '—'}
+              </div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.colCreated')}</div>
+              <div data-testid="report-detail-created">{formatTime(detailReport.createdAt)}</div>
+            </div>
+            <div className="detail-item">
+              <div className="muted">{t('reports.detailSchedule')}</div>
+              <div data-testid="report-detail-schedule">{detailReport.scheduleId || '—'}</div>
+            </div>
+          </div>
+          <div className="dialog-actions">
+            <button className="secondary" data-testid="report-detail-close" onClick={() => setDetailReport(null)}>
+              {t('common.close')}
+            </button>
+            <button
+              className="primary"
+              data-testid="report-detail-download"
+              disabled={detailReport.status !== 'ready'}
+              title={detailReport.status !== 'ready' ? t('reports.downloadNotReady') : undefined}
+              onClick={() => void download(detailReport.reportId)}
+            >
+              {t('reports.download')}
             </button>
           </div>
         </Dialog>
