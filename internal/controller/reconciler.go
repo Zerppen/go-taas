@@ -1181,8 +1181,12 @@ func (r *k8sReconciler) applyUpsert(ctx context.Context, evt changeEvent) error 
 	} else {
 		err = r.runtimeRegistry.Apply(ctx, evt)
 	}
-	if err == nil && r.autoscaler != nil {
-		r.autoscaler.remember(evt)
+	if r.autoscaler != nil {
+		if err == nil {
+			r.autoscaler.remember(evt)
+		} else {
+			r.autoscaler.reject(evt)
+		}
 	}
 	return err
 }

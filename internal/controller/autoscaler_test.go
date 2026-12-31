@@ -1,6 +1,9 @@
 package controller
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestAutoscalingDesiredReplicas(t *testing.T) {
 	policy := &autoscalingPolicy{Enabled: true, MinReplicas: 1, MaxReplicas: 8, TargetConcurrency: 10}
@@ -105,5 +108,60 @@ func TestDesiredEnginePodCountForSGLangPDUsesBothRoles(t *testing.T) {
 	evt := sglangPDEvent()
 	if got, want := desiredEnginePodCount(evt), 22; got != want {
 		t.Fatalf("desiredEnginePodCount(SGLang PD) = %d, want %d", got, want)
+	}
+}
+
+func TestAutoscalerPendingTargetCommitsOnlyAfterReconcile(t *testing.T) {
+	a := newRuntimeAutoscaler(nil)
+	evt := testChangeEvent("upsert", "autoscale-demo")
+	evt.ServiceID = "service-1"
+	evt.Replicas = 2
+	evt.Autoscaling = &autoscalingPolicy{Enabled: true, MinReplicas: 1, MaxReplicas: 8, TargetConcurrency: 10}
+	a.remember(evt)
+
+	a.mu.Lock()
+	a.pending[evt.ServiceID] = 4
+	a.mu.Unlock()
+	if got := a.events[evt.ServiceID].Replicas; got != 2 {
+		t.Fatalf("committed replicas changed before reconcile: got %d, want 2", got)
+	}
+	if _, ok := a.pending[evt.ServiceID]; !ok {
+		t.Fatal("pending target was lost before reconcile")
+	}
+
+	evt.Replicas = 4
+	before := time.Now().UTC()
+	a.remember(evt)
+	if got := a.events[evt.ServiceID].Replicas; got != 4 {
+		t.Fatalf("committed replicas = %d, want 4 after reconcile", got)
+	}
+	if _, ok := a.pending[evt.ServiceID]; ok {
+		t.Fatal("pending target must clear after successful reconcile")
+	}
+	if a.lastScale[evt.ServiceID].Before(before) {
+		t.Fatal("successful reconcile should record scaling time")
+	}
+}
+
+func TestAutoscalerRejectedTargetCanBeRetried(t *testing.T) {
+	a := newRuntimeAutoscaler(nil)
+	evt := testChangeEvent("upsert", "autoscale-demo")
+	evt.ServiceID = "service-1"
+	evt.Replicas = 4
+	a.mu.Lock()
+	a.pending[evt.ServiceID] = 4
+	a.mu.Unlock()
+
+	a.reject(evt)
+	if _, ok := a.pending[evt.ServiceID]; ok {
+		t.Fatal("failed desired-state event must release its matching pending target")
+	}
+
+	a.mu.Lock()
+	a.pending[evt.ServiceID] = 5
+	a.mu.Unlock()
+	a.reject(evt)
+	if got := a.pending[evt.ServiceID]; got != 5 {
+		t.Fatalf("stale failure cleared newer pending target: got %d, want 5", got)
 	}
 }

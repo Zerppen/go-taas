@@ -30,6 +30,7 @@ type runtimeAutoscaler struct {
 	events     map[string]changeEvent
 	inFlight   map[string]int
 	lastScale  map[string]time.Time
+	pending    map[string]int
 }
 
 func newRuntimeAutoscaler(r *k8sReconciler) *runtimeAutoscaler {
@@ -38,6 +39,7 @@ func newRuntimeAutoscaler(r *k8sReconciler) *runtimeAutoscaler {
 		events:     make(map[string]changeEvent),
 		inFlight:   make(map[string]int),
 		lastScale:  make(map[string]time.Time),
+		pending:    make(map[string]int),
 	}
 }
 
@@ -53,9 +55,32 @@ func (a *runtimeAutoscaler) remember(evt changeEvent) {
 		delete(a.events, evt.ServiceID)
 		delete(a.inFlight, evt.ServiceID)
 		delete(a.lastScale, evt.ServiceID)
+		delete(a.pending, evt.ServiceID)
 		return
 	}
+	if pending, ok := a.pending[evt.ServiceID]; ok && pending == autoscalingEventReplicas(evt) {
+		a.lastScale[evt.ServiceID] = time.Now().UTC()
+		delete(a.pending, evt.ServiceID)
+	}
 	a.events[evt.ServiceID] = evt
+}
+
+func (a *runtimeAutoscaler) reject(evt changeEvent) {
+	if a == nil || evt.ServiceID == "" {
+		return
+	}
+	a.mu.Lock()
+	if pending, ok := a.pending[evt.ServiceID]; ok && pending == autoscalingEventReplicas(evt) {
+		delete(a.pending, evt.ServiceID)
+	}
+	a.mu.Unlock()
+}
+
+func autoscalingEventReplicas(evt changeEvent) int {
+	if isSGLangNativePD(evt) {
+		return evt.DecodeReplicas
+	}
+	return evt.Replicas
 }
 
 func (a *runtimeAutoscaler) forget(serviceID string) {
@@ -66,6 +91,7 @@ func (a *runtimeAutoscaler) forget(serviceID string) {
 	delete(a.events, serviceID)
 	delete(a.inFlight, serviceID)
 	delete(a.lastScale, serviceID)
+	delete(a.pending, serviceID)
 	a.mu.Unlock()
 }
 
@@ -107,9 +133,15 @@ func (a *runtimeAutoscaler) applyConcurrency(ctx context.Context, msg mq.Message
 			return nil
 		}
 	}
-	if desired == current {
+	if pending, ok := a.pending[report.ServiceID]; ok && pending == desired {
 		a.mu.Unlock()
 		return nil
+	}
+	if desired == current {
+		if _, pending := a.pending[report.ServiceID]; !pending {
+			a.mu.Unlock()
+			return nil
+		}
 	}
 	// SGLang PD scales logical Decode Engine Groups. Prefill remains at its
 	// configured baseline because it serves a different throughput role.
@@ -136,8 +168,7 @@ func (a *runtimeAutoscaler) applyConcurrency(ctx context.Context, msg mq.Message
 		a.mu.Unlock()
 		return fmt.Errorf("controller: publish autoscaling change for %s: %w", report.ServiceID, err)
 	}
-	a.events[report.ServiceID] = evt
-	a.lastScale[report.ServiceID] = now
+	a.pending[report.ServiceID] = desired
 	a.mu.Unlock()
 
 	logger.S().Infow("controller: autoscaling desired replicas updated",

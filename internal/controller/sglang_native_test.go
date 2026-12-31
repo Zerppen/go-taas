@@ -316,6 +316,35 @@ func TestSGLangRouterWaitsForEveryLeaderEndpoint(t *testing.T) {
 	assert.True(t, ready)
 }
 
+func TestSGLangScaleDownWithdrawsDiscoveryBeforeStatefulSetPatch(t *testing.T) {
+	evt := sglangPDEvent()
+	r := testReconciler()
+	require.NoError(t, r.applySGLangPD(context.Background(), evt))
+	client := r.clientset.(*k8sfake.Clientset)
+	client.ClearActions()
+
+	evt.PrefillReplicas = 1
+	require.NoError(t, r.applySGLangPD(context.Background(), evt))
+
+	deleteIndex, patchIndex := -1, -1
+	for i, action := range client.Actions() {
+		if action.GetVerb() == "delete" && action.GetResource().Resource == "services" {
+			if action.(ktesting.DeleteAction).GetName() == sglangLeaderServiceName(evt, serveRolePrefill, 1) {
+				deleteIndex = i
+			}
+		}
+		if action.GetVerb() == "patch" && action.GetResource().Resource == "statefulsets" {
+			if action.(ktesting.PatchAction).GetName() == sglangStatefulSetName(evt, serveRolePrefill) {
+				patchIndex = i
+			}
+		}
+	}
+	require.NotEqual(t, -1, deleteIndex, "scaled-down Engine Group discovery Service must be deleted")
+	require.NotEqual(t, -1, patchIndex, "StatefulSet must be patched to the reduced rank count")
+	assert.Less(t, deleteIndex, patchIndex,
+		"Router discovery must be withdrawn before Kubernetes starts deleting the rank group")
+}
+
 func TestSGLangPDReplicaScaleDownDeletesStaleLeaderServices(t *testing.T) {
 	evt := sglangPDEvent()
 	r := testReconciler()
