@@ -6,8 +6,12 @@ import (
 )
 
 type testRuntimeLifecycle struct {
-	applied  string
-	teardown string
+	applied    string
+	teardown   string
+	selector   string
+	endpoint   string
+	readyCalls int
+	readyErr   error
 }
 
 func (l *testRuntimeLifecycle) Apply(_ context.Context, evt changeEvent) error {
@@ -20,9 +24,24 @@ func (l *testRuntimeLifecycle) Teardown(_ context.Context, evt changeEvent) erro
 	return nil
 }
 
-func (l *testRuntimeLifecycle) EnginePodSelector(_ changeEvent) string { return "test-selector" }
-func (l *testRuntimeLifecycle) AwaitEngineReady(_ context.Context, _ changeEvent) error { return nil }
-func (l *testRuntimeLifecycle) EndpointForEvent(_ changeEvent) string { return "http://test/v1" }
+func (l *testRuntimeLifecycle) EnginePodSelector(_ changeEvent) string {
+	if l.selector == "" {
+		return "test-selector"
+	}
+	return l.selector
+}
+
+func (l *testRuntimeLifecycle) AwaitEngineReady(_ context.Context, _ changeEvent) error {
+	l.readyCalls++
+	return l.readyErr
+}
+
+func (l *testRuntimeLifecycle) EndpointForEvent(_ changeEvent) string {
+	if l.endpoint == "" {
+		return "http://test/v1"
+	}
+	return l.endpoint
+}
 
 func TestRuntimeRegistryDispatchesExactEngineTopology(t *testing.T) {
 	fallback := &testRuntimeLifecycle{}
@@ -115,3 +134,62 @@ func TestSGLangNativeRuntimeUsesDedicatedWorkloadEntryPoint(t *testing.T) {
 	}
 }
 
+
+func TestRuntimeRegistryDispatchesReadinessAndObservationMethods(t *testing.T) {
+	adapter := &testRuntimeLifecycle{
+		selector: "app=engine,role=decode",
+		endpoint: "http://sglang-router/v1",
+	}
+	registry := NewRuntimeRegistry(nil)
+	requireNoError := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("unexpected registry error: %v", err)
+		}
+	}
+	requireNoError(registry.Register("sglang", topologyPD, adapter))
+	evt := changeEvent{
+		Image: struct {
+			ImageID string `json:"image_id"`
+			Reference string `json:"reference"`
+			Engine string `json:"engine"`
+		}{Engine: "sglang"},
+		Topology: topologyPD,
+	}
+
+	selector, err := registry.EnginePodSelector(evt)
+	requireNoError(err)
+	if selector != adapter.selector {
+		t.Fatalf("EnginePodSelector() = %q, want %q", selector, adapter.selector)
+	}
+
+	requireNoError(registry.AwaitEngineReady(context.Background(), evt))
+	if adapter.readyCalls != 1 {
+		t.Fatalf("AwaitEngineReady() calls = %d, want 1", adapter.readyCalls)
+	}
+
+	endpoint, err := registry.EndpointForEvent(evt)
+	requireNoError(err)
+	if endpoint != adapter.endpoint {
+		t.Fatalf("EndpointForEvent() = %q, want %q", endpoint, adapter.endpoint)
+	}
+}
+
+func TestRuntimeRegistryReadMethodsReturnResolutionErrors(t *testing.T) {
+	registry := NewRuntimeRegistry(nil)
+	evt := changeEvent{Image: struct {
+		ImageID string `json:"image_id"`
+		Reference string `json:"reference"`
+		Engine string `json:"engine"`
+	}{Engine: "unknown"}}
+
+	if _, err := registry.EnginePodSelector(evt); err == nil {
+		t.Fatal("EnginePodSelector() succeeded without a matching adapter")
+	}
+	if err := registry.AwaitEngineReady(context.Background(), evt); err == nil {
+		t.Fatal("AwaitEngineReady() succeeded without a matching adapter")
+	}
+	if _, err := registry.EndpointForEvent(evt); err == nil {
+		t.Fatal("EndpointForEvent() succeeded without a matching adapter")
+	}
+}

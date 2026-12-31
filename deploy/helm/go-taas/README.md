@@ -30,6 +30,27 @@ The chart creates no Ingress. For HTTP(S) exposure it can own both Gateways
 (`ClusterIP`, `NodePort`, `LoadBalancer`) or add your own Ingress in front of
 the Service.
 
+
+## Native SGLang PD runtime
+
+SGLang services using the `pd` topology are reconciled by the controller's
+Kubernetes-native runtime: separate Prefill and Decode StatefulSets, role
+headless/discovery Services, and an SGLang Router are created and removed as
+one service lifecycle. vLLM and other engines continue through their existing
+KServe/legacy lifecycle.
+
+The controller must have the permissions rendered by
+`controller.rbac.create: true`. In particular, native PD needs StatefulSet,
+Service, ServiceAccount, Role and RoleBinding access in the inference
+namespace. If `controller.rbac.existingClusterRole` is used, grant the full
+rule set from `templates/rbac-controller.yaml` to that role.
+
+Keep `controller.leaderElection.enabled: true` when running multiple
+controller replicas (the chart default). Only the lease holder consumes
+desired-state events and runs the autoscaler, preventing competing autoscaler
+decisions and concurrent lifecycle operations. A single-replica deployment
+may disable leader election if it does not need HA.
+
 ## Inference gateway plugin (authentication and metering)
 
 `gatewayPlugin.enabled` adds a Wasm filter to the inference gateway that

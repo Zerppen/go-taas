@@ -21,6 +21,25 @@
 
 Chart 不创建 Ingress。对外暴露方式由 `taasServer.service.type`（`ClusterIP`、`NodePort`、`LoadBalancer`）决定，或在网关端口前自行添加 Ingress。
 
+
+## SGLang PD 原生运行时
+
+使用 `pd` 拓扑的 SGLang 服务由 Controller 的 Kubernetes 原生 Runtime
+管理：分别创建 Prefill、Decode StatefulSet、角色级 Headless/发现 Service
+以及 SGLang Router，并在服务删除时统一清理。vLLM 和其他引擎仍走原有
+KServe/legacy 生命周期，不受这条路径影响。
+
+Controller 必须拥有 `controller.rbac.create: true` 渲染出的权限。
+原生 PD 除常规推理负载权限外，还需要在推理命名空间管理 StatefulSet、
+Service、ServiceAccount、Role 和 RoleBinding。如果配置
+`controller.rbac.existingClusterRole`，请确保自定义 ClusterRole 包含
+`templates/rbac-controller.yaml` 中的完整规则。
+
+多副本 Controller 必须保持 `controller.leaderElection.enabled: true`
+（Chart 默认开启）。只有持有 Lease 的实例会消费期望状态事件并运行
+Autoscaler，避免多个实例同时计算扩缩容目标或并发操作同一组 StatefulSet。
+单副本且不需要 HA 时可以关闭 Leader Election。
+
 ## 推理网关插件（鉴权与计量）
 
 `gatewayPlugin.enabled` 会给推理网关挂上一个 Wasm 过滤器，校验 API Key 并上报词元用量，使推理流量在数据面

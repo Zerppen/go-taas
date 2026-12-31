@@ -81,6 +81,7 @@ func (r *RuntimeRegistry) Teardown(ctx context.Context, evt changeEvent) error {
 	return adapter.Teardown(ctx, evt)
 }
 
+// EnginePodSelector returns the selected runtime adapter's engine-pod label selector.
 func (r *RuntimeRegistry) EnginePodSelector(evt changeEvent) (string, error) {
 	adapter, err := r.resolve(evt)
 	if err != nil {
@@ -89,6 +90,7 @@ func (r *RuntimeRegistry) EnginePodSelector(evt changeEvent) (string, error) {
 	return adapter.EnginePodSelector(evt), nil
 }
 
+// AwaitEngineReady waits until the selected runtime reports its engine workload ready.
 func (r *RuntimeRegistry) AwaitEngineReady(ctx context.Context, evt changeEvent) error {
 	adapter, err := r.resolve(evt)
 	if err != nil {
@@ -97,6 +99,7 @@ func (r *RuntimeRegistry) AwaitEngineReady(ctx context.Context, evt changeEvent)
 	return adapter.AwaitEngineReady(ctx, evt)
 }
 
+// EndpointForEvent returns the serving endpoint produced by the selected runtime adapter.
 func (r *RuntimeRegistry) EndpointForEvent(evt changeEvent) (string, error) {
 	adapter, err := r.resolve(evt)
 	if err != nil {
