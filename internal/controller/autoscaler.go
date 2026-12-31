@@ -251,11 +251,12 @@ func (a *runtimeAutoscaler) publishStatuses(ctx context.Context) {
 		desiredReplicas := evt.Replicas
 		var roleStatus map[string]roleAutoscalingStatus
 		if isSGLangNativePD(evt) {
-			roleStatus, err = a.reconciler.sglangRoleStatus(ctx, evt)
-			if err != nil {
-				logger.S().Warnw("controller: observe SGLang Engine Groups failed", "service_id", evt.ServiceID, "err", err)
+			observedRoles, observeErr := a.reconciler.sglangRoleStatus(ctx, evt)
+			if observeErr != nil {
+				logger.S().Warnw("controller: observe SGLang Engine Groups failed", "service_id", evt.ServiceID, "err", observeErr)
 				continue
 			}
+			roleStatus = observedRoles
 			desiredReplicas = 0
 			for _, role := range sglangPDServeRoles(evt) {
 				desiredReplicas += int(role.Replicas * role.PodGroupSize)
