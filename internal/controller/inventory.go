@@ -337,7 +337,15 @@ func nodeToInventory(n *corev1.Node, allocated map[corev1.ResourceName]int64) in
 		gpusAllocated = enflameSplit.slotsAllocated
 		gpusFree = enflameSplit.slotsTotal - enflameSplit.slotsAllocated
 	} else {
+		// Enflame keeps its old enflame-tech.com/gcu resource name on nodes
+		// that also expose the canonical enflame.com/gcu. Both count the
+		// same physical cards, so counting the legacy alias would double the
+		// node's cards (8 -> 16 on an S60 node).
+		skipEnflameLegacy := hasPositiveEnflameCanonical(n.Status.Allocatable)
 		for name, qty := range n.Status.Allocatable {
+			if skipEnflameLegacy && string(name) == "enflame-tech.com/gcu" {
+				continue
+			}
 			resourceVendor, family, ok := accelerator.ClassifyResource(name)
 			if !ok {
 				continue
@@ -622,6 +630,23 @@ func int64Label(raw string) int64 {
 		return 0
 	}
 	return n
+}
+
+// hasPositiveEnflameCanonical reports whether the node advertises a
+// canonical Enflame resource that owns the same physical cards as the legacy
+// enflame-tech.com/gcu alias.
+func hasPositiveEnflameCanonical(allocatable corev1.ResourceList) bool {
+	for _, name := range []corev1.ResourceName{
+		"enflame.com/gcu",
+		"enflame.com/vgcu",
+		"enflame.com/drs-gcu",
+		"enflame.com/shared-gcu",
+	} {
+		if qty, ok := allocatable[name]; ok && qty.Value() > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // vendorFromNode derives the accelerator vendor (AD3). The explicit

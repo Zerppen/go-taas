@@ -216,6 +216,12 @@ label is removed is stale and ignored. An Enflame GCushare node uses
 `enflame.com/gcu-shared-capacity` (legacy shared mode) as its physical-card
 truth, with the slice capacity summed from each card's `capacity`.
 
+**Enflame whole-card aliases.** A whole-card S60 node may expose both
+`enflame.com/gcu` and the legacy `enflame-tech.com/gcu`; they describe the
+same physical cards, so the inventory counts the canonical resource once
+(otherwise eight cards become sixteen). Older nodes that publish only the
+legacy alias remain recognized.
+
 References (vendor documentation and source):
 
 - NVIDIA GPU Feature Discovery labels: <https://github.com/NVIDIA/k8s-device-plugin>

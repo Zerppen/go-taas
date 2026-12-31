@@ -863,3 +863,57 @@ func TestNodeToInventoryEnflameSharedFallback(t *testing.T) {
 	assert.Equal(t, "shared", inv.GPUs[0].Mode)
 	assert.EqualValues(t, 100, inv.GPUs[0].SlotsTotal)
 }
+
+// TestNodeToInventoryEnflameWholeCardLegacyAlias covers the whole-card S60
+// node: it exposes both enflame.com/gcu and the legacy enflame-tech.com/gcu
+// for the same eight cards. Counting both would report sixteen cards.
+func TestNodeToInventoryEnflameWholeCardLegacyAlias(t *testing.T) {
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "node12", UID: "uid-enflame-whole",
+			Labels: map[string]string{
+				"enflame.com/gcu.present": "true",
+				"enflame.com/gcu.model":   "S60",
+				"enflame.com/gcu.count":   "8",
+				"enflame.com/gcu.memory":  "48128",
+			},
+		},
+		Status: corev1.NodeStatus{Allocatable: corev1.ResourceList{
+			"enflame.com/gcu":       resource.MustParse("8"),
+			"enflame.com/gcu-count": resource.MustParse("8"),
+			"enflame-tech.com/gcu":  resource.MustParse("8"),
+		}},
+	}
+	inv := nodeToInventory(node, nil)
+	assert.Equal(t, "enflame", inv.Vendor)
+	assert.Equal(t, []string{"S60"}, inv.CardTypes)
+	assert.False(t, inv.VGPUSlicing)
+	require.Len(t, inv.Resources, 1, "the legacy alias is the same physical cards")
+	assert.EqualValues(t, 8, inv.Resources[0].Allocatable)
+	assert.EqualValues(t, 8, inv.GPUsFree)
+}
+
+// TestNodeToInventoryEnflameLegacyOnly keeps older nodes that still advertise
+// only the legacy enflame-tech.com/gcu resource representable.
+func TestNodeToInventoryEnflameLegacyOnly(t *testing.T) {
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "enflame-legacy", UID: "uid-enflame-legacy",
+			Labels: map[string]string{
+				"enflame.com/gcu.present": "true",
+				"enflame.com/gcu.model":   "S60",
+				"enflame.com/gcu.count":   "8",
+			},
+		},
+		Status: corev1.NodeStatus{Allocatable: corev1.ResourceList{
+			"enflame.com/gcu":       resource.MustParse("0"),
+			"enflame.com/gcu-count": resource.MustParse("8"),
+			"enflame-tech.com/gcu":  resource.MustParse("8"),
+		}},
+	}
+	inv := nodeToInventory(node, nil)
+	assert.Equal(t, "enflame", inv.Vendor)
+	require.Len(t, inv.Resources, 1)
+	assert.EqualValues(t, 8, inv.Resources[0].Allocatable)
+	assert.EqualValues(t, 8, inv.GPUsFree)
+}
