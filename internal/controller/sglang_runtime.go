@@ -7,12 +7,10 @@ import "context"
 // for (sglang, pd); vLLM and other engines continue through the established
 // KServe/legacy lifecycle.
 //
-// The common reconciliation envelope remains shared for now: validation,
-// stale-event protection, PVC/RDMA setup, status reporting and rollback are
-// still implemented once by applyUpsertLegacy. The SGLang-specific workload
-// builder inside that envelope creates and updates StatefulSets, discovery
-// Services and the Router. Keeping this adapter thin avoids duplicating those
-// cross-engine guarantees while making runtime dispatch explicit.
+// Shared reconciliation concerns (validation, ownership, storage and status)
+// remain common, while this adapter explicitly owns the SGLang PD workload
+// builder, cleanup and readiness cutover. Other engines, notably vLLM, stay
+// on the established KServe/legacy adapter.
 type sglangNativeRuntime struct {
 	reconciler *k8sReconciler
 }

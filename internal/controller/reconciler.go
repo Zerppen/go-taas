@@ -898,6 +898,14 @@ func (r *k8sReconciler) teardown(ctx context.Context, evt changeEvent) error {
 // teardownLegacy preserves the existing ownership-aware, best-effort cleanup
 // path. Runtime adapters forward here until they own their complete resources.
 func (r *k8sReconciler) teardownLegacy(ctx context.Context, evt changeEvent) error {
+	// Preserve the old direct-call behavior while the registry adapter owns
+	// this cleanup in normal controller operation.
+	if isSGLangNativePD(evt) {
+		if err := r.deleteSGLangPDResources(ctx, evt); err != nil {
+			return err
+		}
+		return r.teardownWithRuntime(ctx, evt, true)
+	}
 	return r.teardownWithRuntime(ctx, evt, false)
 }
 
@@ -1171,7 +1179,9 @@ func (r *k8sReconciler) applyUpsert(ctx context.Context, evt changeEvent) error 
 // applyUpsertLegacy is the existing, fully featured reconciler. Runtime
 // adapters deliberately forward here until their native builders are migrated.
 func (r *k8sReconciler) applyUpsertLegacy(ctx context.Context, evt changeEvent) error {
-	return r.applyUpsertWithRuntime(ctx, evt, false)
+	// Preserve the historical helper contract for direct callers and tests.
+	// Production dispatch selects the native adapter explicitly via Registry.
+	return r.applyUpsertWithRuntime(ctx, evt, isSGLangNativePD(evt))
 }
 
 // applyUpsertWithRuntime keeps shared validation, ownership, storage, status and
