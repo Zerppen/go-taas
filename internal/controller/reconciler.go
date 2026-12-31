@@ -268,6 +268,9 @@ type k8sReconciler struct {
 	// It defaults to the legacy implementation so existing reconciliation
 	// behavior remains unchanged while runtimes migrate behind the interface.
 	runtimeRegistry *RuntimeRegistry
+	// autoscaler tracks accepted service specs and concurrency observations.
+	// Its decisions are emitted back onto the existing desired-state subject.
+	autoscaler *runtimeAutoscaler
 }
 
 // ServiceStateProvider reports the current desired state of an inference
@@ -344,6 +347,7 @@ func newReconcilerWithClientset(clientset kubernetes.Interface, dyn dynamic.Inte
 		scheme:          scheme,
 	}
 	r.runtimeRegistry = NewRuntimeRegistry(&legacyRuntimeLifecycle{reconciler: r})
+	r.autoscaler = newRuntimeAutoscaler(r)
 	return r
 }
 
@@ -873,10 +877,16 @@ const (
 // and returned together so the broker retries, but each resource is still
 // attempted.
 func (r *k8sReconciler) teardown(ctx context.Context, evt changeEvent) error {
+	var err error
 	if r.runtimeRegistry == nil {
-		return r.teardownLegacy(ctx, evt)
+		err = r.teardownLegacy(ctx, evt)
+	} else {
+		err = r.runtimeRegistry.Teardown(ctx, evt)
 	}
-	return r.runtimeRegistry.Teardown(ctx, evt)
+	if err == nil && r.autoscaler != nil {
+		r.autoscaler.forget(evt.ServiceID)
+	}
+	return err
 }
 
 // teardownLegacy preserves the existing ownership-aware, best-effort cleanup
@@ -1134,10 +1144,16 @@ func validateAcceleratorPartition(evt changeEvent) error {
 //
 // A failure to converge reports failed with the reason (AC7).
 func (r *k8sReconciler) applyUpsert(ctx context.Context, evt changeEvent) error {
+	var err error
 	if r.runtimeRegistry == nil {
-		return r.applyUpsertLegacy(ctx, evt)
+		err = r.applyUpsertLegacy(ctx, evt)
+	} else {
+		err = r.runtimeRegistry.Apply(ctx, evt)
 	}
-	return r.runtimeRegistry.Apply(ctx, evt)
+	if err == nil && r.autoscaler != nil {
+		r.autoscaler.remember(evt)
+	}
+	return err
 }
 
 // applyUpsertLegacy is the existing, fully featured reconciler. Runtime
