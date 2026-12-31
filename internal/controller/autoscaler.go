@@ -146,7 +146,6 @@ func (a *runtimeAutoscaler) applyConcurrency(ctx context.Context, msg mq.Message
 	return nil
 }
 
-
 func autoscalingRole(evt changeEvent) string {
 	if isSGLangNativePD(evt) {
 		return serveRoleDecode
@@ -231,7 +230,6 @@ func (a *runtimeAutoscaler) run(ctx context.Context) {
 		}
 	}
 }
-
 
 // desiredEnginePodCount converts the event's logical replica target into the
 // number of physical engine pods observed by readyReplicaCount. Autoscaling

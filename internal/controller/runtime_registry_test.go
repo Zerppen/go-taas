@@ -122,7 +122,6 @@ func TestReconcilerRegistersNativeSGLangAndKeepsVLLMFallback(t *testing.T) {
 	}
 }
 
-
 func TestSGLangNativeRuntimeUsesDedicatedWorkloadEntryPoint(t *testing.T) {
 	r := testReconciler()
 	r.runtimeRegistry = NewRuntimeRegistry(&legacyRuntimeLifecycle{reconciler: r})
@@ -133,7 +132,6 @@ func TestSGLangNativeRuntimeUsesDedicatedWorkloadEntryPoint(t *testing.T) {
 		t.Fatalf("resolve SGLang PD runtime: %v", err)
 	}
 }
-
 
 func TestRuntimeRegistryDispatchesReadinessAndObservationMethods(t *testing.T) {
 	adapter := &testRuntimeLifecycle{
@@ -178,9 +176,9 @@ func TestRuntimeRegistryDispatchesReadinessAndObservationMethods(t *testing.T) {
 func TestRuntimeRegistryReadMethodsReturnResolutionErrors(t *testing.T) {
 	registry := NewRuntimeRegistry(nil)
 	evt := changeEvent{Image: struct {
-		ImageID string `json:"image_id"`
+		ImageID   string `json:"image_id"`
 		Reference string `json:"reference"`
-		Engine string `json:"engine"`
+		Engine    string `json:"engine"`
 	}{Engine: "unknown"}}
 
 	if _, err := registry.EnginePodSelector(evt); err == nil {
