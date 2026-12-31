@@ -63,3 +63,47 @@ func TestAutoscalingTargetReplicasKeepsVLLMServiceReplicas(t *testing.T) {
 		t.Fatalf("vLLM target = (%d,%d), want (2,3)", current, desired)
 	}
 }
+
+
+func TestDesiredEnginePodCountForTopologies(t *testing.T) {
+	cases := []struct {
+		name string
+		event changeEvent
+		want int
+	}{
+		{
+			name: "single node replicas map one to one",
+			event: changeEvent{Replicas: 3, Topology: "single", TensorParallelSize: 4, PipelineParallelSize: 1, GPUPerPod: 4},
+			want: 3,
+		},
+		{
+			name: "multinode replicas include every rank pod",
+			event: changeEvent{Replicas: 2, Topology: "multinode", TensorParallelSize: 8, PipelineParallelSize: 2, GPUPerPod: 2},
+			want: 16,
+		},
+		{
+			name: "multinode defaults gpu per pod to one",
+			event: changeEvent{Replicas: 2, Topology: "multinode", TensorParallelSize: 4, PipelineParallelSize: 1},
+			want: 8,
+		},
+		{
+			name: "invalid group shape falls back to one pod per replica",
+			event: changeEvent{Replicas: 2, Topology: "multinode", TensorParallelSize: 3, PipelineParallelSize: 1, GPUPerPod: 2},
+			want: 2,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := desiredEnginePodCount(tc.event); got != tc.want {
+				t.Fatalf("desiredEnginePodCount() = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestDesiredEnginePodCountForSGLangPDUsesBothRoles(t *testing.T) {
+	evt := sglangPDEvent()
+	if got, want := desiredEnginePodCount(evt), 22; got != want {
+		t.Fatalf("desiredEnginePodCount(SGLang PD) = %d, want %d", got, want)
+	}
+}

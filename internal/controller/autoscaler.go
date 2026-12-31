@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"strings"
 	"time"
 
 	"github.com/go-taas/go-taas/pkg/logger"
@@ -231,6 +232,51 @@ func (a *runtimeAutoscaler) run(ctx context.Context) {
 	}
 }
 
+
+// desiredEnginePodCount converts the event's logical replica target into the
+// number of physical engine pods observed by readyReplicaCount. Autoscaling
+// decisions remain in logical replicas; only status reporting uses this
+// physical-pod count so multinode services do not remain stuck in "scaling".
+func desiredEnginePodCount(evt changeEvent) int {
+	if isSGLangNativePD(evt) {
+		pods := int64(0)
+		for _, role := range sglangPDServeRoles(evt) {
+			pods += int64(role.Replicas) * int64(role.PodGroupSize)
+		}
+		if pods > int64(^uint(0)>>1) {
+			return int(^uint(0) >> 1)
+		}
+		return int(pods)
+	}
+
+	replicas := evt.Replicas
+	if replicas < 0 {
+		replicas = 0
+	}
+	podsPerReplica := 1
+	if strings.EqualFold(strings.TrimSpace(evt.Topology), "multinode") {
+		tp, pp := evt.TensorParallelSize, evt.PipelineParallelSize
+		if tp < 1 {
+			tp = 1
+		}
+		if pp < 1 {
+			pp = 1
+		}
+		gpuPerPod := evt.GPUPerPod
+		if gpuPerPod < 1 {
+			gpuPerPod = 1
+		}
+		worldSize := tp * pp
+		if worldSize >= gpuPerPod && worldSize%gpuPerPod == 0 {
+			podsPerReplica = worldSize / gpuPerPod
+		}
+	}
+	if replicas > int(^uint(0)>>1)/podsPerReplica {
+		return int(^uint(0) >> 1)
+	}
+	return replicas * podsPerReplica
+}
+
 func (a *runtimeAutoscaler) publishStatuses(ctx context.Context) {
 	a.mu.RLock()
 	events := make([]changeEvent, 0, len(a.events))
@@ -248,7 +294,7 @@ func (a *runtimeAutoscaler) publishStatuses(ctx context.Context) {
 			return
 		}
 		current := a.reconciler.readyReplicaCount(ctx, evt)
-		desiredReplicas := evt.Replicas
+		desiredReplicas := desiredEnginePodCount(evt)
 		var roleStatus map[string]roleAutoscalingStatus
 		if isSGLangNativePD(evt) {
 			observedRoles, observeErr := a.reconciler.sglangRoleStatus(ctx, evt)
@@ -257,10 +303,6 @@ func (a *runtimeAutoscaler) publishStatuses(ctx context.Context) {
 				continue
 			}
 			roleStatus = observedRoles
-			desiredReplicas = 0
-			for _, role := range sglangPDServeRoles(evt) {
-				desiredReplicas += int(role.Replicas * role.PodGroupSize)
-			}
 		}
 		status := &autoscalingStatus{
 			CurrentReplicas:    current,
