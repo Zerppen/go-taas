@@ -1,3 +1,10 @@
+## [1.158.3](https://github.com/go-taas/go-taas/compare/v1.158.2...v1.158.3) (2026-12-31)
+
+
+### Bug Fixes
+
+* **accelerator:** stop counting legacy Enflame alias twice ([433f690](https://github.com/go-taas/go-taas/commit/433f690224878da18026d704cd6d6c752c58ff05))
+
 ## [1.158.2](https://github.com/go-taas/go-taas/compare/v1.158.1...v1.158.2) (2026-12-30)
 
 
