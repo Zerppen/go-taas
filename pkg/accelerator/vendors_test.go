@@ -180,7 +180,10 @@ func TestClassifyResource(t *testing.T) {
 		{"iluvatar.com/gpu", "iluvatar", "gpu"},
 		{"metax-tech.com/gpu", "metax", "gpu"},
 		{"metax-tech.com/vgpu", "metax", "vgpu"},
+		{"metax-tech.com/sgpu", "metax", "gpu"},
 		{"metax.com/gpu", "metax", "gpu"},
+		{"metax.com/vgpu", "metax", "vgpu"},
+		{"metax.com/sgpu", "metax", "gpu"},
 		{"huawei.com/Ascend910B4", "huawei", "Ascend910B4"},
 		{"cambricon.com/mlu370", "cambricon", "mlu"},
 		{"birentech.com/gpu", "biren", "gpu"},
@@ -217,6 +220,8 @@ func TestClassifyResource(t *testing.T) {
 		"enflame.com/gcu-memory",
 		"enflame.com/gcu-core",
 		"enflame.com/vgcu-percentage",
+		"metax-tech.com/gpu-mem",
+		"metax-tech.com/gpu-cores",
 	} {
 		_, _, ok = ClassifyResource(corev1.ResourceName(name))
 		assert.False(t, ok, "%s is accounting, not a physical card", name)

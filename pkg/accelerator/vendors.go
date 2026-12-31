@@ -405,6 +405,8 @@ func ClassifyResource(name corev1.ResourceName) (vendor, family string, ok bool)
 		{"metax-tech.com/vgpu", "metax", "vgpu"},
 		{"metax-tech.com/sgpu", "metax", "gpu"},
 		{"metax.com/gpu", "metax", "gpu"},
+		{"metax.com/vgpu", "metax", "vgpu"},
+		{"metax.com/sgpu", "metax", "gpu"},
 		{"huawei.com/Ascend", "huawei", ""},
 		{"cambricon.com/mlu", "cambricon", "mlu"},
 		{"birentech.com/gpu", "biren", "gpu"},
@@ -468,7 +470,8 @@ func SlicingResource(name corev1.ResourceName) bool {
 	}
 	switch rest {
 	case "gpumem", "gpucores", "gpumem-percentage", "gpucores-percentage",
-		"gcu-memory", "gcu-core", "vgcu-percentage":
+		"gcu-memory", "gcu-core", "vgcu-percentage",
+		"gpu-mem", "gpu-cores":
 		return true
 	}
 	return false

@@ -917,3 +917,49 @@ func TestNodeToInventoryEnflameLegacyOnly(t *testing.T) {
 	assert.EqualValues(t, 8, inv.Resources[0].Allocatable)
 	assert.EqualValues(t, 8, inv.GPUsFree)
 }
+
+// TestNodeToInventoryMetaxVGPU covers a MetaX node in sGPU mode: the sgpu
+// resource counts virtual devices, while the device annotation carries the
+// eight physical cards and each card's 16-slice capacity. The inventory must
+// report vGPU slicing, not 128 whole cards.
+func TestNodeToInventoryMetaxVGPU(t *testing.T) {
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "sd102", UID: "uid-metax-vgpu",
+			Labels: map[string]string{
+				"metax-tech.com/gpu.present": "true",
+				"metax-tech.com/gpu.product": "MXC500",
+			},
+			Annotations: map[string]string{
+				"metax-tech.com/node-gpu-devices": `[{"uuid":"GPU-2","bdf":"0000:aa:00.0","model":"sgpu","totalDevCount":16,"totalCompute":100,"totalVRam":65536,"healthy":true},` +
+					`{"uuid":"GPU-1","bdf":"0000:18:00.0","model":"native","totalDevCount":16,"totalCompute":100,"totalVRam":65536,"healthy":true}]`,
+			},
+		},
+		Status: corev1.NodeStatus{Allocatable: corev1.ResourceList{
+			"metax-tech.com/sgpu": resource.MustParse("32"),
+			"metax.com/gpu":       resource.MustParse("0"),
+		}},
+	}
+	inv := nodeToInventory(node, map[corev1.ResourceName]int64{
+		"metax-tech.com/sgpu": 1,
+	})
+	assert.Equal(t, "metax", inv.Vendor)
+	assert.Equal(t, []string{"MXC500"}, inv.CardTypes)
+	assert.True(t, inv.VGPUSlicing)
+	assert.EqualValues(t, 2, inv.PhysicalCards)
+	assert.EqualValues(t, 32, inv.VGPUSlotsTotal)
+	assert.EqualValues(t, 1, inv.VGPUSlotsAllocated)
+	assert.EqualValues(t, 1, inv.GPUsAllocated)
+	assert.EqualValues(t, 31, inv.GPUsFree)
+	require.Len(t, inv.Resources, 1)
+	assert.EqualValues(t, 32, inv.Resources[0].Allocatable)
+	assert.EqualValues(t, 1, inv.Resources[0].Allocated)
+	require.Len(t, inv.GPUs, 2)
+	for _, gpu := range inv.GPUs {
+		assert.Equal(t, "MXC500", gpu.Model)
+		assert.EqualValues(t, 65536, gpu.MemoryMib)
+		assert.EqualValues(t, 16, gpu.SlotsTotal)
+		assert.Equal(t, "sgpu", gpu.Mode)
+		assert.True(t, gpu.Healthy)
+	}
+}

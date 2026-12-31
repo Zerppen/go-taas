@@ -216,6 +216,14 @@ label is removed is stale and ignored. An Enflame GCushare node uses
 `enflame.com/gcu-shared-capacity` (legacy shared mode) as its physical-card
 truth, with the slice capacity summed from each card's `capacity`.
 
+**MetaX vGPU card truth.** A positive `metax-tech.com/sgpu` or
+`metax-tech.com/vgpu` means the node is in vGPU mode; that resource counts
+virtual devices. The `metax-tech.com/node-gpu-devices` annotation lists the
+physical cards with each card's `totalDevCount`, memory and health, so the
+inventory reports physical cards (for example 8) and total slices
+(16 per card, 128 total) instead of treating 128 virtual devices as 128
+cards.
+
 **Enflame whole-card aliases.** A whole-card S60 node may expose both
 `enflame.com/gcu` and the legacy `enflame-tech.com/gcu`; they describe the
 same physical cards, so the inventory counts the canonical resource once

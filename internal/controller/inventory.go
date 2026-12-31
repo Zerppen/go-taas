@@ -318,16 +318,29 @@ func nodeToInventory(n *corev1.Node, allocated map[corev1.ResourceName]int64) in
 	seenCardType := map[string]bool{}
 	resources := []inventoryResource{}
 	var gpusAllocated, gpusFree int64
-	// Enflame GCushare exposes DRS/shared slicing resources alongside a
-	// whole-card resource. Its capacity annotations are the physical-card
-	// truth (the GCU equivalent of HAMi's register annotation), so the
-	// projection is built from them instead of treating the slice resource
-	// count as physical cards.
+	// Enflame GCushare and MetaX sGPU expose slicing resources alongside a
+	// whole-card resource. Their capacity/device annotations are the
+	// physical-card truth (the equivalent of HAMi's register annotation), so
+	// the projection is built from them instead of treating the slice
+	// resource count as physical cards.
 	var enflameSplit *enflameSplitProjection
 	if vendor == "enflame" {
 		enflameSplit = enflameSplitProjectionFromNode(n, labels, allocated)
 	}
-	if enflameSplit != nil {
+	var metaxSplit *metaxSplitProjection
+	if vendor == "metax" {
+		metaxSplit = metaxSplitProjectionFromNode(n, labels, allocated)
+	}
+	if metaxSplit != nil {
+		cardTypes = append(cardTypes, metaxSplit.cardType)
+		resources = append(resources, inventoryResource{
+			CardType:    metaxSplit.cardType,
+			Allocatable: metaxSplit.slotsTotal,
+			Allocated:   metaxSplit.slotsAllocated,
+		})
+		gpusAllocated = metaxSplit.slotsAllocated
+		gpusFree = metaxSplit.slotsTotal - metaxSplit.slotsAllocated
+	} else if enflameSplit != nil {
 		cardTypes = append(cardTypes, enflameSplit.cardType)
 		resources = append(resources, inventoryResource{
 			CardType:    enflameSplit.cardType,
@@ -400,6 +413,8 @@ func nodeToInventory(n *corev1.Node, allocated map[corev1.ResourceName]int64) in
 
 	var cards []inventoryGPU
 	switch {
+	case metaxSplit != nil:
+		cards = metaxSplit.cards
 	case enflameSplit != nil:
 		cards = enflameSplit.cards
 	case accelerator.HAMIOptIn(labels):
@@ -426,10 +441,15 @@ func nodeToInventory(n *corev1.Node, allocated map[corev1.ResourceName]int64) in
 		Resources:         resources,
 	}
 	// A vGPU-slicing node's resource count is slots, not cards. HAMi's
-	// register annotation and Enflame's GCushare capacity annotations are
-	// the physical-card truth; the scheduler's slot usage is the
-	// accelerator requests on the node.
-	if enflameSplit != nil {
+	// register annotation and the vendor capacity/device annotations are the
+	// physical-card truth; the scheduler's slot usage is the accelerator
+	// requests on the node.
+	if metaxSplit != nil {
+		node.VGPUSlicing = true
+		node.PhysicalCards = int64(len(cards))
+		node.VGPUSlotsTotal = metaxSplit.slotsTotal
+		node.VGPUSlotsAllocated = metaxSplit.slotsAllocated
+	} else if enflameSplit != nil {
 		node.VGPUSlicing = true
 		node.PhysicalCards = int64(len(cards))
 		node.VGPUSlotsTotal = enflameSplit.slotsTotal
@@ -607,6 +627,130 @@ func fallbackEnflameDevices(resourceAllocatable, cardCount int64) []enflameGPUDe
 		out = append(out, enflameGPUDevice{index: i, capacity: perCard})
 	}
 	return out
+}
+
+// metaxSplitProjection is the MetaX sGPU/vGPU projection. The device-plugin
+// annotation lists the physical cards and how many virtual devices each can
+// host; the metax-tech.com/sgpu resource counts those virtual devices.
+type metaxSplitProjection struct {
+	cardType       string
+	cards          []inventoryGPU
+	slotsTotal     int64
+	slotsAllocated int64
+}
+
+// metaxSplitProjectionFromNode returns the projection for a MetaX node in
+// vGPU mode. A node in whole-card mode advertises metax.com/gpu instead and
+// keeps the generic card projection.
+func metaxSplitProjectionFromNode(n *corev1.Node, labels map[string]string, allocated map[corev1.ResourceName]int64) *metaxSplitProjection {
+	resourceName, mode, slotsAllocatable := metaxVGPUResource(n.Status.Allocatable)
+	if resourceName == "" {
+		return nil
+	}
+	cardType := accelerator.CardModelFromLabels("metax", labels)
+	if cardType == "" {
+		cardType = "gpu"
+	}
+
+	devices := parseMetaxGPUDevices(n.Annotations["metax-tech.com/node-gpu-devices"])
+	out := &metaxSplitProjection{cardType: cardType}
+	for i, d := range devices {
+		healthy := true
+		if d.Healthy != nil {
+			healthy = *d.Healthy
+		}
+		out.slotsTotal += d.TotalDevCount
+		out.cards = append(out.cards, inventoryGPU{
+			Index:      int64(i),
+			Model:      cardType,
+			Free:       healthy,
+			Healthy:    healthy,
+			MemoryMib:  d.TotalVRam,
+			SlotsTotal: d.TotalDevCount,
+			Mode:       mode,
+			Note:       fmt.Sprintf("%d MiB, %d %s slices", d.TotalVRam, d.TotalDevCount, mode),
+		})
+	}
+	// Older or partially labelled nodes may omit the per-device annotation.
+	// Use the operator's card-count label to spread the sgpu capacity across
+	// the physical cards; if even that is missing, still report the node as
+	// slicing with the resource total and no per-card rows.
+	if len(out.cards) == 0 {
+		if count := accelerator.CardCountFromLabels("metax", labels); count > 0 && slotsAllocatable > 0 {
+			perCard := slotsAllocatable / count
+			if perCard > 0 {
+				for i := int64(0); i < count; i++ {
+					out.slotsTotal += perCard
+					out.cards = append(out.cards, inventoryGPU{
+						Index:      i,
+						Model:      cardType,
+						Free:       true,
+						Healthy:    true,
+						SlotsTotal: perCard,
+						Mode:       mode,
+						Note:       fmt.Sprintf("%d %s slices", perCard, mode),
+					})
+				}
+			}
+		}
+	}
+	if out.slotsTotal == 0 {
+		out.slotsTotal = slotsAllocatable
+	}
+	out.slotsAllocated = allocated[resourceName]
+	if out.slotsAllocated < 0 {
+		out.slotsAllocated = 0
+	}
+	if out.slotsAllocated > out.slotsTotal {
+		out.slotsAllocated = out.slotsTotal
+	}
+	return out
+}
+
+// metaxVGPUResource finds the MetaX virtual-device resource on a node and
+// returns it with the mode name and allocatable count.
+func metaxVGPUResource(allocatable corev1.ResourceList) (corev1.ResourceName, string, int64) {
+	for _, candidate := range []struct {
+		name corev1.ResourceName
+		mode string
+	}{
+		{name: "metax-tech.com/sgpu", mode: "sgpu"},
+		{name: "metax.com/sgpu", mode: "sgpu"},
+		{name: "metax-tech.com/vgpu", mode: "vgpu"},
+		{name: "metax.com/vgpu", mode: "vgpu"},
+	} {
+		if qty, ok := allocatable[candidate.name]; ok && qty.Value() > 0 {
+			return candidate.name, candidate.mode, qty.Value()
+		}
+	}
+	return "", "", 0
+}
+
+type metaxGPUDevice struct {
+	BDF           string `json:"bdf"`
+	TotalDevCount int64  `json:"totalDevCount"`
+	TotalVRam     int64  `json:"totalVRam"`
+	Healthy       *bool  `json:"healthy"`
+}
+
+// parseMetaxGPUDevices parses metax-tech.com/node-gpu-devices. The
+// annotation is the device plugin's per-card truth; its list order is the
+// physical card order used by the sGPU scheduler.
+func parseMetaxGPUDevices(raw string) []metaxGPUDevice {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var devices []metaxGPUDevice
+	if err := json.Unmarshal([]byte(raw), &devices); err != nil {
+		return nil
+	}
+	sort.SliceStable(devices, func(i, j int) bool {
+		if devices[i].BDF == "" || devices[j].BDF == "" {
+			return false
+		}
+		return devices[i].BDF < devices[j].BDF
+	})
+	return devices
 }
 
 func anyInt64(value any) (int64, bool) {

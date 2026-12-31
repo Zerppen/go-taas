@@ -110,7 +110,7 @@ go-taas 在**异构加速器**上提供推理服务 —— NVIDIA GPU、Iluvatar
 
 ### FR6 — vGPU 切分投影
 
-- **FR6.1** 只有当前被 HAMi 接管的节点才标记为 `vgpu_slicing`：节点必须带 HAMi 的 opt-in 标签 `gpu=on`，并以设备插件注册注解作为物理卡事实。标签移除后遗留的旧注册注解不再生效，节点回到整卡投影。燧原 GCushare 节点的物理卡事实取自 `enflame.com/gcu-drs-capacity`（DRS）或 `enflame.com/gcu-shared-capacity`（旧共享模式），并同样标记为 `vgpu_slicing`。其 `card_types` 去重（每种卡型一条），逐卡 `gpus` 行携带卡型号、显存、切片容量、切分模式与健康状态。
+- **FR6.1** 只有当前被 HAMi 接管的节点才标记为 `vgpu_slicing`：节点必须带 HAMi 的 opt-in 标签 `gpu=on`，并以设备插件注册注解作为物理卡事实。标签移除后遗留的旧注册注解不再生效，节点回到整卡投影。燧原 GCushare 节点的物理卡事实取自 `enflame.com/gcu-drs-capacity`（DRS）或 `enflame.com/gcu-shared-capacity`（旧共享模式）；沐曦 vGPU 节点的物理卡事实取自 `metax-tech.com/node-gpu-devices`。两类节点同样标记为 `vgpu_slicing`。其 `card_types` 去重（每种卡型一条），逐卡 `gpus` 行携带卡型号、显存、切片容量、切分模式与健康状态。
 - **FR6.2** 不推导卡级分配：HAMi 与 GCushare 发布的是物理卡与节点级切片使用量，不告诉平台切片落在哪张卡。节点报告 `vgpu_slots_total`（注册/容量注解的切片数之和）与 `vgpu_slots_allocated`（节点的 vGPU 请求数，且不超过总数）。燧原节点按 `enflame.com/drs-gcu`（或仅共享模式下的 `enflame.com/shared-gcu`）计算已用切片。
 - **FR6.3** 卡健康不等于分配：健康卡为 `free`；仅当设备插件的卡数就是可调度单位（整卡资源）时才报告 `allocated`。
 
