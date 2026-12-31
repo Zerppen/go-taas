@@ -20,6 +20,10 @@ func (l *testRuntimeLifecycle) Teardown(_ context.Context, evt changeEvent) erro
 	return nil
 }
 
+func (l *testRuntimeLifecycle) EnginePodSelector(_ changeEvent) string { return "test-selector" }
+func (l *testRuntimeLifecycle) AwaitEngineReady(_ context.Context, _ changeEvent) error { return nil }
+func (l *testRuntimeLifecycle) EndpointForEvent(_ changeEvent) string { return "http://test/v1" }
+
 func TestRuntimeRegistryDispatchesExactEngineTopology(t *testing.T) {
 	fallback := &testRuntimeLifecycle{}
 	native := &testRuntimeLifecycle{}

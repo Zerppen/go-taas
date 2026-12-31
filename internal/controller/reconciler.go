@@ -2392,6 +2392,18 @@ func (r *k8sReconciler) cardTypeLabelKeyFor(ctx context.Context, cardType string
 // The in-cluster address has to name the workload Service and the port the
 // engine listens on.
 func (r *k8sReconciler) endpointForEvent(evt changeEvent) string {
+	if r.runtimeRegistry == nil {
+		return r.endpointForEventLegacy(evt)
+	}
+	endpoint, err := r.runtimeRegistry.EndpointForEvent(evt)
+	if err != nil {
+		logger.S().Warnw("controller: runtime endpoint lookup failed; using legacy endpoint", "service_id", evt.ServiceID, "err", err)
+		return r.endpointForEventLegacy(evt)
+	}
+	return endpoint
+}
+
+func (r *k8sReconciler) endpointForEventLegacy(evt changeEvent) string {
 	if r.endpointBaseURL != "" {
 		return strings.TrimSuffix(r.endpointBaseURL, "/") + "/" + evt.Name + "/v1"
 	}

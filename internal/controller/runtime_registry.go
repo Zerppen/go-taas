@@ -13,6 +13,9 @@ import (
 type runtimeLifecycle interface {
 	Apply(ctx context.Context, evt changeEvent) error
 	Teardown(ctx context.Context, evt changeEvent) error
+	EnginePodSelector(evt changeEvent) string
+	AwaitEngineReady(ctx context.Context, evt changeEvent) error
+	EndpointForEvent(evt changeEvent) string
 }
 
 type runtimeKey struct {
@@ -78,6 +81,30 @@ func (r *RuntimeRegistry) Teardown(ctx context.Context, evt changeEvent) error {
 	return adapter.Teardown(ctx, evt)
 }
 
+func (r *RuntimeRegistry) EnginePodSelector(evt changeEvent) (string, error) {
+	adapter, err := r.resolve(evt)
+	if err != nil {
+		return "", err
+	}
+	return adapter.EnginePodSelector(evt), nil
+}
+
+func (r *RuntimeRegistry) AwaitEngineReady(ctx context.Context, evt changeEvent) error {
+	adapter, err := r.resolve(evt)
+	if err != nil {
+		return err
+	}
+	return adapter.AwaitEngineReady(ctx, evt)
+}
+
+func (r *RuntimeRegistry) EndpointForEvent(evt changeEvent) (string, error) {
+	adapter, err := r.resolve(evt)
+	if err != nil {
+		return "", err
+	}
+	return adapter.EndpointForEvent(evt), nil
+}
+
 func (r *RuntimeRegistry) resolve(evt changeEvent) (runtimeLifecycle, error) {
 	if r == nil {
 		return nil, fmt.Errorf("controller: runtime registry is nil")
@@ -120,4 +147,16 @@ func (a *legacyRuntimeLifecycle) Apply(ctx context.Context, evt changeEvent) err
 
 func (a *legacyRuntimeLifecycle) Teardown(ctx context.Context, evt changeEvent) error {
 	return a.reconciler.teardownLegacy(ctx, evt)
+}
+
+func (a *legacyRuntimeLifecycle) EnginePodSelector(evt changeEvent) string {
+	return a.reconciler.enginePodSelectorLegacy(evt)
+}
+
+func (a *legacyRuntimeLifecycle) AwaitEngineReady(ctx context.Context, evt changeEvent) error {
+	return a.reconciler.awaitEngineReadyLegacy(ctx, evt)
+}
+
+func (a *legacyRuntimeLifecycle) EndpointForEvent(evt changeEvent) string {
+	return a.reconciler.endpointForEventLegacy(evt)
 }
