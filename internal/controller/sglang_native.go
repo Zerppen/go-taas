@@ -481,24 +481,7 @@ func (r *k8sReconciler) applySGLangRole(ctx context.Context, evt changeEvent, ro
 		template.Annotations = map[string]string{}
 	}
 	template.Annotations[sglangPodTemplateHashAnnotation] = templateHash
-	set := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{Name: setName, Namespace: r.namespace, Labels: cloneStringMap(labels)},
-		Spec: appsv1.StatefulSetSpec{
-			ServiceName:         headlessName,
-			Replicas:            ptr(role.Replicas * role.PodGroupSize),
-			PodManagementPolicy: appsv1.ParallelPodManagement,
-			UpdateStrategy:      appsv1.StatefulSetUpdateStrategy{Type: appsv1.OnDeleteStatefulSetStrategyType},
-			Selector:            &metav1.LabelSelector{MatchLabels: cloneStringMap(labels)},
-			Template:            template,
-		},
-	}
-	if err := r.createOrUpdateStatefulSet(ctx, set); err != nil {
-		return fmt.Errorf("controller: apply SGLang %s StatefulSet: %w", role.Name, err)
-	}
-	if err := r.restartStaleSGLangGroups(ctx, evt, role, setName, labels, templateHash); err != nil {
-		return err
-	}
-	// The headless service exists only for stable per-rank DNS. Its labels
+// The headless service exists only for stable per-rank DNS. Its labels
 	// intentionally omit role=prefill/decode so sgl-router does not register
 	// every rank as an independent engine.
 	headless := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: headlessName, Namespace: r.namespace, Labels: map[string]string{"app.kubernetes.io/managed-by": "taas-controller", labelServiceID: evt.ServiceID, "app": evt.Name, "go-taas.com/component": "headless"}}, Spec: corev1.ServiceSpec{ClusterIP: corev1.ClusterIPNone, PublishNotReadyAddresses: true, Selector: map[string]string{"app": evt.Name, labelServiceID: evt.ServiceID, "go-taas.com/component": sglangEngineComponent, "go-taas.com/role": role.Name}, Ports: []corev1.ServicePort{{Name: "http", Port: enginePort, TargetPort: intstr.FromInt32(enginePort)}}}}
@@ -518,7 +501,24 @@ func (r *k8sReconciler) applySGLangRole(ctx context.Context, evt changeEvent, ro
 			return fmt.Errorf("controller: apply SGLang %s leader Service: %w", role.Name, err)
 		}
 	}
-	wanted := map[string]bool{}
+	set := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: setName, Namespace: r.namespace, Labels: cloneStringMap(labels)},
+		Spec: appsv1.StatefulSetSpec{
+			ServiceName:         headlessName,
+			Replicas:            ptr(role.Replicas * role.PodGroupSize),
+			PodManagementPolicy: appsv1.ParallelPodManagement,
+			UpdateStrategy:      appsv1.StatefulSetUpdateStrategy{Type: appsv1.OnDeleteStatefulSetStrategyType},
+			Selector:            &metav1.LabelSelector{MatchLabels: cloneStringMap(labels)},
+			Template:            template,
+		},
+	}
+	if err := r.createOrUpdateStatefulSet(ctx, set); err != nil {
+		return fmt.Errorf("controller: apply SGLang %s StatefulSet: %w", role.Name, err)
+	}
+	if err := r.restartStaleSGLangGroups(ctx, evt, role, setName, labels, templateHash); err != nil {
+		return err
+	}
+		wanted := map[string]bool{}
 	for replica := int32(0); replica < role.Replicas; replica++ {
 		wanted[sglangLeaderServiceName(evt, role.Name, replica)] = true
 	}

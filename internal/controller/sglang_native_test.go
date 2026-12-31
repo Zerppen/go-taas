@@ -12,6 +12,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	k8sruntime "k8s.io/apimachinery/pkg/runtime"
+	k8sfake "k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 )
 
 func sglangPDEvent() changeEvent {
@@ -377,4 +380,25 @@ func TestSGLangRoleStatusReportsGroupsAndPhysicalPods(t *testing.T) {
 	assert.Equal(t, int32(2), decode.ReadyGroups)
 	assert.Equal(t, int32(6), decode.DesiredPods)
 	assert.Equal(t, int32(4), decode.ReadyPods)
+}
+
+func TestSGLangHeadlessServiceExistsBeforeStatefulSetCreation(t *testing.T) {
+	evt := sglangPDEvent()
+	r := testReconciler()
+	client := r.clientset.(*k8sfake.Clientset)
+	headlessCreatedBeforeStatefulSet := false
+
+	client.PrependReactor("create", "statefulsets", func(action ktesting.Action) (bool, k8sruntime.Object, error) {
+		_, err := client.CoreV1().Services(reconcileNamespace).Get(
+			context.Background(),
+			sglangHeadlessServiceName(evt, serveRolePrefill),
+			metav1.GetOptions{},
+		)
+		headlessCreatedBeforeStatefulSet = err == nil
+		return false, nil, nil
+	})
+
+	require.NoError(t, r.applySGLangPD(context.Background(), evt))
+	assert.True(t, headlessCreatedBeforeStatefulSet,
+		"the StatefulSet serviceName must exist before the StatefulSet can create pods")
 }
