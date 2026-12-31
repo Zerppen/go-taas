@@ -77,6 +77,10 @@ func TestRuntimeRegistryRejectsUnconstrainedOrNilRegistration(t *testing.T) {
 
 func TestReconcilerRegistersNativeSGLangAndKeepsVLLMFallback(t *testing.T) {
 	r := testReconciler()
+	r.runtimeRegistry = NewRuntimeRegistry(&legacyRuntimeLifecycle{reconciler: r})
+	if err := r.runtimeRegistry.Register("sglang", topologyPD, &sglangNativeRuntime{reconciler: r}); err != nil {
+		t.Fatalf("register SGLang runtime: %v", err)
+	}
 
 	sglang := sglangPDEvent()
 	adapter, err := r.runtimeRegistry.resolve(sglang)
