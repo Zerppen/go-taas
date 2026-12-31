@@ -68,7 +68,7 @@ vGPU 成员缓存。
 | --- | --- | --- |
 | D1 | 快照新增 `node_labels`，携带**全部**节点标签；原 `labels` 保留加速卡相关子集供节点详情页展示。成员匹配使用 `node_labels`，旧 Controller 快照缺少该字段时回退到 `labels`。 | 修复缺陷 1，同时不把详情页变成标签墙；混合版本滚动期间：旧 Controller → 新服务端仍匹配旧子集，新 Controller → 新服务端匹配全部。节点标签不是密钥，快照是集群内 MQ subject。 |
 | D2 | `ClassifyResource` 只匹配**已知加速卡资源名**；切片计量资源（`nvidia.com/gpumem`、`nvidia.com/gpucores`、其 `-percentage` 形式及厂商等价资源）由 `SlicingResource` 识别，永不当作卡。 | 修复缺陷 4 的算术：一张卡不可能是 49128 MiB。设备插件的卡数是唯一的卡资源。 |
-| D3 | 快照按节点携带 vGPU 投影：`vgpu_slicing`、`physical_cards`、`vgpu_slots_total`、`vgpu_slots_allocated`，以及由 HAMi 注册注解解析的每卡 `memory_mib` / `slots_total` / `mode`。`gpus_allocated`/`gpus_free` 仍是**可调度单位**：整卡节点为卡，vGPU 节点为切片。 | 用集群已有事实修复缺陷 4 的单位混乱，并给 UI 明确的模式，让它标注列而不是猜测。 |
+| D3 | 快照按节点携带 vGPU 投影：`vgpu_slicing`、`physical_cards`、`vgpu_slots_total`、`vgpu_slots_allocated`，以及由 HAMi 注册注解解析的每卡 `memory_mib` / `slots_total` / `mode`。HAMi 节点只有带 opt-in 标签 `gpu=on` 时才切分；标签移除后遗留的注册注解会被忽略。燧原 GCushare 节点改用 `gcu-drs-capacity` / `gcu-shared-capacity` 作为同样的卡事实。`gpus_allocated`/`gpus_free` 仍是**可调度单位**：整卡节点为卡，vGPU 节点为切片。 | 用集群已有事实修复缺陷 4 的单位混乱，并给 UI 明确的模式，让它标注列而不是猜测；同时避免已退出 HAMi 的节点因陈旧注解继续显示切片。 |
 | D4 | `CardTypeSummary` 按 `(vendor, card_type, vgpu_slicing)` 分组，统计**去重节点**，并以该行的可调度单位（卡或切片）给出 `total/allocated/free`，另带 `physical_cards`、`slots_total`、`slots_allocated`、`slots_free`。 | 修复缺陷 4 的节点数（一个节点计一）并让页面直接渲染两条概览，无需前端二次聚合。 |
 | D5 | 加速卡页面渲染两条容量概览 —— **整卡**与 **vGPU 切分**；节点表新增模式列与单位感知容量；节点详情页展示每卡显存/切片数与节点切片使用量。 | 一次修复缺陷 3 与 4：运维能看出数字单位，也能看出哪些行是共享容量。 |
 | D6 | 资源池表格上方与创建对话框展示三张策略说明卡（binpack / spread / mutex），复用存储后端页面的 `guide-grid` 组件；策略枚举本地化。 | 用现有模式修复缺陷 2（不引入新 UI 依赖），并让封闭枚举对运维可见。 |
@@ -162,7 +162,7 @@ vGPU 切分容量                                         （存在时才显示�
 | AC1 | 选择器为任意节点标签（如 `gpu=on`）的资源池在下一次 inventory 快照后报告携带该标签的节点数；匹配不到的节点选择器报告 0。 | Controller 单测 + vGPU FVT |
 | AC2 | 快照在 `node_labels` 中携带全部节点标签，节点详情接口的 `labels` 仍是加速卡相关子集。 | Controller 单测 |
 | AC3 | HAMi 切片资源（`nvidia.com/gpumem`、`nvidia.com/gpucores`、`*-percentage`）不被识别为加速卡，永不出现在卡型与卡型总计中。 | 单测（`pkg/accelerator`） |
-| AC4 | 携带 HAMi 注册注解、两张 4090 卡的节点：`card_types` 每种卡型只出现一次，`physical_cards = 2`，`vgpu_slots_total = 20`，`vgpu_slots_allocated` 等于 `nvidia.com/gpu` 请求之和，`vgpu_slicing = true`。 | Controller 单测 |
+| AC4 | 带 HAMi opt-in 标签 `gpu=on`、携带注册注解的两张 4090 卡节点：`card_types` 每种卡型只出现一次，`physical_cards = 2`，`vgpu_slots_total = 20`，`vgpu_slots_allocated` 等于 `nvidia.com/gpu` 请求之和，`vgpu_slicing = true`；移除 `gpu=on` 后同一节点 `vgpu_slicing = false`。 | Controller 单测 |
 | AC5 | 该节点的卡型汇总为单条 vGPU 行：`node_count = 1`、`total = 20`、`allocated = 2`、`free = 18`、`physical_cards = 2`、`slots_total = 20`、`slots_allocated = 2`。 | 加速卡单测 + FVT |
 | AC6 | 整卡节点保持 `vgpu_slicing = false`，卡数不受影响；其汇总行归入整卡组，节点数仍是去重节点数。 | 加速卡单测 + FVT |
 | AC7 | vGPU 资源池页面渲染三张策略说明卡（binpack、spread、mutex），标题与正文本地化；过滤、表格、创建对话框中的策略枚举本地化。 | 控制台构建 + Nightwatch E2E |

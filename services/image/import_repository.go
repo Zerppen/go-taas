@@ -110,18 +110,40 @@ func (r *ImportTaskRepository) HasActiveByDestination(ctx context.Context, destR
 	return count > 0, nil
 }
 
+// UpdateProgress records a copy progress sample. Only a running task is
+// updated, so a late sample from a cancelled/finished worker cannot revive a
+// terminal row.
+func (r *ImportTaskRepository) UpdateProgress(ctx context.Context, taskID string, bytesDone, totalBytes int64) error {
+	if bytesDone < 0 {
+		bytesDone = 0
+	}
+	if totalBytes < 0 {
+		totalBytes = 0
+	}
+	if totalBytes > 0 && bytesDone > totalBytes {
+		bytesDone = totalBytes
+	}
+	return r.DB(ctx).Model(&ImportTask{}).
+		Where("id = ? AND state = ?", taskID, ImportStateRunning).
+		Updates(map[string]any{
+			"bytes_done":  bytesDone,
+			"total_bytes": totalBytes,
+			"updated_at":  time.Now().UTC(),
+		}).Error
+}
+
 // ApplySuccess records a successful import: the destination reference
 // and the registered image id, with a terminal succeeded state.
 func (r *ImportTaskRepository) ApplySuccess(ctx context.Context, taskID, destRef, imageID string) error {
 	return r.DB(ctx).Model(&ImportTask{}).
 		Where("id = ?", taskID).
 		Updates(map[string]any{
-			"state":                ImportStateSucceeded,
+			"state":                 ImportStateSucceeded,
 			"destination_reference": destRef,
-			"image_id":             imageID,
-			"source_password":      "",
-			"failure_reason":       "",
-			"updated_at":           time.Now().UTC(),
+			"image_id":              imageID,
+			"source_password":       "",
+			"failure_reason":        "",
+			"updated_at":            time.Now().UTC(),
 		}).Error
 }
 

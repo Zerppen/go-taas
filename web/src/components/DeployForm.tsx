@@ -461,6 +461,10 @@ export default function DeployForm({
       setError(t('deploy.errorImage'));
       return;
     }
+    if (accelerator === 'enflame' && !sharedGpu) {
+      setError(t('deploy.errorEnflameRequiresShared'));
+      return;
+    }
     // More than one pod's worth of devices (8) does not fit on a machine.
     if (topology === 'single' && worldSize > MAX_GPUS_PER_POD) {
       setError(t('deploy.errorSingleDevices', { devices: worldSize, max: MAX_GPUS_PER_POD }));
@@ -586,6 +590,7 @@ export default function DeployForm({
   const missingRequired = [
     !selectedModelId && t('deploy.modelAny'),
     !imageId && t('deploy.image'),
+    accelerator === 'enflame' && !sharedGpu && t('deploy.sharedGpuSlice'),
     !name.trim() && t('deploy.serviceName'),
   ].filter((entry): entry is string => Boolean(entry));
 
@@ -741,6 +746,11 @@ export default function DeployForm({
             }}
           />
           <div className="field-hint">{t('deploy.sharedGpuToggleHint')}</div>
+          {accelerator === 'enflame' && !sharedGpu && (
+            <div className="field-error" data-testid="deploy-enflame-requires-shared">
+              {t('deploy.errorEnflameRequiresShared')}
+            </div>
+          )}
           {pools.length === 0 && (
             <div className="muted" data-testid="deploy-pool-empty">
               {t('deploy.noPools')}

@@ -346,9 +346,16 @@ Pod 处于 `Running` 并不代表服务可用：引擎进程先起来，之后�
 无需改控制台。`cpu` 始终可选：纯 CPU 镜像（嵌入服务、小型分类器、分词器 sidecar）
 可运行在任意节点，此时控制器不再申请任何加速卡资源。
 
+燧原 S60 是 GCushare 切分卡，只能以共享 GPU（vGPU 切片）模式部署：部署表单要求
+开启共享 GPU 并选择资源池与切片模板，直接以整卡模式请求会被服务端以 10325 拒绝。
+
 ### 镜像导入
 
 Helm chart 暴露 `harbor`（hostname、project、凭据或已有的 Secret），控制台提供
 「导入镜像」：从外部仓库拉取、推入本地 Harbor 项目、注册本地引用。只保留镜像名的
 最后一段，因此 `docker.io/library/a/b/hello:1.0.0` 会变成
 `<harbor>/<project>/hello:1.0.0`。`hostname` 为空时导入功能关闭。
+
+导入是异步任务：控制台轮询 `ListImportTasks` / `GetImportTask`。任务记录源镜像各
+压缩层字节之和作为总数，并通过伪终端读取 `skopeo copy` 的分层进度；一个传输中的
+任务显示已复制字节 / 总字节与确定进度条，只有总数尚未解析时才显示不确定进度条。

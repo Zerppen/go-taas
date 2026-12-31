@@ -37,6 +37,7 @@ func seedImageRegistry(t *testing.T) {
 	repo := image.NewRepository(db)
 	for _, s := range []*image.Summary{
 		{ImageID: "img-vllm-nvidia", Name: "ghcr.io/go-taas/vllm", Tag: "v0.6.3", Accelerator: "nvidia", Engine: "vllm"},
+		{ImageID: "img-vllm-enflame", Name: "hub.sudoinfotech.com/taas/topsrider", Tag: "v1.0", Accelerator: "enflame", Engine: "vllm"},
 		{ImageID: "img-vllm-iluvatar", Name: "ghcr.io/go-taas/vllm-iluvatar", Tag: "v0.6.3", Accelerator: "iluvatar", Engine: "vllm"},
 		{ImageID: "img-1", Name: "ghcr.io/go-taas/vllm-test", Tag: "v0.6.3", Accelerator: "nvidia", Engine: "vllm"},
 	} {

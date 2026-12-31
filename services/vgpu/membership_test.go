@@ -22,7 +22,10 @@ func TestMembershipConsumerHandle(t *testing.T) {
 		Nodes: []acceleratorNode{
 			{
 				NodeID: "n1", Name: "node-a",
-				Labels: map[string]string{"go-taas.com/vgpu-pool": "pool-a"},
+				Vendor:            "enflame",
+				DevicePluginState: "healthy",
+				Readiness:         "ready",
+				Labels:            map[string]string{"go-taas.com/vgpu-pool": "pool-a"},
 				GPUs: []acceleratorGPU{{
 					Index: 0, Model: "A800",
 					Slices: []sliceAllocation{{TemplateName: "small", ServiceID: "s1", MemoryGiB: 8, ComputePct: 25}},
@@ -35,6 +38,10 @@ func TestMembershipConsumerHandle(t *testing.T) {
 	require.NoError(t, consumer.handle(context.Background(), mq.Message{Subject: "accelerator.inventory", Body: body}))
 
 	assert.Equal(t, int64(1), proj.NodeCount("pool-a", "go-taas.com/vgpu-pool", "pool-a"))
+	nodes := proj.Nodes("pool-a", "go-taas.com/vgpu-pool", "pool-a")
+	require.Len(t, nodes, 1)
+	assert.Equal(t, "healthy", nodes[0].Health,
+		"the pool detail must show the same composite health as the accelerator page")
 
 	// A malformed snapshot is skipped without error.
 	require.NoError(t, consumer.handle(context.Background(), mq.Message{Subject: "accelerator.inventory", Body: []byte("{bad")}))

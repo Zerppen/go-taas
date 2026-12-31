@@ -110,8 +110,8 @@ Pitfalls to avoid: exposing raw `kubectl`/`nvidia-smi` output as the product sur
 
 ### FR6 — vGPU slicing projection
 
-- **FR6.1** A node whose HAMi device plugin registers physical cards is flagged `vgpu_slicing`; its `card_types` is deduplicated (one entry per card type) and its per-card `gpus` rows carry the card model, memory, slot capacity, slicing mode and health.
-- **FR6.2** Card-level allocation is not derived: HAMi publishes cards and node-level slot usage, not which card a slice landed on. The node reports `vgpu_slots_total` (sum of the registered slot counts) and `vgpu_slots_allocated` (the node's vGPU requests), capped at the total.
+- **FR6.1** Only a node currently managed by HAMi is flagged `vgpu_slicing`: it must carry HAMi's opt-in label `gpu=on`, and the device-plugin register annotation is the physical-card truth. A register annotation left behind after that label is removed is stale and does not keep the node in the slicing projection. An Enflame GCushare node's card truth comes from `enflame.com/gcu-drs-capacity` (DRS) or `enflame.com/gcu-shared-capacity` (legacy shared mode); a MetaX vGPU node's card truth comes from `metax-tech.com/node-gpu-devices`. Both are flagged `vgpu_slicing` too. `card_types` is deduplicated (one entry per card type) and the per-card `gpus` rows carry the card model, memory, slot capacity, slicing mode and health.
+- **FR6.2** Card-level allocation is not derived: HAMi and GCushare publish cards and node-level slot usage, not which card a slice landed on. The node reports `vgpu_slots_total` (sum of the registered/capacity slot counts) and `vgpu_slots_allocated` (the node's vGPU requests), capped at the total. An Enflame node counts requests against `enflame.com/drs-gcu` (or `enflame.com/shared-gcu` when only the shared mode is present).
 - **FR6.3** Card health is not allocation: a healthy card is `free`; `allocated` is reported only for whole-card resources where the device plugin's card count is the schedulable unit.
 
 ## 5. UI Design
@@ -122,7 +122,7 @@ Pitfalls to avoid: exposing raw `kubectl`/`nvidia-smi` output as the product sur
 
 **Surface**: admin — route `/admin/accelerators`, API `/api/v1/admin/accelerators/*`.
 
-**Layout**: rendered inside `AdminShell` (feature #17). A page header ("Accelerators", subtitle "GPU fleet capacity and health across NVIDIA, Iluvatar CoreX, and MetaX") with a **Refresh** action (secondary) and a **Last updated** timestamp. Below the header, two stacked regions:
+**Layout**: rendered inside `AdminShell` (feature #17). A page header ("Accelerators", subtitle "Capacity and health across the heterogeneous accelerator fleet") with a **Refresh** action (secondary) and a **Last updated** timestamp. Below the header, two stacked regions:
 
 1. **Capacity strips** — two summaries with explicit units. **Whole-card capacity** (one card per schedulable unit) renders a card per `(vendor, card_type, whole card)` with vendor badge, card type, `Allocated / Total` cards, a utilization bar and a "No free capacity" flag. **vGPU slicing capacity** renders a card per `(vendor, card_type, slicing)` with the distinct node count, physical cards, `Allocated / Total` slices and a "shared, best-effort isolation" note; the whole strip is hidden when the fleet has no slicing node. A "0 nodes" vendor banner sits above the strips when a supported vendor has no nodes.
 2. **Node table** — the per-node table (FR2.1) with its mode column, vendor and health filters, node-name search, and pagination. Each row's **Node** cell links to the detail view.

@@ -20,6 +20,7 @@ import { useOrg } from '../org';
 import { useI18n } from '../i18n';
 import { ErrorBanner, Pagination, StatusError } from '../components';
 import { FieldLabel, FormLegend, FormSection, RequiredStatus } from './FormField';
+import { formatBytes } from './ModelDownloadsPanel';
 import { CPU_ACCELERATOR, useFleetAccelerators } from '../hooks/useFleetAccelerators';
 
 interface ListResponse {
@@ -411,14 +412,7 @@ export default function ImageImportPanel({
                     </td>
                     <td style={{ minWidth: 160 }}>
                       {ACTIVE_STATES.includes(task.state) ? (
-                        // The copy reports no byte count, so the bar is
-                        // indeterminate rather than stuck at zero.
-                        <div className="progress-track">
-                          <div
-                            className="progress-bar indeterminate"
-                            data-testid={`import-progress-${task.taskId}`}
-                          />
-                        </div>
+                        <ImportTaskProgress task={task} />
                       ) : (
                         <span className="muted">—</span>
                       )}
@@ -440,6 +434,53 @@ export default function ImageImportPanel({
         )}
       </div>
     </section>
+  );
+}
+
+// importProgressPercent converts the sampled byte count into a whole
+// percent, clamped to 100 because a partly-written layer can overshoot.
+function importProgressPercent(task: ImageImportTask): number {
+  const total = Number(task.totalBytes || 0) || 0;
+  if (total <= 0) return 0;
+  const done = Number(task.bytesDone || 0) || 0;
+  const pct = Math.round((done / total) * 100);
+  return pct < 0 ? 0 : pct > 100 ? 100 : pct;
+}
+
+// ImportTaskProgress draws a determinate bar once the source layer sizes are
+// known, and an indeterminate one while the task is still queued or before
+// the manifest inspection returns. The byte label lets an operator see that
+// a multi-gigabyte copy is moving instead of stuck.
+function ImportTaskProgress({ task }: { task: ImageImportTask }) {
+  const total = Number(task.totalBytes || 0) || 0;
+  if (task.state !== 'running' || total <= 0) {
+    return (
+      <div className="progress-track">
+        <div
+          className="progress-bar indeterminate"
+          data-testid={`import-progress-${task.taskId}`}
+        />
+      </div>
+    );
+  }
+  const pct = importProgressPercent(task);
+  return (
+    <div>
+      <div
+        className="progress-track"
+        role="progressbar"
+        aria-valuenow={pct}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        data-testid={`import-progress-${task.taskId}`}
+        data-percent={pct}
+      >
+        <div className="progress-fill" style={{ width: `${pct}%` }} />
+      </div>
+      <div className="muted" style={{ marginTop: 4, fontSize: 12 }}>
+        {`${formatBytes(task.bytesDone || 0)} / ${formatBytes(total)} (${pct}%)`}
+      </div>
+    </div>
   );
 }
 

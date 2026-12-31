@@ -87,6 +87,14 @@ func usesSlice(evt changeEvent) bool {
 	return evt.PoolID != "" && evt.SliceTemplateID != ""
 }
 
+// usesHAMiScheduler reports whether the service's pods are placed by HAMi:
+// its shared-GPU slices and every Enflame service. Enflame's GCushare device
+// plugin allocates DRS slices from the HAMi-written device annotations, so a
+// whole-card Enflame pod must go through HAMi's scheduler too.
+func (r *k8sReconciler) usesHAMiScheduler(evt changeEvent) bool {
+	return r.hamiOwnsDevices() && (usesSlice(evt) || evt.Accelerator == "enflame")
+}
+
 // priorityClassFor maps a service's priority onto a PriorityClass name. An
 // unmapped priority returns "" so the pod inherits the cluster default rather
 // than naming a class that may not exist.

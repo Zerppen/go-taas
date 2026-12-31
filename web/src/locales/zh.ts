@@ -750,7 +750,7 @@ export const zh: Record<string, string> = {
   'accnode.modeWholeCard': '整卡',
   'accnode.modeVGPU': 'vGPU 切分',
   'accnode.vgpuUsage': 'vGPU 切片（已分配/总计）',
-  'accnode.vgpuBanner': '该节点由 HAMi 切分，共 {cards} 张物理卡；容量以 vGPU 切片计，物理卡数仅作参考。',
+  'accnode.vgpuBanner': '该节点已启用 vGPU 切分，共 {cards} 张物理卡；容量以切片计，物理卡数仅作参考。',
   'accnode.colMemory': '显存（MiB）',
   'accnode.colSlots': '切片数',
   'accnode.colSlicingMode': '切分模式',
@@ -1632,7 +1632,7 @@ export const zh: Record<string, string> = {
 
   // ---- Accelerators ----
   'accelerators.title': '加速卡',
-  'accelerators.subtitle': '跨 NVIDIA、Iluvatar CoreX 和 MetaX 的 GPU 集群容量与健康状态',
+  'accelerators.subtitle': '异构加速卡集群容量与健康状态',
   'accelerators.stale': '显示的是过期数据——最近一次轮询失败',
   // 集群里没有加速卡的节点数：卡片表格只列有卡的节点，这个数字
   // 让运维能区分「2 个 GPU 节点」和「2 个 GPU 节点 + 40 个 CPU 节点」。
@@ -1656,7 +1656,7 @@ export const zh: Record<string, string> = {
   'accelerators.colLastUpdated': '最后更新',
   'accelerators.wholeCardTitle': '整卡容量',
   'accelerators.vgpuTitle': 'vGPU 切分容量',
-  'accelerators.vgpuNote': '这些节点由 HAMi 切分：容量以 vGPU 切片计，物理卡数仅作参考。共享 GPU 的隔离是尽力而为。',
+  'accelerators.vgpuNote': '这些节点已启用 vGPU 切分（HAMi 或厂商 GCushare）：容量以切片计，物理卡数仅作参考。共享 GPU 的隔离是尽力而为。',
   'accelerators.slicesUnit': '切片',
   'accelerators.cardsUnit': '卡',
   'accelerators.physicalCards': '物理卡',
@@ -2389,6 +2389,7 @@ export const zh: Record<string, string> = {
   'deploy.rdmaSharedHint': '共享 GPU 服务不支持 RDMA 设备',
   'deploy.autoscalingSharedHint': '共享 GPU 服务不支持自动扩缩容',
   'deploy.sharedGpuSlice': '共享 GPU（vGPU 切片）',
+  'deploy.errorEnflameRequiresShared': 'S60 仅支持切分模式：请开启“共享 GPU（vGPU 切片）”并选择资源池与切片模板',
   'deploy.selectPool': '选择资源池',
   'deploy.sliceTemplate': '切片模板',
   'deploy.compute': '算力',
@@ -3313,7 +3314,7 @@ export const zh: Record<string, string> = {
 
   // ---- vGPU 切片资源池（功能 #52）----
   'vgpu.title': 'vGPU 资源池',
-  'vgpu.subtitle': '基于 HAMI 的 vGPU 切片资源池——在小型推理任务间共享物理 GPU',
+  'vgpu.subtitle': 'vGPU 切片资源池——在小型推理任务间共享物理 GPU',
   'vgpu.create': '新建资源池',
   'vgpu.sectionPool': '资源池',
   'vgpu.sectionPoolHint': '该池覆盖哪些节点',

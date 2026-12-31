@@ -90,6 +90,23 @@ func TestDetectVendor(t *testing.T) {
 			want:      "enflame",
 		},
 		{
+			name: "negative metax label does not hide enflame",
+			labels: map[string]string{
+				"metax.com/gpu.installed": "false",
+				"enflame.com/gcu.present": "true",
+				"enflame.com/gcu.model":   "S60",
+			},
+			want: "enflame",
+		},
+		{
+			name: "negative presence labels only",
+			labels: map[string]string{
+				"nvidia.com/gpu.present":  "false",
+				"metax.com/gpu.installed": "false",
+			},
+			want: "",
+		},
+		{
 			name:      "hygon resource",
 			resources: []corev1.ResourceName{"hygon.com/dcunum"},
 			want:      "hygon",
@@ -163,12 +180,18 @@ func TestClassifyResource(t *testing.T) {
 		{"iluvatar.com/gpu", "iluvatar", "gpu"},
 		{"metax-tech.com/gpu", "metax", "gpu"},
 		{"metax-tech.com/vgpu", "metax", "vgpu"},
+		{"metax-tech.com/sgpu", "metax", "gpu"},
 		{"metax.com/gpu", "metax", "gpu"},
+		{"metax.com/vgpu", "metax", "vgpu"},
+		{"metax.com/sgpu", "metax", "gpu"},
 		{"huawei.com/Ascend910B4", "huawei", "Ascend910B4"},
 		{"cambricon.com/mlu370", "cambricon", "mlu"},
 		{"birentech.com/gpu", "biren", "gpu"},
 		{"enflame.com/gcu", "enflame", "gcu"},
 		{"enflame.com/vgcu", "enflame", "vgcu"},
+		{"enflame.com/drs-gcu", "enflame", "gcu-drs"},
+		{"enflame.com/shared-gcu", "enflame", "gcu-shared"},
+		{"enflame-tech.com/gcu", "enflame", "gcu"},
 		{"hygon.com/dcunum", "hygon", "dcu"},
 		{"hygon.com/hcunum", "hygon", "hcu"},
 		{"kunlunxin.com/xpu", "kunlunxin", "xpu"},
@@ -192,6 +215,17 @@ func TestClassifyResource(t *testing.T) {
 	assert.False(t, ok)
 	_, _, ok = ClassifyResource("example.com/other")
 	assert.False(t, ok)
+	for _, name := range []string{
+		"enflame.com/gcu-count",
+		"enflame.com/gcu-memory",
+		"enflame.com/gcu-core",
+		"enflame.com/vgcu-percentage",
+		"metax-tech.com/gpu-mem",
+		"metax-tech.com/gpu-cores",
+	} {
+		_, _, ok = ClassifyResource(corev1.ResourceName(name))
+		assert.False(t, ok, "%s is accounting, not a physical card", name)
+	}
 }
 
 func TestCardModelFromLabels(t *testing.T) {
@@ -236,6 +270,15 @@ func TestCardModelFromLabels(t *testing.T) {
 			vendor: "metax",
 			labels: map[string]string{"metax-tech.com/gpu.product": "MetaX-C500"},
 			want:   "MetaX-C500",
+		},
+		{
+			name:   "enflame model preferred over product family",
+			vendor: "enflame",
+			labels: map[string]string{
+				"enflame.com/gcu.product": "scorpio",
+				"enflame.com/gcu.model":   "S60",
+			},
+			want: "S60",
 		},
 		{
 			name:   "vendor label preferred over generic",
@@ -378,6 +421,12 @@ func TestCardCountFromLabels(t *testing.T) {
 			want:   4,
 		},
 		{
+			name:   "enflame cards",
+			vendor: "enflame",
+			labels: map[string]string{"enflame.com/gcu.count": "8"},
+			want:   8,
+		},
+		{
 			name:   "blank value",
 			vendor: "nvidia",
 			labels: map[string]string{"nvidia.com/gpu.count": " "},
@@ -401,6 +450,12 @@ func TestCardCountFromLabels(t *testing.T) {
 			assert.Equal(t, c.want, CardCountFromLabels(c.vendor, c.labels))
 		})
 	}
+}
+
+func TestHAMIOptIn(t *testing.T) {
+	assert.True(t, HAMIOptIn(map[string]string{"gpu": "on"}))
+	assert.False(t, HAMIOptIn(map[string]string{"gpu": "off"}))
+	assert.False(t, HAMIOptIn(map[string]string{}))
 }
 
 // TestPresenceLabel covers the vendor-owned presence marker a scheduler can
@@ -485,6 +540,9 @@ func TestSlicingResourcesAreNotCards(t *testing.T) {
 		"nvidia.com/gpucores",
 		"nvidia.com/gpumem-percentage",
 		"nvidia.com/gpucores-percentage",
+		"enflame.com/gcu-memory",
+		"enflame.com/gcu-core",
+		"enflame.com/vgcu-percentage",
 	} {
 		resource := corev1.ResourceName(name)
 		assert.True(t, SlicingResource(resource), "expected %s to be a slicing resource", name)
@@ -494,4 +552,12 @@ func TestSlicingResourcesAreNotCards(t *testing.T) {
 	for _, name := range []string{"nvidia.com/gpu", "amd.com/gpu", "enflame.com/gcu", "cpu"} {
 		assert.False(t, SlicingResource(corev1.ResourceName(name)), name)
 	}
+}
+
+func TestRequiresPartitionMode(t *testing.T) {
+	assert.True(t, RequiresPartitionMode("enflame", "S60"))
+	assert.True(t, RequiresPartitionMode("enflame", ""))
+	assert.True(t, RequiresPartitionMode("", "S60"))
+	assert.False(t, RequiresPartitionMode("nvidia", "NVIDIA-GeForce-RTX-4090"))
+	assert.False(t, RequiresPartitionMode("cpu", ""))
 }

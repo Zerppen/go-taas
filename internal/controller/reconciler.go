@@ -30,6 +30,10 @@ import (
 	"github.com/go-taas/go-taas/pkg/mq"
 )
 
+// eventTypeReconcileRoute is the heartbeat event that re-applies a
+// service's route without changing its running state.
+const eventTypeReconcileRoute = "reconcile_route"
+
 // changeEvent mirrors the desired-state change published by the infer
 // module (architecture Section 4.5.1).
 type changeEvent struct {
@@ -1097,6 +1101,19 @@ func (r *k8sReconciler) deleteLegacyDeployment(ctx context.Context, name string)
 	return nil
 }
 
+// validateAcceleratorPartition enforces the partition-only contract on an
+// inference event. Enflame S60 uses GCushare DRS slices and must carry a
+// vGPU pool plus slice template; a whole-card event is rejected.
+func validateAcceleratorPartition(evt changeEvent) error {
+	if accelerator.RequiresPartitionMode(evt.Accelerator, evt.AcceleratorType) && !usesSlice(evt) {
+		target := strings.TrimSpace(strings.Join([]string{evt.Accelerator, evt.AcceleratorType}, " "))
+		return fmt.Errorf(
+			"controller: %s inference services must use shared-GPU mode (a vGPU pool and slice template); whole-card deployment is not supported",
+			target)
+	}
+	return nil
+}
+
 // applyUpsert reports deploying, creates or updates the service's cluster
 // object and, when autoscaling is allowed, pins its replica count.
 //
@@ -1118,6 +1135,12 @@ func (r *k8sReconciler) applyUpsert(ctx context.Context, evt changeEvent) error 
 		logger.S().Infow("controller: skipping obsolete change, service is stopped, deleted or has a newer change queued",
 			"service_id", evt.ServiceID, "name", evt.Name, "event", evt.EventType)
 		return nil
+	}
+	// Enflame S60 is a GCushare partition, not a whole card. The API rejects
+	// this at creation; this guard keeps a pre-existing or hand-published
+	// whole-card event from being scheduled with no usable device.
+	if err := validateAcceleratorPartition(evt); err != nil {
+		return r.reportFailure(ctx, evt, err)
 	}
 	// Validate native SGLang PD before reclaiming names or provisioning PVCs,
 	// RDMA claims and workloads. Invalid topology must have no side effects.
@@ -1144,10 +1167,14 @@ func (r *k8sReconciler) applyUpsert(ctx context.Context, evt changeEvent) error 
 
 	// The service is queued the moment the controller picks the change up:
 	// nothing has been scheduled yet, so the console shows "queued" until a
-	// pod actually lands on a node.
-	if err := r.publishStatus(ctx, evt.ServiceID, "queued", nil, nil); err != nil {
-		logger.S().Warnw("controller: publish queued status failed",
-			"service_id", evt.ServiceID, "err", err)
+	// pod actually lands on a node. A route-reconcile heartbeat must not
+	// downgrade a running service: the model router reads the served state,
+	// and a transient queued/starting flap would take the model offline.
+	if evt.EventType != eventTypeReconcileRoute {
+		if err := r.publishStatus(ctx, evt.ServiceID, "queued", nil, nil); err != nil {
+			logger.S().Warnw("controller: publish queued status failed",
+				"service_id", evt.ServiceID, "err", err)
+		}
 	}
 
 	// Ensure the shared model-weights PVC exists before the Deployment
@@ -1175,11 +1202,11 @@ func (r *k8sReconciler) applyUpsert(ctx context.Context, evt changeEvent) error 
 		}
 	}
 	if isSGLangNativePD(evt) {
-		if r.gangScheduling() && !usesSlice(evt) {
+		if r.gangScheduling() && !r.usesHAMiScheduler(evt) {
 			if err := applyPodGroup(ctx, r.dynamic, r.buildPodGroup(evt)); err != nil {
 				return r.reportFailure(ctx, evt, err)
 			}
-		} else if usesSlice(evt) {
+		} else if r.usesHAMiScheduler(evt) {
 			if err := deleteUnstructuredOwnedBy(ctx, r.dynamic, podGroupGVR, r.namespace, podGroupName(evt), evt.ServiceID); err != nil {
 				return r.reportFailure(ctx, evt, err)
 			}
@@ -1201,11 +1228,11 @@ func (r *k8sReconciler) applyUpsert(ctx context.Context, evt changeEvent) error 
 		// placed by HAMi's scheduler instead (see buildPodTemplate), so it
 		// joins no gang and a leftover group from an earlier whole-card
 		// deployment of the same name is removed.
-		if r.gangScheduling() && !usesSlice(evt) {
+		if r.gangScheduling() && !r.usesHAMiScheduler(evt) {
 			if err := applyPodGroup(ctx, r.dynamic, r.buildPodGroup(evt)); err != nil {
 				return r.reportFailure(ctx, evt, err)
 			}
-		} else if usesSlice(evt) {
+		} else if r.usesHAMiScheduler(evt) {
 			if err := deleteUnstructuredOwnedBy(ctx, r.dynamic, podGroupGVR, r.namespace,
 				podGroupName(evt), evt.ServiceID); err != nil {
 				return r.reportFailure(ctx, evt, err)
@@ -1541,7 +1568,7 @@ func (r *k8sReconciler) buildPodTemplate(ctx context.Context, evt changeEvent, r
 	// from an annotation only the HAMi scheduler writes. A whole-card pod
 	// must stay on the platform scheduler, so the vGPU contract cannot change
 	// whole-card placement or make HAMi's device split count matter.
-	if slice && r.hamiOwnsDevices() {
+	if r.usesHAMiScheduler(evt) {
 		schedulerName = r.hamiSchedulerName
 	}
 	if slice {
@@ -1608,6 +1635,14 @@ func (r *k8sReconciler) buildPodTemplate(ctx context.Context, evt changeEvent, r
 			SupplementalGroups: []int64{weightsGroupID},
 		},
 	}
+	// Enflame's GCushare runtime mounts the assigned GCU devices into the
+	// container. Without the runtime class the pod gets the DRS annotations
+	// and environment variables but no /dev/gcuctl or device nodes, and the
+	// engine dies during GCU discovery.
+	if evt.Accelerator == "enflame" {
+		runtimeClass := "enflame"
+		spec.RuntimeClassName = &runtimeClass
+	}
 	if r.mooncake.Enabled && isSGLangNativePD(evt) {
 		roleArgs, _ := args.argsForRole(role.Name)
 		if strings.TrimSpace(roleArgs["hicache-storage-backend"]) == "mooncake" {
@@ -1668,6 +1703,11 @@ func gpuResourceName(accelerator string) string {
 		return "iluvatar.ai/vgpu"
 	case "metax":
 		return "metax-tech.com/gpu"
+	case "enflame":
+		// Enflame S60 runs through GCushare DRS slices: one pod requests
+		// one enflame.com/drs-gcu slice. Whole-card Enflame deployment is
+		// rejected by the API and the controller.
+		return "enflame.com/drs-gcu"
 	default:
 		return ""
 	}
@@ -2246,6 +2286,9 @@ var cardModelLabelCandidates = []string{
 	"iluvatar.ai/product",
 	"metax-tech.com/gpu.product",
 	"metax-tech.com/product",
+	"metax.com/gpu.product",
+	"metax.com/product",
+	"enflame.com/gcu.model",
 	"enflame.com/gcu.product",
 	"enflame.com/product",
 	"amd.com/gpu.product-name",

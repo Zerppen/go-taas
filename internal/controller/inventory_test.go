@@ -722,3 +722,244 @@ func TestNodeToInventoryHAMISlicingNode(t *testing.T) {
 	assert.Equal(t, "on", inv.NodeLabels["gpu"])
 	assert.Equal(t, "node01", inv.NodeLabels["kubernetes.io/hostname"])
 }
+
+// TestNodeToInventoryStaleHAMIRegisterWithoutOptIn covers removing a node
+// from HAMi: the opt-in label is gone, but the device plugin's old register
+// annotation remains. The annotation is stale and must not keep the node in
+// the vGPU-slicing capacity strip; the node is whole-card again.
+func TestNodeToInventoryStaleHAMIRegisterWithoutOptIn(t *testing.T) {
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "node01",
+			UID:  "uid-stale-hami",
+			Labels: map[string]string{
+				"nvidia.com/gpu.product":  "NVIDIA-GeForce-RTX-4090",
+				"nvidia.com/gpu.count":    "2",
+				"nvidia.com/vgpu.present": "false",
+			},
+			Annotations: map[string]string{
+				hamiRegisterAnnotation: `[{"id":"GPU-1","index":0,"count":10,"devmem":24564,"type":"NVIDIA GeForce RTX 4090","mode":"hami-core","health":true},` +
+					`{"id":"GPU-2","index":1,"count":10,"devmem":24564,"type":"NVIDIA GeForce RTX 4090","mode":"hami-core","health":true}]`,
+			},
+		},
+		Status: corev1.NodeStatus{
+			Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}},
+			Allocatable: corev1.ResourceList{
+				"nvidia.com/gpu": resource.MustParse("2"),
+			},
+		},
+	}
+	inv := nodeToInventory(node, nil)
+	assert.Equal(t, "nvidia", inv.Vendor)
+	assert.False(t, inv.VGPUSlicing)
+	assert.Empty(t, inv.GPUs, "a stale HAMi register is not per-card truth")
+	assert.Zero(t, inv.PhysicalCards)
+	assert.Zero(t, inv.VGPUSlotsTotal)
+	require.Len(t, inv.Resources, 1)
+	assert.EqualValues(t, 2, inv.Resources[0].Allocatable)
+}
+
+// TestNodeToInventoryEnflameDRSNode covers the real Enflame S60 node: the
+// vendor must come from Enflame despite MetaX's installed=false label, the
+// card model must be S60 from gcu.model (not the scorpio product family),
+// and the DRS capacity annotation is the physical-card truth. The 48
+// allocatable DRS slices are slots on eight cards, not 48 cards.
+func TestNodeToInventoryEnflameDRSNode(t *testing.T) {
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "node12",
+			UID:  "uid-enflame",
+			Labels: map[string]string{
+				"enflame.com/gcu.present": "true",
+				"enflame.com/gcu.model":   "S60",
+				"enflame.com/gcu.product": "scorpio",
+				"enflame.com/gcu.count":   "8",
+				"enflame.com/gcu.memory":  "48128",
+				"enflame.com/gcushare":    "true",
+				"gpu":                     "on",
+				"metax.com/gpu.installed": "false",
+			},
+			Annotations: map[string]string{
+				"enflame.com/gcu-drs-capacity": `{"devices":[` +
+					`{"index":"5","minor":"3","capacity":6},` +
+					`{"index":"0","minor":"0","capacity":6},` +
+					`{"index":"1","minor":"2","capacity":6},` +
+					`{"index":"2","minor":"4","capacity":6},` +
+					`{"index":"3","minor":"7","capacity":6},` +
+					`{"index":"4","minor":"1","capacity":6},` +
+					`{"index":"6","minor":"5","capacity":6},` +
+					`{"index":"7","minor":"6","capacity":6}],` +
+					`"profiles":{"1g.7gb":"0","3g.23gb":"1","6g.46gb":"2"}}`,
+				"enflame.com/gcu-shared-capacity": `{"0":100,"1":100,"2":100,"3":100,"4":100,"5":100,"6":100,"7":100}`,
+			},
+		},
+		Status: corev1.NodeStatus{
+			Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}},
+			Allocatable: corev1.ResourceList{
+				"enflame.com/gcu":        resource.MustParse("0"),
+				"enflame.com/gcu-count":  resource.MustParse("8"),
+				"enflame.com/drs-gcu":    resource.MustParse("48"),
+				"enflame.com/shared-gcu": resource.MustParse("800"),
+				"enflame-tech.com/gcu":   resource.MustParse("0"),
+			},
+		},
+	}
+	inv := nodeToInventory(node, map[corev1.ResourceName]int64{
+		"enflame.com/drs-gcu": 3,
+	})
+
+	assert.Equal(t, "enflame", inv.Vendor)
+	assert.Equal(t, []string{"S60"}, inv.CardTypes)
+	assert.Equal(t, "healthy", inv.DevicePluginState)
+	assert.True(t, inv.VGPUSlicing)
+	assert.EqualValues(t, 8, inv.PhysicalCards)
+	assert.EqualValues(t, 48, inv.VGPUSlotsTotal)
+	assert.EqualValues(t, 3, inv.VGPUSlotsAllocated)
+	assert.EqualValues(t, 3, inv.GPUsAllocated, "the schedulable unit is the DRS slice")
+	assert.EqualValues(t, 45, inv.GPUsFree)
+
+	require.Len(t, inv.Resources, 1, "shared-gcu is a second mode, not a second card row")
+	assert.Equal(t, "S60", inv.Resources[0].CardType)
+	assert.EqualValues(t, 48, inv.Resources[0].Allocatable)
+	assert.EqualValues(t, 3, inv.Resources[0].Allocated)
+
+	require.Len(t, inv.GPUs, 8)
+	for i, gpu := range inv.GPUs {
+		assert.EqualValues(t, i, gpu.Index, "cards are ordered by physical index")
+		assert.Equal(t, "S60", gpu.Model)
+		assert.EqualValues(t, 48128, gpu.MemoryMib)
+		assert.EqualValues(t, 6, gpu.SlotsTotal)
+		assert.Equal(t, "drs", gpu.Mode)
+		assert.True(t, gpu.Healthy)
+	}
+}
+
+// TestNodeToInventoryEnflameSharedFallback keeps support for the older
+// shared-gcu mode when a node does not advertise DRS.
+func TestNodeToInventoryEnflameSharedFallback(t *testing.T) {
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "enflame-shared", UID: "uid-shared",
+			Labels: map[string]string{
+				"enflame.com/gcu.present": "true",
+				"enflame.com/gcu.model":   "S60",
+				"enflame.com/gcu.count":   "8",
+				"enflame.com/gcushare":    "true",
+			},
+			Annotations: map[string]string{
+				"enflame.com/gcu-shared-capacity": `{"0":100,"1":100}`,
+			},
+		},
+		Status: corev1.NodeStatus{Allocatable: corev1.ResourceList{
+			"enflame.com/shared-gcu": resource.MustParse("200"),
+		}},
+	}
+	inv := nodeToInventory(node, map[corev1.ResourceName]int64{"enflame.com/shared-gcu": 50})
+	assert.True(t, inv.VGPUSlicing)
+	assert.EqualValues(t, 2, inv.PhysicalCards)
+	assert.EqualValues(t, 200, inv.VGPUSlotsTotal)
+	assert.EqualValues(t, 50, inv.VGPUSlotsAllocated)
+	require.Len(t, inv.GPUs, 2)
+	assert.Equal(t, "shared", inv.GPUs[0].Mode)
+	assert.EqualValues(t, 100, inv.GPUs[0].SlotsTotal)
+}
+
+// TestNodeToInventoryEnflameWholeCardLegacyAlias covers the whole-card S60
+// node: it exposes both enflame.com/gcu and the legacy enflame-tech.com/gcu
+// for the same eight cards. Counting both would report sixteen cards.
+func TestNodeToInventoryEnflameWholeCardLegacyAlias(t *testing.T) {
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "node12", UID: "uid-enflame-whole",
+			Labels: map[string]string{
+				"enflame.com/gcu.present": "true",
+				"enflame.com/gcu.model":   "S60",
+				"enflame.com/gcu.count":   "8",
+				"enflame.com/gcu.memory":  "48128",
+			},
+		},
+		Status: corev1.NodeStatus{Allocatable: corev1.ResourceList{
+			"enflame.com/gcu":       resource.MustParse("8"),
+			"enflame.com/gcu-count": resource.MustParse("8"),
+			"enflame-tech.com/gcu":  resource.MustParse("8"),
+		}},
+	}
+	inv := nodeToInventory(node, nil)
+	assert.Equal(t, "enflame", inv.Vendor)
+	assert.Equal(t, []string{"S60"}, inv.CardTypes)
+	assert.False(t, inv.VGPUSlicing)
+	require.Len(t, inv.Resources, 1, "the legacy alias is the same physical cards")
+	assert.EqualValues(t, 8, inv.Resources[0].Allocatable)
+	assert.EqualValues(t, 8, inv.GPUsFree)
+}
+
+// TestNodeToInventoryEnflameLegacyOnly keeps older nodes that still advertise
+// only the legacy enflame-tech.com/gcu resource representable.
+func TestNodeToInventoryEnflameLegacyOnly(t *testing.T) {
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "enflame-legacy", UID: "uid-enflame-legacy",
+			Labels: map[string]string{
+				"enflame.com/gcu.present": "true",
+				"enflame.com/gcu.model":   "S60",
+				"enflame.com/gcu.count":   "8",
+			},
+		},
+		Status: corev1.NodeStatus{Allocatable: corev1.ResourceList{
+			"enflame.com/gcu":       resource.MustParse("0"),
+			"enflame.com/gcu-count": resource.MustParse("8"),
+			"enflame-tech.com/gcu":  resource.MustParse("8"),
+		}},
+	}
+	inv := nodeToInventory(node, nil)
+	assert.Equal(t, "enflame", inv.Vendor)
+	require.Len(t, inv.Resources, 1)
+	assert.EqualValues(t, 8, inv.Resources[0].Allocatable)
+	assert.EqualValues(t, 8, inv.GPUsFree)
+}
+
+// TestNodeToInventoryMetaxVGPU covers a MetaX node in sGPU mode: the sgpu
+// resource counts virtual devices, while the device annotation carries the
+// eight physical cards and each card's 16-slice capacity. The inventory must
+// report vGPU slicing, not 128 whole cards.
+func TestNodeToInventoryMetaxVGPU(t *testing.T) {
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "sd102", UID: "uid-metax-vgpu",
+			Labels: map[string]string{
+				"metax-tech.com/gpu.present": "true",
+				"metax-tech.com/gpu.product": "MXC500",
+			},
+			Annotations: map[string]string{
+				"metax-tech.com/node-gpu-devices": `[{"uuid":"GPU-2","bdf":"0000:aa:00.0","model":"sgpu","totalDevCount":16,"totalCompute":100,"totalVRam":65536,"healthy":true},` +
+					`{"uuid":"GPU-1","bdf":"0000:18:00.0","model":"native","totalDevCount":16,"totalCompute":100,"totalVRam":65536,"healthy":true}]`,
+			},
+		},
+		Status: corev1.NodeStatus{Allocatable: corev1.ResourceList{
+			"metax-tech.com/sgpu": resource.MustParse("32"),
+			"metax.com/gpu":       resource.MustParse("0"),
+		}},
+	}
+	inv := nodeToInventory(node, map[corev1.ResourceName]int64{
+		"metax-tech.com/sgpu": 1,
+	})
+	assert.Equal(t, "metax", inv.Vendor)
+	assert.Equal(t, []string{"MXC500"}, inv.CardTypes)
+	assert.True(t, inv.VGPUSlicing)
+	assert.EqualValues(t, 2, inv.PhysicalCards)
+	assert.EqualValues(t, 32, inv.VGPUSlotsTotal)
+	assert.EqualValues(t, 1, inv.VGPUSlotsAllocated)
+	assert.EqualValues(t, 1, inv.GPUsAllocated)
+	assert.EqualValues(t, 31, inv.GPUsFree)
+	require.Len(t, inv.Resources, 1)
+	assert.EqualValues(t, 32, inv.Resources[0].Allocatable)
+	assert.EqualValues(t, 1, inv.Resources[0].Allocated)
+	require.Len(t, inv.GPUs, 2)
+	for _, gpu := range inv.GPUs {
+		assert.Equal(t, "MXC500", gpu.Model)
+		assert.EqualValues(t, 65536, gpu.MemoryMib)
+		assert.EqualValues(t, 16, gpu.SlotsTotal)
+		assert.Equal(t, "sgpu", gpu.Mode)
+		assert.True(t, gpu.Healthy)
+	}
+}

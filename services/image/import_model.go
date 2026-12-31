@@ -45,6 +45,12 @@ type ImportTask struct {
 	State string `gorm:"size:16;not null;index"`
 	// FailureReason carries the failure detail; empty on success.
 	FailureReason string `gorm:"size:1024;not null;default:''"`
+	// BytesDone and TotalBytes drive the console progress bar. The worker
+	// samples skopeo's per-blob progress bars; a task that has not started
+	// (or whose source manifest could not be read) reports zero total and
+	// falls back to the indeterminate bar.
+	BytesDone  int64 `gorm:"not null;default:0"`
+	TotalBytes int64 `gorm:"not null;default:0"`
 	// ImageID is the catalog image the task registered (only when
 	// succeeded).
 	ImageID string `gorm:"size:64;not null;default:''"`

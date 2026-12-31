@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/go-taas/go-taas/pkg/accelerator"
 	"github.com/go-taas/go-taas/pkg/config"
 	"github.com/go-taas/go-taas/pkg/logger"
 	"github.com/go-taas/go-taas/pkg/mq"
@@ -25,6 +26,12 @@ type acceleratorNode struct {
 	NodeLabels map[string]string `json:"node_labels,omitempty"`
 	GPUs       []acceleratorGPU  `json:"gpus"`
 	Health     string            `json:"health"`
+	// The raw health signals are in the snapshot. The vGPU module shares
+	// the accelerator projection's composite-health rule so the pool detail
+	// does not show an empty/unknown status for a healthy member node.
+	Vendor            string `json:"vendor"`
+	DevicePluginState string `json:"device_plugin_state"`
+	Readiness         string `json:"readiness"`
 	// The vGPU projection from the same snapshot: a HAMi node's card
 	// resource counts slices, and these carry the slice capacity the pool
 	// utilization is measured against.
@@ -265,6 +272,7 @@ func (c *MembershipConsumer) handle(_ context.Context, msg mq.Message) error {
 			continue
 		}
 		node := n
+		node.Health = accelerator.ComputeHealth(node.Vendor, node.Readiness, node.DevicePluginState)
 		nodes[node.NodeID] = &node
 	}
 	c.proj.Replace(nodes)

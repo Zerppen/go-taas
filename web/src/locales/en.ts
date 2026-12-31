@@ -754,7 +754,7 @@ export const en: Record<string, string> = {
   'accnode.modeWholeCard': 'Whole card',
   'accnode.modeVGPU': 'vGPU slicing',
   'accnode.vgpuUsage': 'vGPU slices (allocated / total)',
-  'accnode.vgpuBanner': 'This node is carved by HAMi: {cards} physical cards, and capacity is measured in vGPU slices. The physical card count is context only.',
+  'accnode.vgpuBanner': 'This node has vGPU slicing enabled: {cards} physical cards, and capacity is measured in slices. The physical card count is context only.',
   'accnode.colMemory': 'Memory (MiB)',
   'accnode.colSlots': 'Slices',
   'accnode.colSlicingMode': 'Slicing mode',
@@ -1639,7 +1639,7 @@ export const en: Record<string, string> = {
 
   // ---- Accelerators ----
   'accelerators.title': 'Accelerators',
-  'accelerators.subtitle': 'GPU fleet capacity and health across NVIDIA, Iluvatar CoreX, and MetaX.',
+  'accelerators.subtitle': 'Capacity and health across the heterogeneous accelerator fleet.',
   'accelerators.stale': 'Showing stale data — the last poll failed.',
   // Nodes with no accelerator: the card table lists only nodes that have
   // cards, so this count tells "2 GPU nodes" apart from
@@ -1664,7 +1664,7 @@ export const en: Record<string, string> = {
   'accelerators.colLastUpdated': 'Last updated',
   'accelerators.wholeCardTitle': 'Whole-card capacity',
   'accelerators.vgpuTitle': 'vGPU slicing capacity',
-  'accelerators.vgpuNote': 'These nodes are carved by HAMi: capacity is measured in vGPU slices and the physical card count is context only. Isolation between shared GPUs is best-effort.',
+  'accelerators.vgpuNote': 'These nodes have vGPU slicing enabled (HAMi or vendor GCushare): capacity is measured in slices and the physical card count is context only. Isolation between shared GPUs is best-effort.',
   'accelerators.slicesUnit': 'slices',
   'accelerators.cardsUnit': 'cards',
   'accelerators.physicalCards': 'Physical cards',
@@ -2424,6 +2424,7 @@ export const en: Record<string, string> = {
   'deploy.rdmaSharedHint': 'A shared-GPU service cannot request RDMA devices.',
   'deploy.autoscalingSharedHint': 'A shared-GPU service cannot autoscale.',
   'deploy.sharedGpuSlice': 'Shared GPU (vGPU slice)',
+  'deploy.errorEnflameRequiresShared': 'S60 supports only partitioned mode: enable Shared GPU (vGPU slice) and choose a vGPU pool and slice template.',
   'deploy.selectPool': 'Select a pool',
   'deploy.sliceTemplate': 'Slice template',
   'deploy.compute': 'compute',
@@ -3348,7 +3349,7 @@ export const en: Record<string, string> = {
 
   // ---- vGPU slicing pool (feature #52) ----
   'vgpu.title': 'vGPU Pools',
-  'vgpu.subtitle': 'HAMI-based vGPU slicing pools — share physical GPUs across small inference jobs',
+  'vgpu.subtitle': 'vGPU slicing pools — share physical GPUs across small inference jobs',
   'vgpu.create': 'New pool',
   'vgpu.sectionPool': 'Pool',
   'vgpu.sectionPoolHint': 'Which nodes the pool covers.',

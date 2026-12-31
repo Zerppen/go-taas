@@ -1,3 +1,32 @@
+## [1.158.4](https://github.com/go-taas/go-taas/compare/v1.158.3...v1.158.4) (2026-12-31)
+
+
+### Bug Fixes
+
+* **accelerator:** report Metax sgpu nodes as vGPU slicing ([a748736](https://github.com/go-taas/go-taas/commit/a748736beb2cd125e3c332d1a45b8d2734e53fc9))
+
+## [1.158.3](https://github.com/go-taas/go-taas/compare/v1.158.2...v1.158.3) (2026-12-31)
+
+
+### Bug Fixes
+
+* **accelerator:** stop counting legacy Enflame alias twice ([433f690](https://github.com/go-taas/go-taas/commit/433f690224878da18026d704cd6d6c752c58ff05))
+
+## [1.158.2](https://github.com/go-taas/go-taas/compare/v1.158.1...v1.158.2) (2026-12-30)
+
+
+### Bug Fixes
+
+* **accelerator:** project heterogeneous cards and vGPU membership accurately ([6986a39](https://github.com/go-taas/go-taas/commit/6986a39eb7e059f4d85e11610d3242daa826b6a0))
+* **controller:** keep running status during route reconciliation ([de3b2d5](https://github.com/go-taas/go-taas/commit/de3b2d554087f528bfdc4092e38b539b8546ce4f))
+* **controller:** permit SGLang router RBAC cleanup ([d1386fe](https://github.com/go-taas/go-taas/commit/d1386fe46df495283fe2b4ea0dc10b6f69f5ce8e))
+* **image:** report byte progress while importing an image ([fcd98e6](https://github.com/go-taas/go-taas/commit/fcd98e623003b1f1c0781c9e4a4ed0becd403577))
+* **infer:** require shared-GPU mode for Enflame S60 ([a5dc9f3](https://github.com/go-taas/go-taas/commit/a5dc9f323a8740ecfe764aacddabd651f1e8f747))
+* **infer:** schedule Enflame S60 services through HAMi DRS ([2cf70b9](https://github.com/go-taas/go-taas/commit/2cf70b9cf11392bf3465f428e8908778b7970d62))
+* **infer:** use the Enflame runtime class for S60 pods ([3a7f1b6](https://github.com/go-taas/go-taas/commit/3a7f1b6080c739b1cb45011f0d326224c5770e6c))
+* **web:** describe vGPU slicing without assuming HAMi ([c6afccb](https://github.com/go-taas/go-taas/commit/c6afccbc34daedd7f6dc03b346a368d7789d75c9))
+* **web:** stop listing only three vendors in accelerator subtitle ([ded553e](https://github.com/go-taas/go-taas/commit/ded553ef034d1bebf7afbe2bd400dda3966ea1bd))
+
 ## [1.158.1](https://github.com/go-taas/go-taas/compare/v1.158.0...v1.158.1) (2026-12-30)
 
 
