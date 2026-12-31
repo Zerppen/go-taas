@@ -30,7 +30,26 @@ func (a *sglangNativeRuntime) EnginePodSelector(evt changeEvent) string {
 }
 
 func (a *sglangNativeRuntime) AwaitEngineReady(ctx context.Context, evt changeEvent) error {
-	return a.reconciler.awaitEngineReadyLegacy(ctx, evt)
+	// First wait for the actual SGLang engine process, then wait for every
+	// prefill/decode Engine Group and the Router before switching the stable
+	// frontend Service. This keeps the old route active until the new runtime
+	// is fully ready.
+	if err := a.reconciler.awaitEngineReadyLegacy(ctx, evt); err != nil {
+		return err
+	}
+	if err := a.reconciler.awaitSGLangRouterReady(ctx, evt); err != nil {
+		return err
+	}
+	if err := a.reconciler.applySGLangFrontendService(ctx, evt); err != nil {
+		return err
+	}
+	if err := deleteLLMInferenceService(ctx, a.reconciler.dynamic, a.reconciler.namespace, llmSVCName(evt)); err != nil {
+		return err
+	}
+	if err := a.reconciler.deleteLegacyDeployment(ctx, evt.Name); err != nil {
+		return err
+	}
+	return a.reconciler.deleteLegacyHPA(ctx, evt.Name)
 }
 
 func (a *sglangNativeRuntime) EndpointForEvent(evt changeEvent) string {

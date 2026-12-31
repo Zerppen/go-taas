@@ -1341,23 +1341,6 @@ func (r *k8sReconciler) applyUpsertLegacy(ctx context.Context, evt changeEvent) 
 		return r.reportFailure(ctx, evt, err)
 	}
 
-	if isSGLangNativePD(evt) {
-		if err := r.awaitSGLangRouterReady(ctx, evt); err != nil {
-			return r.reportFailure(ctx, evt, err)
-		}
-		if err := r.applySGLangFrontendService(ctx, evt); err != nil {
-			return r.reportFailure(ctx, evt, err)
-		}
-		if err := deleteLLMInferenceService(ctx, r.dynamic, r.namespace, llmSVCName(evt)); err != nil {
-			return r.reportFailure(ctx, evt, err)
-		}
-		if err := r.deleteLegacyDeployment(ctx, evt.Name); err != nil {
-			return r.reportFailure(ctx, evt, err)
-		}
-		if err := r.deleteLegacyHPA(ctx, evt.Name); err != nil {
-			return r.reportFailure(ctx, evt, err)
-		}
-	}
 	endpoints := []string{r.endpointForEvent(evt)}
 	// The replica count is pinned, so the served count is what the cluster
 	// reports: a running service with one ready pod says 1 of the 1..N range,
