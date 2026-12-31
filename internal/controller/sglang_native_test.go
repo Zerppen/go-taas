@@ -254,9 +254,39 @@ func TestValidateSGLangRouterArgs(t *testing.T) {
 	assert.NoError(t, validateSGLangRouterArgs([]string{"--policy", "cache_aware", "--cache-prefix-provider", "indexer", "--kv-indexer-endpoint", "http://kv-indexer:8080"}))
 }
 
+func TestSGLangRouterWaitsForEngineHealthOnEveryLeader(t *testing.T) {
+	evt := sglangPDEvent()
+	r := testReconciler()
+	healthy := map[string]bool{"10.0.0.1": true, "10.0.0.2": false}
+	r.engineProber = func(_ context.Context, host string, _ int) bool { return healthy[host] }
+	for _, role := range sglangPDServeRoles(evt) {
+		for replica := int32(0); replica < role.Replicas; replica++ {
+			ip := "10.0.0.1"
+			if role.Name == serveRoleDecode && replica == role.Replicas-1 {
+				ip = "10.0.0.2"
+			}
+			name := sglangLeaderServiceName(evt, role.Name, replica)
+			_, err := r.clientset.CoreV1().Endpoints(reconcileNamespace).Create(context.Background(),
+				&corev1.Endpoints{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: reconcileNamespace},
+					Subsets: []corev1.EndpointSubset{{Addresses: []corev1.EndpointAddress{{IP: ip}}}}},
+				metav1.CreateOptions{})
+			require.NoError(t, err)
+		}
+	}
+	ready, err := r.allSGLangLeaderEndpointsReady(context.Background(), evt)
+	require.NoError(t, err)
+	assert.False(t, ready, "a published but unhealthy rank-0 endpoint must not make the PD fleet ready")
+
+	healthy["10.0.0.2"] = true
+	ready, err = r.allSGLangLeaderEndpointsReady(context.Background(), evt)
+	require.NoError(t, err)
+	assert.True(t, ready, "every Prefill and Decode Engine Group must answer engine health")
+}
+
 func TestSGLangRouterWaitsForEveryLeaderEndpoint(t *testing.T) {
 	evt := sglangPDEvent()
 	r := testReconciler()
+	r.engineProber = func(context.Context, string, int) bool { return true }
 	require.NoError(t, r.applySGLangPD(context.Background(), evt))
 	ready, err := r.allSGLangLeaderEndpointsReady(context.Background(), evt)
 	require.NoError(t, err)
@@ -347,6 +377,7 @@ func TestSGLangStatefulSetRolloutDeletesWholeStaleRankGroup(t *testing.T) {
 func TestSGLangRoleStatusReportsGroupsAndPhysicalPods(t *testing.T) {
 	evt := sglangPDEvent()
 	r := testReconciler()
+	r.engineProber = func(context.Context, string, int) bool { return true }
 	for _, role := range sglangPDServeRoles(evt) {
 		set := &appsv1.StatefulSet{
 			ObjectMeta: metav1.ObjectMeta{Name: sglangStatefulSetName(evt, role.Name), Namespace: reconcileNamespace},

@@ -807,11 +807,8 @@ func (r *k8sReconciler) sglangRoleStatus(ctx context.Context, evt changeEvent) (
 			if endpointErr != nil {
 				return nil, fmt.Errorf("controller: get SGLang %s Engine Group %d endpoint: %w", role.Name, replica, endpointErr)
 			}
-			for _, subset := range endpoints.Subsets {
-				if len(subset.Addresses) > 0 {
-					status.ReadyGroups++
-					break
-				}
+			if r.sglangLeaderEndpointReady(ctx, endpoints) {
+				status.ReadyGroups++
 			}
 		}
 		out[role.Name] = status
@@ -880,19 +877,28 @@ func (r *k8sReconciler) allSGLangLeaderEndpointsReady(ctx context.Context, evt c
 			if err != nil {
 				return false, err
 			}
-			ready := false
-			for _, subset := range endpoints.Subsets {
-				if len(subset.Addresses) > 0 {
-					ready = true
-					break
-				}
-			}
-			if !ready {
+			if !r.sglangLeaderEndpointReady(ctx, endpoints) {
 				return false, nil
 			}
 		}
 	}
 	return true, nil
+}
+
+// sglangLeaderEndpointReady verifies the actual engine health of a logical
+// Engine Group's rank-0 endpoint. Kubernetes may publish an endpoint as soon
+// as its Pod is Ready; that alone does not prove SGLang has loaded the model
+// or joined its distributed group. The rank-0 HTTP health endpoint is the
+// serving contract used by the Router.
+func (r *k8sReconciler) sglangLeaderEndpointReady(ctx context.Context, endpoints *corev1.Endpoints) bool {
+	for _, subset := range endpoints.Subsets {
+		for _, address := range subset.Addresses {
+			if address.IP != "" && r.probeEngine(ctx, address.IP, int(enginePort)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func routerHTTPReady(ctx context.Context, host string, port int) bool {
