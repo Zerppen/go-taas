@@ -347,6 +347,12 @@ func newReconcilerWithClientset(clientset kubernetes.Interface, dyn dynamic.Inte
 		scheme:          scheme,
 	}
 	r.runtimeRegistry = NewRuntimeRegistry(&legacyRuntimeLifecycle{reconciler: r})
+	// SGLang PD has a native Kubernetes workload and Router lifecycle. Register
+	// it explicitly; all other engines (including vLLM) retain the legacy/KServe
+	// adapter until their own migration is complete.
+	if err := r.runtimeRegistry.Register("sglang", topologyPD, &sglangNativeRuntime{reconciler: r}); err != nil {
+		panic(err) // constructor invariants: registry and adapter are non-nil
+	}
 	r.autoscaler = newRuntimeAutoscaler(r)
 	return r
 }

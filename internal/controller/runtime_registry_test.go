@@ -74,3 +74,28 @@ func TestRuntimeRegistryRejectsUnconstrainedOrNilRegistration(t *testing.T) {
 		t.Fatal("Apply() succeeded without a matching or fallback adapter")
 	}
 }
+
+func TestReconcilerRegistersNativeSGLangAndKeepsVLLMFallback(t *testing.T) {
+	r := testReconciler()
+
+	sglang := sglangPDEvent()
+	adapter, err := r.runtimeRegistry.resolve(sglang)
+	if err != nil {
+		t.Fatalf("resolve SGLang PD: %v", err)
+	}
+	if _, ok := adapter.(*sglangNativeRuntime); !ok {
+		t.Fatalf("SGLang PD resolved to %T, want *sglangNativeRuntime", adapter)
+	}
+
+	vllm := testChangeEvent("upsert", "vllm-demo")
+	vllm.Image.Engine = "vllm"
+	vllm.Topology = topologyPD
+	adapter, err = r.runtimeRegistry.resolve(vllm)
+	if err != nil {
+		t.Fatalf("resolve vLLM: %v", err)
+	}
+	if _, ok := adapter.(*legacyRuntimeLifecycle); !ok {
+		t.Fatalf("vLLM resolved to %T, want legacyRuntimeLifecycle fallback", adapter)
+	}
+}
+
