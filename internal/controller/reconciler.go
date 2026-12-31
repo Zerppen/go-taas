@@ -264,6 +264,10 @@ type k8sReconciler struct {
 	// warmupHostPath is the node directory the warmup cache lives in. A
 	// cache-delivery pod mounts it directly.
 	warmupHostPath string
+	// runtimeRegistry selects the lifecycle adapter for each engine/topology.
+	// It defaults to the legacy implementation so existing reconciliation
+	// behavior remains unchanged while runtimes migrate behind the interface.
+	runtimeRegistry *RuntimeRegistry
 }
 
 // ServiceStateProvider reports the current desired state of an inference
@@ -329,7 +333,7 @@ func newReconcilerWithClientset(clientset kubernetes.Interface, dyn dynamic.Inte
 	if scheme == nil {
 		scheme = NewSchemeCache()
 	}
-	return &k8sReconciler{
+	r := &k8sReconciler{
 		clientset:       clientset,
 		statusPublisher: statusPublisher,
 		endpointBaseURL: endpointBaseURL,
@@ -339,6 +343,8 @@ func newReconcilerWithClientset(clientset kubernetes.Interface, dyn dynamic.Inte
 		dynamic:         dyn,
 		scheme:          scheme,
 	}
+	r.runtimeRegistry = NewRuntimeRegistry(&legacyRuntimeLifecycle{reconciler: r})
+	return r
 }
 
 // SetEPP enables the KServe InferencePool route for every model. The
@@ -867,6 +873,15 @@ const (
 // and returned together so the broker retries, but each resource is still
 // attempted.
 func (r *k8sReconciler) teardown(ctx context.Context, evt changeEvent) error {
+	if r.runtimeRegistry == nil {
+		return r.teardownLegacy(ctx, evt)
+	}
+	return r.runtimeRegistry.Teardown(ctx, evt)
+}
+
+// teardownLegacy preserves the existing ownership-aware, best-effort cleanup
+// path. Runtime adapters forward here until they own their complete resources.
+func (r *k8sReconciler) teardownLegacy(ctx context.Context, evt changeEvent) error {
 	var errs []error
 
 	// Fast path: delete the well-known names. The ownership check keeps a
@@ -1119,6 +1134,15 @@ func validateAcceleratorPartition(evt changeEvent) error {
 //
 // A failure to converge reports failed with the reason (AC7).
 func (r *k8sReconciler) applyUpsert(ctx context.Context, evt changeEvent) error {
+	if r.runtimeRegistry == nil {
+		return r.applyUpsertLegacy(ctx, evt)
+	}
+	return r.runtimeRegistry.Apply(ctx, evt)
+}
+
+// applyUpsertLegacy is the existing, fully featured reconciler. Runtime
+// adapters deliberately forward here until their native builders are migrated.
+func (r *k8sReconciler) applyUpsertLegacy(ctx context.Context, evt changeEvent) error {
 	// The desired workload is composed from the event alone, so an event
 	// without an engine image cannot start the selected engine. Every
 	// publisher resolves the image before publishing; a missing image is a
