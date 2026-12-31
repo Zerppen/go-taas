@@ -165,13 +165,24 @@ type statusReport struct {
 // autoscalingStatus is the autoscaling status block inside a status
 // report (feature #16, §6.2).
 type autoscalingStatus struct {
-	State              string `json:"state"`
-	CurrentReplicas    int    `json:"current_replicas"`
-	DesiredReplicas    int    `json:"desired_replicas"`
-	CurrentConcurrency int    `json:"current_concurrency"`
-	TargetConcurrency  int    `json:"target_concurrency"`
-	LastScalingEventAt string `json:"last_scaling_event_at"`
-	ErrorReason        string `json:"error_reason"`
+	State              string                         `json:"state"`
+	CurrentReplicas    int                            `json:"current_replicas"`
+	DesiredReplicas    int                            `json:"desired_replicas"`
+	CurrentConcurrency int                            `json:"current_concurrency"`
+	TargetConcurrency  int                            `json:"target_concurrency"`
+	LastScalingEventAt string                         `json:"last_scaling_event_at"`
+	ErrorReason        string                         `json:"error_reason"`
+	RoleStatus         map[string]roleAutoscalingStatus `json:"role_status,omitempty"`
+}
+
+// roleAutoscalingStatus reports both logical Engine Groups and physical pods.
+// The group count is the scheduling unit; pod count includes TP/PP ranks.
+type roleAutoscalingStatus struct {
+	DesiredGroups int32 `json:"desired_groups"`
+	ReadyGroups   int32 `json:"ready_groups"`
+	DesiredPods   int32 `json:"desired_pods"`
+	ReadyPods     int32 `json:"ready_pods"`
+	UpdatedPods   int32 `json:"updated_pods"`
 }
 
 // k8sReconciler is the default Reconciler backed by the Kubernetes

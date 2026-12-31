@@ -340,3 +340,33 @@ func TestSGLangStatefulSetRolloutDeletesWholeStaleRankGroup(t *testing.T) {
 		assert.NoError(t, err, "unchanged group 1 should remain online")
 	}
 }
+
+func TestSGLangRoleStatusReportsGroupsAndPhysicalPods(t *testing.T) {
+	evt := sglangPDEvent()
+	r := testReconciler()
+	for _, role := range sglangPDServeRoles(evt) {
+		set := &appsv1.StatefulSet{
+			ObjectMeta: metav1.ObjectMeta{Name: sglangStatefulSetName(evt, role.Name), Namespace: reconcileNamespace},
+			Spec: appsv1.StatefulSetSpec{Replicas: ptr(role.Replicas * role.PodGroupSize)},
+			Status: appsv1.StatefulSetStatus{
+				Replicas: role.Replicas * role.PodGroupSize,
+				ReadyReplicas: (role.Replicas - 1) * role.PodGroupSize,
+				UpdatedReplicas: role.Replicas * role.PodGroupSize,
+			},
+		}
+		_, err := r.clientset.AppsV1().StatefulSets(reconcileNamespace).Create(context.Background(), set, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+	status, err := r.sglangRoleStatus(context.Background(), evt)
+	require.NoError(t, err)
+	prefill := status[serveRolePrefill]
+	decode := status[serveRoleDecode]
+	assert.Equal(t, int32(2), prefill.DesiredGroups)
+	assert.Equal(t, int32(1), prefill.ReadyGroups)
+	assert.Equal(t, int32(16), prefill.DesiredPods)
+	assert.Equal(t, int32(8), prefill.ReadyPods)
+	assert.Equal(t, int32(3), decode.DesiredGroups)
+	assert.Equal(t, int32(2), decode.ReadyGroups)
+	assert.Equal(t, int32(6), decode.DesiredPods)
+	assert.Equal(t, int32(4), decode.ReadyPods)
+}

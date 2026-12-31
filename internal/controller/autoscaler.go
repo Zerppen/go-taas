@@ -98,19 +98,29 @@ func (a *runtimeAutoscaler) applyConcurrency(ctx context.Context, msg mq.Message
 		return nil
 	}
 	policy := evt.Autoscaling
-	desired := autoscalingDesiredReplicas(report.InFlight, policy)
+	current, desired := autoscalingTargetReplicas(evt, report.InFlight, policy)
 	now := time.Now().UTC()
-	if desired < evt.Replicas && policy.CooldownSeconds > 0 {
+	if desired < current && policy.CooldownSeconds > 0 {
 		if last := a.lastScale[report.ServiceID]; !last.IsZero() && now.Sub(last) < time.Duration(policy.CooldownSeconds)*time.Second {
 			a.mu.Unlock()
 			return nil
 		}
 	}
-	if desired == evt.Replicas {
+	if desired == current {
 		a.mu.Unlock()
 		return nil
 	}
-	evt.Replicas = desired
+	// SGLang PD scales logical Decode Engine Groups. Prefill remains at its
+	// configured baseline because it serves a different throughput role.
+	// Its scale-to-zero semantics are intentionally not enabled yet: a
+	// running Prefill fleet with no Decode fleet is not a fully stopped
+	// service and must not be reported as scaled-to-zero.
+	if isSGLangNativePD(evt) {
+		evt.DecodeReplicas = desired
+		evt.Replicas = desired
+	} else {
+		evt.Replicas = desired
+	}
 	evt.EventType = "upsert"
 	body, err := json.Marshal(evt)
 	if err != nil {
@@ -131,8 +141,43 @@ func (a *runtimeAutoscaler) applyConcurrency(ctx context.Context, msg mq.Message
 
 	logger.S().Infow("controller: autoscaling desired replicas updated",
 		"service_id", report.ServiceID, "in_flight", report.InFlight,
-		"target_concurrency", policy.TargetConcurrency, "desired_replicas", desired)
+		"target_concurrency", policy.TargetConcurrency, "desired_replicas", desired, "scaled_role", autoscalingRole(evt))
 	return nil
+}
+
+
+func autoscalingRole(evt changeEvent) string {
+	if isSGLangNativePD(evt) {
+		return serveRoleDecode
+	}
+	return "worker"
+}
+
+// autoscalingTargetReplicas returns the currently configured and desired
+// logical replica count for the engine's elastic role. vLLM continues to use
+// the service-level Replicas field; SGLang PD scales Decode Engine Groups.
+func autoscalingTargetReplicas(evt changeEvent, inFlight int, policy *autoscalingPolicy) (current, desired int) {
+	if isSGLangNativePD(evt) {
+		current = evt.DecodeReplicas
+		if current < 1 {
+			current = 1
+		}
+		if policy == nil {
+			return current, current
+		}
+		rolePolicy := *policy
+		// A single surviving Prefill fleet is not scale-to-zero. Until the
+		// platform can suspend and restore both roles atomically, keep at
+		// least one Decode group and never advertise full scale-to-zero.
+		rolePolicy.ScaleToZero = false
+		if rolePolicy.MinReplicas < 1 {
+			rolePolicy.MinReplicas = 1
+		}
+		desired = autoscalingDesiredReplicas(inFlight, &rolePolicy)
+		return current, desired
+	}
+	current = evt.Replicas
+	return current, autoscalingDesiredReplicas(inFlight, policy)
 }
 
 func autoscalingDesiredReplicas(inFlight int, policy *autoscalingPolicy) int {
@@ -203,17 +248,31 @@ func (a *runtimeAutoscaler) publishStatuses(ctx context.Context) {
 			return
 		}
 		current := a.reconciler.readyReplicaCount(ctx, evt)
+		desiredReplicas := evt.Replicas
+		var roleStatus map[string]roleAutoscalingStatus
+		if isSGLangNativePD(evt) {
+			roleStatus, err = a.reconciler.sglangRoleStatus(ctx, evt)
+			if err != nil {
+				logger.S().Warnw("controller: observe SGLang Engine Groups failed", "service_id", evt.ServiceID, "err", err)
+				continue
+			}
+			desiredReplicas = 0
+			for _, role := range sglangPDServeRoles(evt) {
+				desiredReplicas += int(role.Replicas * role.PodGroupSize)
+			}
+		}
 		status := &autoscalingStatus{
 			CurrentReplicas:    current,
-			DesiredReplicas:    evt.Replicas,
+			DesiredReplicas:    desiredReplicas,
 			CurrentConcurrency: concurrency[evt.ServiceID],
 			TargetConcurrency:  evt.Autoscaling.TargetConcurrency,
 			State:              "steady",
+			RoleStatus:         roleStatus,
 		}
-		if current != evt.Replicas {
+		if current != desiredReplicas {
 			status.State = "scaling"
 		}
-		if evt.Replicas == 0 && current == 0 {
+		if desiredReplicas == 0 && current == 0 {
 			status.State = "scaled-to-zero"
 		}
 		if !lastScale[evt.ServiceID].IsZero() {

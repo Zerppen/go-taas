@@ -34,3 +34,32 @@ func TestAutoscalingDesiredReplicasScaleToZero(t *testing.T) {
 		t.Fatalf("non-idle scale-to-zero = %d, want 1", got)
 	}
 }
+
+func TestAutoscalingTargetReplicasUsesSGLangDecodeGroups(t *testing.T) {
+	policy := &autoscalingPolicy{Enabled: true, MinReplicas: 0, MaxReplicas: 8, TargetConcurrency: 10, ScaleToZero: true}
+	evt := sglangPDEvent()
+	evt.PrefillReplicas = 2
+	evt.DecodeReplicas = 3
+	current, desired := autoscalingTargetReplicas(evt, 31, policy)
+	if current != 3 || desired != 4 {
+		t.Fatalf("SGLang target = (%d,%d), want (3,4)", current, desired)
+	}
+	current, desired = autoscalingTargetReplicas(evt, 0, policy)
+	if current != 3 || desired != 1 {
+		t.Fatalf("SGLang idle target = (%d,%d), want (3,1); decode must retain one group until coordinated scale-to-zero exists", current, desired)
+	}
+	if evt.PrefillReplicas != 2 {
+		t.Fatalf("autoscaling target mutated Prefill replicas: %d", evt.PrefillReplicas)
+	}
+}
+
+func TestAutoscalingTargetReplicasKeepsVLLMServiceReplicas(t *testing.T) {
+	policy := &autoscalingPolicy{Enabled: true, MinReplicas: 1, MaxReplicas: 8, TargetConcurrency: 10}
+	evt := testChangeEvent("upsert", "vllm-demo")
+	evt.Image.Engine = "vllm"
+	evt.Replicas = 2
+	current, desired := autoscalingTargetReplicas(evt, 21, policy)
+	if current != 2 || desired != 3 {
+		t.Fatalf("vLLM target = (%d,%d), want (2,3)", current, desired)
+	}
+}

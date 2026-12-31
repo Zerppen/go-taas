@@ -773,6 +773,37 @@ func (r *k8sReconciler) applySGLangService(ctx context.Context, svc *corev1.Serv
 	return err
 }
 
+
+func (r *k8sReconciler) sglangRoleStatus(ctx context.Context, evt changeEvent) (map[string]roleAutoscalingStatus, error) {
+	out := make(map[string]roleAutoscalingStatus, 2)
+	for _, role := range sglangPDServeRoles(evt) {
+		status := roleAutoscalingStatus{
+			DesiredGroups: role.Replicas,
+			DesiredPods: role.Replicas * role.PodGroupSize,
+		}
+		set, err := r.clientset.AppsV1().StatefulSets(r.namespace).Get(ctx, sglangStatefulSetName(evt, role.Name), metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			out[role.Name] = status
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("controller: get SGLang %s StatefulSet status: %w", role.Name, err)
+		}
+		status.DesiredPods = set.Status.Replicas
+		if set.Spec.Replicas != nil {
+			status.DesiredPods = *set.Spec.Replicas
+		}
+		status.ReadyPods = set.Status.ReadyReplicas
+		status.UpdatedPods = set.Status.UpdatedReplicas
+		if role.PodGroupSize > 0 {
+			status.DesiredGroups = status.DesiredPods / role.PodGroupSize
+			status.ReadyGroups = status.ReadyPods / role.PodGroupSize
+		}
+		out[role.Name] = status
+	}
+	return out, nil
+}
+
 func (r *k8sReconciler) awaitSGLangRouterReady(ctx context.Context, evt changeEvent) error {
 	ctx, cancel := context.WithTimeout(ctx, engineReadyTimeout)
 	defer cancel()
