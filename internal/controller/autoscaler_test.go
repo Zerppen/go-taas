@@ -1,8 +1,12 @@
 package controller
 
 import (
+	"context"
+	"encoding/json"
 	"testing"
 	"time"
+
+	"github.com/go-taas/go-taas/pkg/mq"
 )
 
 func TestAutoscalingDesiredReplicas(t *testing.T) {
@@ -165,3 +169,125 @@ func TestAutoscalerRejectedTargetCanBeRetried(t *testing.T) {
 		t.Fatalf("stale failure cleared newer pending target: got %d, want 5", got)
 	}
 }
+
+func TestRuntimeAutoscalerRememberAndForgetTransitions(t *testing.T) {
+	a := newRuntimeAutoscaler(nil)
+	evt := testChangeEvent("upsert", "autoscale-demo")
+	evt.ServiceID = "service-1"
+	evt.Replicas = 2
+	evt.Autoscaling = &autoscalingPolicy{Enabled: true, MinReplicas: 1, MaxReplicas: 8, TargetConcurrency: 10}
+
+	a.remember(evt)
+	if got, ok := a.events[evt.ServiceID]; !ok || got.Replicas != 2 {
+		t.Fatalf("remember did not add enabled service: event=%+v present=%v", got, ok)
+	}
+
+	a.inFlight[evt.ServiceID] = 7
+	a.lastScale[evt.ServiceID] = time.Now().UTC()
+	a.pending[evt.ServiceID] = 3
+
+	disabled := evt
+	disabled.Autoscaling = &autoscalingPolicy{Enabled: false}
+	a.remember(disabled)
+	if _, ok := a.events[evt.ServiceID]; ok {
+		t.Fatal("disabled service must be removed from autoscaler working set")
+	}
+	if _, ok := a.inFlight[evt.ServiceID]; ok {
+		t.Fatal("disabled service must clear cached concurrency")
+	}
+	if _, ok := a.lastScale[evt.ServiceID]; ok {
+		t.Fatal("disabled service must clear last scaling timestamp")
+	}
+	if _, ok := a.pending[evt.ServiceID]; ok {
+		t.Fatal("disabled service must clear pending target")
+	}
+
+	a.remember(evt)
+	a.inFlight[evt.ServiceID] = 4
+	a.pending[evt.ServiceID] = 5
+	a.forget(evt.ServiceID)
+	if _, ok := a.events[evt.ServiceID]; ok {
+		t.Fatal("forget must remove service event")
+	}
+	if _, ok := a.inFlight[evt.ServiceID]; ok {
+		t.Fatal("forget must clear cached concurrency")
+	}
+	if _, ok := a.pending[evt.ServiceID]; ok {
+		t.Fatal("forget must clear pending target")
+	}
+}
+
+func TestRuntimeAutoscalerPublishesDesiredStateAndDeduplicatesPendingTarget(t *testing.T) {
+	client := mq.NewFake()
+	r := &k8sReconciler{statusPublisher: client}
+	a := newRuntimeAutoscaler(r)
+	r.autoscaler = a
+
+	evt := testChangeEvent("upsert", "autoscale-demo")
+	evt.ServiceID = "service-1"
+	evt.Replicas = 2
+	evt.Autoscaling = &autoscalingPolicy{Enabled: true, MinReplicas: 1, MaxReplicas: 8, TargetConcurrency: 10}
+	a.remember(evt)
+
+	var published []changeEvent
+	requireErr := client.Subscribe(context.Background(), mq.DefaultSubjects().InferServiceChanges, func(msg mq.Message) error {
+		var got changeEvent
+		if err := json.Unmarshal(msg.Body, &got); err != nil {
+			return err
+		}
+		published = append(published, got)
+		return nil
+	})
+	if requireErr != nil {
+		t.Fatalf("subscribe to desired-state events: %v", requireErr)
+	}
+
+	report, err := json.Marshal(concurrencyReport{ServiceID: evt.ServiceID, InFlight: 21})
+	if err != nil {
+		t.Fatalf("marshal concurrency report: %v", err)
+	}
+	if err := a.applyConcurrency(context.Background(), mq.Message{Body: report}); err != nil {
+		t.Fatalf("apply concurrency report: %v", err)
+	}
+	if len(published) != 1 {
+		t.Fatalf("published desired-state events = %d, want 1", len(published))
+	}
+	if published[0].EventType != "upsert" || published[0].Replicas != 3 {
+		t.Fatalf("published desired state = type %q replicas %d, want upsert/3", published[0].EventType, published[0].Replicas)
+	}
+	if got := a.pending[evt.ServiceID]; got != 3 {
+		t.Fatalf("pending target = %d, want 3", got)
+	}
+
+	if err := a.applyConcurrency(context.Background(), mq.Message{Body: report}); err != nil {
+		t.Fatalf("apply duplicate concurrency report: %v", err)
+	}
+	if len(published) != 1 {
+		t.Fatalf("duplicate target published again: got %d events, want 1", len(published))
+	}
+}
+
+func TestRuntimeAutoscalerPublishFailureDoesNotReservePendingTarget(t *testing.T) {
+	closedClient := mq.NewFake()
+	_ = closedClient.Close()
+	r := &k8sReconciler{statusPublisher: closedClient}
+	a := newRuntimeAutoscaler(r)
+
+	evt := testChangeEvent("upsert", "autoscale-demo")
+	evt.ServiceID = "service-1"
+	evt.Replicas = 1
+	evt.Autoscaling = &autoscalingPolicy{Enabled: true, MinReplicas: 1, MaxReplicas: 8, TargetConcurrency: 10}
+	a.remember(evt)
+
+	body, err := json.Marshal(concurrencyReport{ServiceID: evt.ServiceID, InFlight: 21})
+	if err != nil {
+		t.Fatalf("marshal concurrency report: %v", err)
+	}
+	if err := a.applyConcurrency(context.Background(), mq.Message{Body: body}); err == nil {
+		t.Fatal("expected publish failure from closed fake client")
+	}
+	if _, ok := a.pending[evt.ServiceID]; ok {
+		t.Fatal("failed publish must not reserve pending target")
+	}
+}
+
