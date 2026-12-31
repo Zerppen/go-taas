@@ -795,9 +795,24 @@ func (r *k8sReconciler) sglangRoleStatus(ctx context.Context, evt changeEvent) (
 		}
 		status.ReadyPods = set.Status.ReadyReplicas
 		status.UpdatedPods = set.Status.UpdatedReplicas
-		if role.PodGroupSize > 0 {
-			status.DesiredGroups = status.DesiredPods / role.PodGroupSize
-			status.ReadyGroups = status.ReadyPods / role.PodGroupSize
+		// A logical Engine Group is ready only when its rank-0 discovery
+		// endpoint is published. Dividing ReadyReplicas by PodGroupSize can
+		// overcount when Kubernetes reports ready ranks from different groups.
+		for replica := int32(0); replica < role.Replicas; replica++ {
+			endpointName := sglangLeaderServiceName(evt, role.Name, replica)
+			endpoints, endpointErr := r.clientset.CoreV1().Endpoints(r.namespace).Get(ctx, endpointName, metav1.GetOptions{})
+			if apierrors.IsNotFound(endpointErr) {
+				continue
+			}
+			if endpointErr != nil {
+				return nil, fmt.Errorf("controller: get SGLang %s Engine Group %d endpoint: %w", role.Name, replica, endpointErr)
+			}
+			for _, subset := range endpoints.Subsets {
+				if len(subset.Addresses) > 0 {
+					status.ReadyGroups++
+					break
+				}
+			}
 		}
 		out[role.Name] = status
 	}

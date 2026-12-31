@@ -356,6 +356,14 @@ func TestSGLangRoleStatusReportsGroupsAndPhysicalPods(t *testing.T) {
 		}
 		_, err := r.clientset.AppsV1().StatefulSets(reconcileNamespace).Create(context.Background(), set, metav1.CreateOptions{})
 		require.NoError(t, err)
+		for replica := int32(0); replica < role.Replicas-1; replica++ {
+			endpoint := &corev1.Endpoints{
+				ObjectMeta: metav1.ObjectMeta{Name: sglangLeaderServiceName(evt, role.Name, replica), Namespace: reconcileNamespace},
+				Subsets: []corev1.EndpointSubset{{Addresses: []corev1.EndpointAddress{{IP: "10.0.0.1"}}}},
+			}
+			_, err := r.clientset.CoreV1().Endpoints(reconcileNamespace).Create(context.Background(), endpoint, metav1.CreateOptions{})
+			require.NoError(t, err)
+		}
 	}
 	status, err := r.sglangRoleStatus(context.Background(), evt)
 	require.NoError(t, err)
