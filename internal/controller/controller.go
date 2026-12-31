@@ -166,7 +166,9 @@ func (c *Controller) Run(ctx context.Context) error {
 		RunAutoscaling(context.Context)
 	}); ok {
 		go func() {
-			if err := mq.SubscribeDurable(ctx, c.client, subjects.InferServiceConcurrency, "", autoscaler.ApplyConcurrencyReport); err != nil {
+			if err := mq.SubscribeDurable(ctx, c.client, subjects.InferServiceConcurrency, "", func(msg mq.Message) error {
+				return autoscaler.ApplyConcurrencyReport(ctx, msg)
+			}); err != nil {
 				errCh <- err
 			}
 		}()
