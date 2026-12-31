@@ -898,6 +898,10 @@ func (r *k8sReconciler) teardown(ctx context.Context, evt changeEvent) error {
 // teardownLegacy preserves the existing ownership-aware, best-effort cleanup
 // path. Runtime adapters forward here until they own their complete resources.
 func (r *k8sReconciler) teardownLegacy(ctx context.Context, evt changeEvent) error {
+	return r.teardownWithRuntime(ctx, evt, false)
+}
+
+func (r *k8sReconciler) teardownWithRuntime(ctx context.Context, evt changeEvent, nativeSGLang bool) error {
 	var errs []error
 
 	// Fast path: delete the well-known names. The ownership check keeps a
@@ -931,8 +935,10 @@ func (r *k8sReconciler) teardownLegacy(ctx context.Context, evt changeEvent) err
 	if err := r.deleteRdmaClaimTemplate(ctx, evt); err != nil {
 		errs = append(errs, fmt.Errorf("controller: delete rdma claim template %s: %w", rdmaClaimTemplateName(evt), err))
 	}
-	if err := r.deleteSGLangPDResources(ctx, evt); err != nil {
-		errs = append(errs, fmt.Errorf("controller: delete SGLang PD resources: %w", err))
+	if !nativeSGLang {
+		if err := r.deleteSGLangPDResources(ctx, evt); err != nil {
+			errs = append(errs, fmt.Errorf("controller: delete SGLang PD resources: %w", err))
+		}
 	}
 
 	// Backstop: sweep every resource still labeled with the service id.
@@ -1165,6 +1171,13 @@ func (r *k8sReconciler) applyUpsert(ctx context.Context, evt changeEvent) error 
 // applyUpsertLegacy is the existing, fully featured reconciler. Runtime
 // adapters deliberately forward here until their native builders are migrated.
 func (r *k8sReconciler) applyUpsertLegacy(ctx context.Context, evt changeEvent) error {
+	return r.applyUpsertWithRuntime(ctx, evt, false)
+}
+
+// applyUpsertWithRuntime keeps shared validation, ownership, storage, status and
+// readiness semantics in one place while the selected runtime owns workload
+// creation and teardown.
+func (r *k8sReconciler) applyUpsertWithRuntime(ctx context.Context, evt changeEvent, nativeSGLang bool) error {
 	// The desired workload is composed from the event alone, so an event
 	// without an engine image cannot start the selected engine. Every
 	// publisher resolves the image before publishing; a missing image is a
@@ -1248,16 +1261,10 @@ func (r *k8sReconciler) applyUpsertLegacy(ctx context.Context, evt changeEvent) 
 		}
 	}
 	if isSGLangNativePD(evt) {
-		if r.gangScheduling() && !r.usesHAMiScheduler(evt) {
-			if err := applyPodGroup(ctx, r.dynamic, r.buildPodGroup(evt)); err != nil {
-				return r.reportFailure(ctx, evt, err)
-			}
-		} else if r.usesHAMiScheduler(evt) {
-			if err := deleteUnstructuredOwnedBy(ctx, r.dynamic, podGroupGVR, r.namespace, podGroupName(evt), evt.ServiceID); err != nil {
-				return r.reportFailure(ctx, evt, err)
-			}
+		if !nativeSGLang {
+			return r.reportFailure(ctx, evt, fmt.Errorf("controller: SGLang PD requires native runtime adapter"))
 		}
-		if err := r.applySGLangPD(ctx, evt); err != nil {
+		if err := r.applySGLangNativeWorkload(ctx, evt); err != nil {
 			return r.reportFailure(ctx, evt, err)
 		}
 	} else if r.dynamic != nil {

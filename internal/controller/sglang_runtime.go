@@ -17,12 +17,32 @@ type sglangNativeRuntime struct {
 	reconciler *k8sReconciler
 }
 
+
+// applySGLangNativeWorkload is the SGLang PD workload builder entry point.
+// It owns gang membership and all native StatefulSet/Service/Router resources;
+// shared reconciliation concerns remain in applyUpsertWithRuntime.
+func (r *k8sReconciler) applySGLangNativeWorkload(ctx context.Context, evt changeEvent) error {
+	if r.gangScheduling() && !r.usesHAMiScheduler(evt) {
+		if err := applyPodGroup(ctx, r.dynamic, r.buildPodGroup(evt)); err != nil {
+			return err
+		}
+	} else if r.usesHAMiScheduler(evt) {
+		if err := deleteUnstructuredOwnedBy(ctx, r.dynamic, podGroupGVR, r.namespace, podGroupName(evt), evt.ServiceID); err != nil {
+			return err
+		}
+	}
+	return r.applySGLangPD(ctx, evt)
+}
+
 func (a *sglangNativeRuntime) Apply(ctx context.Context, evt changeEvent) error {
-	return a.reconciler.applyUpsertLegacy(ctx, evt)
+	return a.reconciler.applyUpsertWithRuntime(ctx, evt, true)
 }
 
 func (a *sglangNativeRuntime) Teardown(ctx context.Context, evt changeEvent) error {
-	return a.reconciler.teardownLegacy(ctx, evt)
+	if err := a.reconciler.deleteSGLangPDResources(ctx, evt); err != nil {
+		return err
+	}
+	return a.reconciler.teardownWithRuntime(ctx, evt, true)
 }
 
 func (a *sglangNativeRuntime) EnginePodSelector(evt changeEvent) string {

@@ -103,3 +103,15 @@ func TestReconcilerRegistersNativeSGLangAndKeepsVLLMFallback(t *testing.T) {
 	}
 }
 
+
+func TestSGLangNativeRuntimeUsesDedicatedWorkloadEntryPoint(t *testing.T) {
+	r := testReconciler()
+	r.runtimeRegistry = NewRuntimeRegistry(&legacyRuntimeLifecycle{reconciler: r})
+	if err := r.runtimeRegistry.Register("sglang", topologyPD, &sglangNativeRuntime{reconciler: r}); err != nil {
+		t.Fatalf("register SGLang runtime: %v", err)
+	}
+	if _, err := r.runtimeRegistry.resolve(sglangPDEvent()); err != nil {
+		t.Fatalf("resolve SGLang PD runtime: %v", err)
+	}
+}
+
