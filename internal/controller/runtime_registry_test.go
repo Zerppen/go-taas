@@ -51,9 +51,9 @@ func TestRuntimeRegistryDispatchesExactEngineTopology(t *testing.T) {
 		t.Fatalf("Register() error = %v", err)
 	}
 	evt := changeEvent{ServiceID: "svc-1", Image: struct {
-		ImageID string `json:"image_id"`
+		ImageID   string `json:"image_id"`
 		Reference string `json:"reference"`
-		Engine string `json:"engine"`
+		Engine    string `json:"engine"`
 	}{Engine: "sglang"}, Topology: "pd"}
 	if err := registry.Apply(context.Background(), evt); err != nil {
 		t.Fatalf("Apply() error = %v", err)
@@ -150,9 +150,9 @@ func TestRuntimeRegistryDispatchesReadinessAndObservationMethods(t *testing.T) {
 	requireNoError(registry.Register("sglang", topologyPD, adapter))
 	evt := changeEvent{
 		Image: struct {
-			ImageID string `json:"image_id"`
+			ImageID   string `json:"image_id"`
 			Reference string `json:"reference"`
-			Engine string `json:"engine"`
+			Engine    string `json:"engine"`
 		}{Engine: "sglang"},
 		Topology: topologyPD,
 	}
