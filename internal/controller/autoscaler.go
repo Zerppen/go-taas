@@ -140,6 +140,14 @@ func (a *runtimeAutoscaler) applyConcurrency(ctx context.Context, msg mq.Message
 		return nil
 	}
 	policy := evt.Autoscaling
+	// When Prometheus is configured, native SGLang PD role loads come only
+	// from the role-labelled internal metrics collector. Ignore legacy
+	// Gateway reports (which have no role and represent service-wide
+	// concurrency) so they cannot overwrite Decode's queue-based decision.
+	if isSGLangNativePD(evt) && a.reconciler.sglangMetrics != nil && strings.TrimSpace(report.Role) == "" {
+		a.mu.Unlock()
+		return nil
+	}
 	role, validRole := autoscalingReportRole(evt, report.Role)
 	if !validRole {
 		a.mu.Unlock()
