@@ -60,7 +60,15 @@ func (a *runtimeAutoscaler) collectSGLangMetrics(ctx context.Context) {
 	a.mu.RUnlock()
 
 	for _, evt := range events {
-		for _, role := range sglangPDServeRoles(evt) {
+		// Preserve the established decode-only autoscaling default. The
+		// role-aware applyConcurrency path can accept an explicit Prefill
+		// report later, but metrics collection must not silently opt every
+		// SGLang PD service into independent Prefill scaling.
+		roles := sglangPDServeRoles(evt)
+		for _, role := range roles {
+			if role.Name == serveRolePrefill {
+				continue
+			}
 			load, err := a.reconciler.sglangMetrics.queueDepth(ctx, a.reconciler.clientset, a.reconciler.namespace, evt, role)
 			if err != nil {
 				logger.S().Warnw("controller: SGLang Prometheus autoscaling sample unavailable; keeping current replicas",
