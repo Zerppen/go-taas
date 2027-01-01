@@ -523,8 +523,8 @@ func (r *k8sReconciler) applySGLangRole(ctx context.Context, evt changeEvent, ro
 	}
 	for i := range services.Items {
 		if !wanted[services.Items[i].Name] {
-			if err := r.clientset.CoreV1().Services(r.namespace).Delete(ctx, services.Items[i].Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
-				return err
+			if err := r.drainSGLangDiscoveryService(ctx, evt, role, services.Items[i].Name); err != nil {
+				return fmt.Errorf("controller: drain SGLang %s Engine Group discovery Service %s: %w", role.Name, services.Items[i].Name, err)
 			}
 		}
 	}
