@@ -133,7 +133,6 @@ func (a *runtimeAutoscaler) applyConcurrency(ctx context.Context, msg mq.Message
 	}
 
 	a.mu.Lock()
-	a.inFlight[report.ServiceID] = report.InFlight
 	evt, ok := a.events[report.ServiceID]
 	if !ok || evt.Autoscaling == nil || !evt.Autoscaling.Enabled {
 		a.mu.Unlock()
@@ -147,6 +146,21 @@ func (a *runtimeAutoscaler) applyConcurrency(ctx context.Context, msg mq.Message
 	if isSGLangNativePD(evt) && a.reconciler.sglangMetrics != nil && strings.TrimSpace(report.Role) == "" {
 		a.mu.Unlock()
 		return nil
+	}
+	// Keep the latest role sample for status reporting only after rejecting
+	// legacy service-wide Gateway reports.
+	a.inFlight[report.ServiceID] = report.InFlight
+	// A Prefill and Decode sample can be published in the same collection
+	// cycle before the reconciler feeds either desired state back into events.
+	// Carry the first role's pending target into the second role's event so
+	// the latter cannot overwrite the former with stale replica counts.
+	if isSGLangNativePD(evt) {
+		if pending, ok := a.pendingPrefill[report.ServiceID]; ok {
+			evt.PrefillReplicas = pending
+		}
+		if pending, ok := a.pending[report.ServiceID]; ok {
+			evt.DecodeReplicas = pending
+		}
 	}
 	role, validRole := autoscalingReportRole(evt, report.Role)
 	if !validRole {
