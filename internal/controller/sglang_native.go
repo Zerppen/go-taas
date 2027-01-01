@@ -496,7 +496,7 @@ func (r *k8sReconciler) applySGLangRole(ctx context.Context, evt changeEvent, ro
 		name := sglangLeaderServiceName(evt, role.Name, replica)
 		serviceLabels := cloneStringMap(labels)
 		serviceLabels["go-taas.com/discovery"] = "sglang-router"
-		svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.namespace, Labels: serviceLabels}, Spec: corev1.ServiceSpec{Selector: map[string]string{"statefulset.kubernetes.io/pod-name": setName + "-" + strconv.Itoa(int(leaderOrdinal))}, Ports: []corev1.ServicePort{{Name: "http", Port: enginePort, TargetPort: intstr.FromInt32(enginePort)}}}}
+		svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.namespace, Labels: serviceLabels, Annotations: map[string]string{}}, Spec: corev1.ServiceSpec{Selector: map[string]string{"statefulset.kubernetes.io/pod-name": setName + "-" + strconv.Itoa(int(leaderOrdinal))}, Ports: []corev1.ServicePort{{Name: "http", Port: enginePort, TargetPort: intstr.FromInt32(enginePort)}}}}
 		if err := r.applySGLangService(ctx, svc); err != nil {
 			return fmt.Errorf("controller: apply SGLang %s leader Service: %w", role.Name, err)
 		}
@@ -766,7 +766,11 @@ func (r *k8sReconciler) applySGLangService(ctx context.Context, svc *corev1.Serv
 	if !ownedByService(existing.Labels, svc.Labels[labelServiceID]) {
 		return fmt.Errorf("service %s is not owned by this service", svc.Name)
 	}
-	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"labels": svc.Labels}, "spec": map[string]any{"selector": svc.Spec.Selector, "ports": svc.Spec.Ports, "publishNotReadyAddresses": svc.Spec.PublishNotReadyAddresses}})
+	metadata := map[string]any{"labels": svc.Labels}
+	if svc.Annotations != nil {
+		metadata["annotations"] = svc.Annotations
+	}
+	patch, err := json.Marshal(map[string]any{"metadata": metadata, "spec": map[string]any{"selector": svc.Spec.Selector, "ports": svc.Spec.Ports, "publishNotReadyAddresses": svc.Spec.PublishNotReadyAddresses}})
 	if err != nil {
 		return err
 	}

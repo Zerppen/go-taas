@@ -1,0 +1,87 @@
+package controller
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
+)
+
+func TestSGLangEngineGroupLoadUsesOnlySelectedRankZeroPod(t *testing.T) {
+	var queries []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		query := r.Form.Get("query")
+		queries = append(queries, query)
+		value := "0"
+		if strings.HasPrefix(query, "count(") {
+			value = "1"
+		}
+		_, _ = fmt.Fprintf(w, "{\"status\":\"success\",\"data\":{\"resultType\":\"vector\",\"result\":[{\"metric\":{},\"value\":[1700000000,\"%s\"]}]}}", value)
+	}))
+	defer server.Close()
+
+	evt := changeEvent{Name: "demo", ServiceID: "service-1"}
+	role := serveRole{Name: serveRoleDecode, Replicas: 2, PodGroupSize: 2}
+	leader := sglangStatefulSetName(evt, role.Name) + "-2"
+	client := fake.NewSimpleClientset(&corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: leader, Namespace: "taas-infer", Labels: map[string]string{
+			labelServiceID: "service-1",
+			"go-taas.com/component": sglangEngineComponent,
+			"go-taas.com/role": serveRoleDecode,
+		}},
+		Status: corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
+	})
+	source := newSGLangPrometheusMetrics(server.URL, "taas-infer", time.Second)
+	load, err := source.engineGroupLoad(context.Background(), client, "taas-infer", evt, role, 1)
+	if err != nil {
+		t.Fatalf("engineGroupLoad() error = %v", err)
+	}
+	if load != 0 {
+		t.Fatalf("engineGroupLoad() = %d, want 0", load)
+	}
+	if len(queries) != 2 {
+		t.Fatalf("got %d Prometheus queries, want 2", len(queries))
+	}
+	for _, query := range queries {
+		for _, want := range []string{sglangQueueMetric, sglangRunningMetric, leader, `namespace="taas-infer"`, "timestamp("} {
+			if !strings.Contains(query, want) {
+				t.Errorf("query %q does not contain %q", query, want)
+			}
+		}
+	}
+}
+
+func TestSGLangEngineGroupLoadFailsClosedWhenLeaderOrMetricsMissing(t *testing.T) {
+	evt := changeEvent{Name: "demo", ServiceID: "service-1"}
+	role := serveRole{Name: serveRoleDecode, Replicas: 1, PodGroupSize: 1}
+	source := newSGLangPrometheusMetrics("http://127.0.0.1:1", "taas-infer", time.Second)
+	if _, err := source.engineGroupLoad(context.Background(), fake.NewSimpleClientset(), "taas-infer", evt, role, 0); err == nil || !strings.Contains(err.Error(), "is not ready") {
+		t.Fatalf("engineGroupLoad() error = %v, want leader-not-ready error", err)
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("{\"status\":\"success\",\"data\":{\"resultType\":\"vector\",\"result\":[]}}"))
+	}))
+	defer server.Close()
+	leader := sglangStatefulSetName(evt, role.Name) + "-0"
+	client := fake.NewSimpleClientset(&corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: leader, Namespace: "taas-infer", Labels: map[string]string{
+			labelServiceID: "service-1",
+			"go-taas.com/component": sglangEngineComponent,
+			"go-taas.com/role": serveRoleDecode,
+		}},
+		Status: corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
+	})
+	source = newSGLangPrometheusMetrics(server.URL, "taas-infer", time.Second)
+	if _, err := source.engineGroupLoad(context.Background(), client, "taas-infer", evt, role, 0); err == nil || !strings.Contains(err.Error(), "missing or stale") {
+		t.Fatalf("engineGroupLoad() error = %v, want missing-metrics error", err)
+	}
+}
