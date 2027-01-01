@@ -1054,9 +1054,9 @@ message GetInferenceEndpointResponse {
   string base_url = 2;
 }
 
-// AutoscalingPolicy is the six-field autoscaling policy (feature #16,
-// AD2). It is stored as a jsonb column on inference_services and as the
-// singleton global-default row.
+// AutoscalingPolicy is the autoscaling policy (feature #16, AD2).
+// It is stored as a jsonb column on inference_services and as the
+// singleton global-default row. PrefillEnabled is per-service only.
 message AutoscalingPolicy {
   bool enabled = 1;
   int32 min_replicas = 2;
