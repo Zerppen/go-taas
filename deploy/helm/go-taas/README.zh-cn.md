@@ -506,9 +506,11 @@ secrets:
 | `gatewayPlugin.enabled` / `failOpen` / `cacheTTL` / `verifyTimeout` | `false` / `false` / `30s` / `500ms` | 校验 API Key 并上报计量的 Wasm 过滤器 |
 | `monitoring.prometheusURL` | `""` | Prometheus 地址；为空时回退到控制器自身采集的样本 |
 | `monitoring.inferenceNamespace` | `taas-infer` | PromQL 查询限定的命名空间 |
-| `monitoring.inferenceServiceMonitor.*` | 启用 | 通过 KServe 工作负载 Service 抓取引擎自身指标的 ServiceMonitor（需要 Prometheus Operator CRD） |
+| `monitoring.inferenceServiceMonitor.*` | 启用 | 抓取 KServe 与原生 SGLang Engine Service 的 ServiceMonitor（需要 Prometheus Operator CRD）；会补充 `namespace` / `pod` 目标标签 |
 | `monitoring.gpuUtilizationMetric` / `gpuMemory*Metric` | DCGM | GPU 指标名；HAMi vGPU 集群使用 `hami_container_device_utilization_ratio` 与 `hami_vgpu_memory_*_bytes` |
 | `configOverrides` | `{}` | 最后合并的原始配置文件 |
+
+设置 `monitoring.prometheusURL` 后，Controller 也会使用该 Prometheus 实例驱动原生 SGLang PD 自动扩缩容。SGLang 提供调度器指标 `sglang:num_running_reqs` 和 `sglang:num_queue_reqs`；ServiceMonitor 会从 Kubernetes 抓取目标补充 `namespace`、`pod` 标签，使 Controller 能准确定位每个 Engine Group 的 rank-0 Pod。为保持兼容，默认仍然只自动伸缩 **Decode**，不会自动调整 Prefill 副本。需要预先安装 Prometheus Operator CRD，并确保 ServiceMonitor 标签符合 Prometheus 实例的选择器。
 
 `values.schema.json` 校验类型、`mode` 与 `service.type` 枚举以及端口范围；无法用 Schema 表达的跨字段规则（external 依赖必须有 host、external 数据库必须提供密码或设置 `secrets.existingSecret`）由模板给出明确报错。
 

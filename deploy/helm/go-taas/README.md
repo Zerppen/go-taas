@@ -639,9 +639,11 @@ Three mechanisms, highest precedence first:
 | `modelRouter.enabled` / `replicaCount` / `refreshInterval` | `false` / `2` / `30s` | serves provider-backed models on the data plane by choosing between the provider and the inference gateway |
 | `monitoring.prometheusURL` | `""` | Prometheus base URL; empty falls back to the controller's own samples |
 | `monitoring.inferenceNamespace` | `taas-infer` | Namespace the PromQL queries scope to |
-| `monitoring.inferenceServiceMonitor.*` | enabled | ServiceMonitor scraping the engine's own metrics through the KServe workload Service (needs the Prometheus Operator CRDs) |
+| `monitoring.inferenceServiceMonitor.*` | enabled | ServiceMonitor scraping KServe and native SGLang Engine Services (needs the Prometheus Operator CRDs); adds `namespace` / `pod` target labels |
 | `monitoring.gpuUtilizationMetric` / `gpuMemory*Metric` | DCGM | GPU exporter metric names; a HAMi vGPU cluster uses `hami_container_device_utilization_ratio` and `hami_vgpu_memory_*_bytes` |
 | `configOverrides` | `{}` | raw configuration file merged last |
+
+When `monitoring.prometheusURL` is set, the Controller also uses that Prometheus endpoint for native SGLang PD autoscaling. SGLang exports the scheduler gauges `sglang:num_running_reqs` and `sglang:num_queue_reqs`; the ServiceMonitor attaches Kubernetes `namespace` and `pod` target labels so the Controller can select the rank-0 Pod of each Engine Group. The default remains **Decode-only** to preserve existing behavior; Prefill replicas are not automatically changed. The Prometheus Operator CRDs must be installed, and the ServiceMonitor labels must match the Prometheus instance's selector.
 
 `values.schema.json` validates the types, the `mode` and `service.type`
 enumerations and the port ranges; cross-field rules (an external dependency
