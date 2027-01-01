@@ -17,6 +17,10 @@ const autoscalingStatusInterval = 15 * time.Second
 type concurrencyReport struct {
 	ServiceID string `json:"service_id"`
 	InFlight  int    `json:"in_flight"`
+	// Role is optional for backward compatibility. SGLang PD reports may
+	// target "prefill" or "decode"; an omitted role keeps the historical
+	// decode-only behavior. vLLM continues to use the service-level worker.
+	Role string `json:"role,omitempty"`
 }
 
 // runtimeAutoscaler is a deliberately small controller-side autoscaler. It
@@ -30,7 +34,8 @@ type runtimeAutoscaler struct {
 	events     map[string]changeEvent
 	inFlight   map[string]int
 	lastScale  map[string]time.Time
-	pending    map[string]int
+	pending        map[string]int
+	pendingPrefill map[string]int
 }
 
 func newRuntimeAutoscaler(r *k8sReconciler) *runtimeAutoscaler {
@@ -39,7 +44,8 @@ func newRuntimeAutoscaler(r *k8sReconciler) *runtimeAutoscaler {
 		events:     make(map[string]changeEvent),
 		inFlight:   make(map[string]int),
 		lastScale:  make(map[string]time.Time),
-		pending:    make(map[string]int),
+		pending:        make(map[string]int),
+		pendingPrefill: make(map[string]int),
 	}
 }
 
@@ -56,11 +62,16 @@ func (a *runtimeAutoscaler) remember(evt changeEvent) {
 		delete(a.inFlight, evt.ServiceID)
 		delete(a.lastScale, evt.ServiceID)
 		delete(a.pending, evt.ServiceID)
+		delete(a.pendingPrefill, evt.ServiceID)
 		return
 	}
 	if pending, ok := a.pending[evt.ServiceID]; ok && pending == autoscalingEventReplicas(evt) {
 		a.lastScale[evt.ServiceID] = time.Now().UTC()
 		delete(a.pending, evt.ServiceID)
+	}
+	if pending, ok := a.pendingPrefill[evt.ServiceID]; ok && pending == evt.PrefillReplicas {
+		a.lastScale[evt.ServiceID] = time.Now().UTC()
+		delete(a.pendingPrefill, evt.ServiceID)
 	}
 	a.events[evt.ServiceID] = evt
 }
@@ -72,6 +83,9 @@ func (a *runtimeAutoscaler) reject(evt changeEvent) {
 	a.mu.Lock()
 	if pending, ok := a.pending[evt.ServiceID]; ok && pending == autoscalingEventReplicas(evt) {
 		delete(a.pending, evt.ServiceID)
+	}
+	if pending, ok := a.pendingPrefill[evt.ServiceID]; ok && pending == evt.PrefillReplicas {
+		delete(a.pendingPrefill, evt.ServiceID)
 	}
 	a.mu.Unlock()
 }
@@ -92,6 +106,7 @@ func (a *runtimeAutoscaler) forget(serviceID string) {
 	delete(a.inFlight, serviceID)
 	delete(a.lastScale, serviceID)
 	delete(a.pending, serviceID)
+	delete(a.pendingPrefill, serviceID)
 	a.mu.Unlock()
 }
 
@@ -125,7 +140,13 @@ func (a *runtimeAutoscaler) applyConcurrency(ctx context.Context, msg mq.Message
 		return nil
 	}
 	policy := evt.Autoscaling
-	current, desired := autoscalingTargetReplicas(evt, report.InFlight, policy)
+	role, validRole := autoscalingReportRole(evt, report.Role)
+	if !validRole {
+		a.mu.Unlock()
+		logger.S().Warnw("controller: unsupported autoscaling report role; skipping", "service_id", report.ServiceID, "role", report.Role)
+		return nil
+	}
+	current, desired := autoscalingTargetReplicasForRole(evt, report.InFlight, policy, role)
 	now := time.Now().UTC()
 	if desired < current && policy.CooldownSeconds > 0 {
 		if last := a.lastScale[report.ServiceID]; !last.IsZero() && now.Sub(last) < time.Duration(policy.CooldownSeconds)*time.Second {
@@ -133,26 +154,32 @@ func (a *runtimeAutoscaler) applyConcurrency(ctx context.Context, msg mq.Message
 			return nil
 		}
 	}
-	if pending, ok := a.pending[report.ServiceID]; ok && pending == desired {
+	pendingTargets := a.pending
+	if isSGLangNativePD(evt) && role == serveRolePrefill {
+		pendingTargets = a.pendingPrefill
+	}
+	if pending, ok := pendingTargets[report.ServiceID]; ok && pending == desired {
 		a.mu.Unlock()
 		return nil
 	}
 	if desired == current {
-		if _, pending := a.pending[report.ServiceID]; !pending {
+		if _, pending := pendingTargets[report.ServiceID]; !pending {
 			a.mu.Unlock()
 			return nil
 		}
 	}
-	// SGLang PD scales logical Decode Engine Groups. Prefill remains at its
-	// configured baseline because it serves a different throughput role.
-	// Its scale-to-zero semantics are intentionally not enabled yet: a
-	// running Prefill fleet with no Decode fleet is not a fully stopped
-	// service and must not be reported as scaled-to-zero.
+	// PD roles are independently scalable. The legacy report without a role
+	// targets Decode, preserving the existing behavior. A role-labelled
+	// Prefill report opts into Prefill scaling; sending both role reports
+	// enables independent Prefill/Decode decisions without changing vLLM.
 	if isSGLangNativePD(evt) {
-		// Keep the generic service-level replica field unchanged. For native
-		// PD, DecodeReplicas is the autoscaled logical role count; Replicas
-		// does not represent either the Prefill or Decode fleet.
-		evt.DecodeReplicas = desired
+		switch role {
+		case serveRolePrefill:
+			evt.PrefillReplicas = desired
+		case serveRoleDecode:
+			evt.DecodeReplicas = desired
+		}
+		// Replicas is deliberately untouched: it has no PD role semantics.
 	} else {
 		evt.Replicas = desired
 	}
@@ -170,12 +197,12 @@ func (a *runtimeAutoscaler) applyConcurrency(ctx context.Context, msg mq.Message
 		a.mu.Unlock()
 		return fmt.Errorf("controller: publish autoscaling change for %s: %w", report.ServiceID, err)
 	}
-	a.pending[report.ServiceID] = desired
+	pendingTargets[report.ServiceID] = desired
 	a.mu.Unlock()
 
 	logger.S().Infow("controller: autoscaling desired replicas updated",
 		"service_id", report.ServiceID, "in_flight", report.InFlight,
-		"target_concurrency", policy.TargetConcurrency, "desired_replicas", desired, "scaled_role", autoscalingRole(evt))
+		"target_concurrency", policy.TargetConcurrency, "desired_replicas", desired, "scaled_role", role)
 	return nil
 }
 
@@ -186,12 +213,38 @@ func autoscalingRole(evt changeEvent) string {
 	return "worker"
 }
 
-// autoscalingTargetReplicas returns the currently configured and desired
-// logical replica count for the engine's elastic role. vLLM continues to use
-// the service-level Replicas field; SGLang PD scales Decode Engine Groups.
+// autoscalingReportRole resolves a report's target role. An omitted role is
+// Decode for SGLang PD (backward compatibility) and the ordinary worker for
+// vLLM. Role-labelled reports are accepted only for native SGLang PD.
+func autoscalingReportRole(evt changeEvent, requested string) (string, bool) {
+	requested = strings.ToLower(strings.TrimSpace(requested))
+	if !isSGLangNativePD(evt) {
+		return "worker", requested == ""
+	}
+	if requested == "" {
+		return serveRoleDecode, true
+	}
+	return requested, requested == serveRolePrefill || requested == serveRoleDecode
+}
+
+// autoscalingTargetReplicas returns the legacy target: vLLM worker replicas
+// or SGLang PD Decode groups when no explicit role is supplied.
 func autoscalingTargetReplicas(evt changeEvent, inFlight int, policy *autoscalingPolicy) (current, desired int) {
+	return autoscalingTargetReplicasForRole(evt, inFlight, policy, autoscalingRole(evt))
+}
+
+// autoscalingTargetReplicasForRole computes one elastic role independently.
+// SGLang PD role counts are logical Engine Groups, not physical rank pods.
+func autoscalingTargetReplicasForRole(evt changeEvent, inFlight int, policy *autoscalingPolicy, role string) (current, desired int) {
 	if isSGLangNativePD(evt) {
-		current = evt.DecodeReplicas
+		switch role {
+		case serveRolePrefill:
+			current = evt.PrefillReplicas
+		case serveRoleDecode:
+			current = evt.DecodeReplicas
+		default:
+			return 0, 0
+		}
 		if current < 1 {
 			current = 1
 		}
@@ -199,9 +252,8 @@ func autoscalingTargetReplicas(evt changeEvent, inFlight int, policy *autoscalin
 			return current, current
 		}
 		rolePolicy := *policy
-		// A single surviving Prefill fleet is not scale-to-zero. Until the
-		// platform can suspend and restore both roles atomically, keep at
-		// least one Decode group and never advertise full scale-to-zero.
+		// PD roles cannot be independently scaled to zero: the platform does
+		// not yet coordinate a full service suspension/restoration operation.
 		rolePolicy.ScaleToZero = false
 		if rolePolicy.MinReplicas < 1 {
 			rolePolicy.MinReplicas = 1

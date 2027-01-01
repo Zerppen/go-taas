@@ -267,6 +267,68 @@ func TestRuntimeAutoscalerPublishesDesiredStateAndDeduplicatesPendingTarget(t *t
 	}
 }
 
+func TestRuntimeAutoscalerPublishesSGLangPrefillTargetWithoutMutatingOtherReplicaFields(t *testing.T) {
+	client := mq.NewFake()
+	r := &k8sReconciler{statusPublisher: client}
+	a := newRuntimeAutoscaler(r)
+
+	evt := sglangPDEvent()
+	evt.ServiceID = "sglang-pd-prefill"
+	evt.PrefillReplicas = 2
+	evt.DecodeReplicas = 3
+	evt.Replicas = 7
+	evt.Autoscaling = &autoscalingPolicy{
+		Enabled: true, MinReplicas: 1, MaxReplicas: 8, TargetConcurrency: 10,
+	}
+	a.remember(evt)
+
+	var published []changeEvent
+	if err := client.Subscribe(context.Background(), mq.DefaultSubjects().InferServiceChanges, func(msg mq.Message) error {
+		var got changeEvent
+		if err := json.Unmarshal(msg.Body, &got); err != nil {
+			return err
+		}
+		published = append(published, got)
+		return nil
+	}); err != nil {
+		t.Fatalf("subscribe to desired-state events: %v", err)
+	}
+
+	body, err := json.Marshal(concurrencyReport{
+		ServiceID: evt.ServiceID, InFlight: 21, Role: serveRolePrefill,
+	})
+	if err != nil {
+		t.Fatalf("marshal Prefill concurrency report: %v", err)
+	}
+	if err := a.applyConcurrency(context.Background(), mq.Message{Body: body}); err != nil {
+		t.Fatalf("apply SGLang Prefill concurrency report: %v", err)
+	}
+	if len(published) != 1 {
+		t.Fatalf("published desired-state events = %d, want 1", len(published))
+	}
+	got := published[0]
+	if got.EventType != "upsert" || got.PrefillReplicas != 3 {
+		t.Fatalf("published SGLang desired state = type %q prefill=%d, want upsert/prefill=3", got.EventType, got.PrefillReplicas)
+	}
+	if got.DecodeReplicas != 3 {
+		t.Fatalf("Prefill autoscaling changed Decode replicas to %d, want 3", got.DecodeReplicas)
+	}
+	if got.Replicas != 7 {
+		t.Fatalf("Prefill autoscaling changed generic Replicas to %d, want 7", got.Replicas)
+	}
+	if pending := a.pendingPrefill[evt.ServiceID]; pending != 3 {
+		t.Fatalf("pending Prefill target = %d, want 3", pending)
+	}
+
+	// The regular reconcile acknowledgement commits the Prefill target.
+	a.remember(got)
+	if committed := a.events[evt.ServiceID].PrefillReplicas; committed != 3 {
+		t.Fatalf("committed Prefill replicas = %d, want 3", committed)
+	}
+	if _, ok := a.pendingPrefill[evt.ServiceID]; ok {
+		t.Fatal("successful SGLang Prefill reconcile must clear pending target")
+	}
+}
 
 func TestRuntimeAutoscalerPublishesSGLangDecodeTargetWithoutMutatingOtherReplicaFields(t *testing.T) {
 	client := mq.NewFake()
