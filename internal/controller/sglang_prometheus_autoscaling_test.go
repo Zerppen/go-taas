@@ -35,12 +35,12 @@ func TestSGLangPrometheusQueueDepthIncludesRunningAndQueuedRequests(t *testing.T
 	podName := sglangStatefulSetName(evt, role.Name) + "-0"
 	client := fake.NewSimpleClientset(&corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: podName,
+			Name:      podName,
 			Namespace: "taas-infer",
 			Labels: map[string]string{
-				labelServiceID: "service-1",
+				labelServiceID:          "service-1",
 				"go-taas.com/component": sglangEngineComponent,
-				"go-taas.com/role": serveRoleDecode,
+				"go-taas.com/role":      serveRoleDecode,
 			},
 		},
 		Status: corev1.PodStatus{Conditions: []corev1.PodCondition{{
@@ -80,9 +80,9 @@ func TestSGLangPrometheusQueueDepthFailsClosedWhenMetricMissing(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{
 			Name: podName, Namespace: "taas-infer",
 			Labels: map[string]string{
-				labelServiceID: "service-1",
+				labelServiceID:          "service-1",
 				"go-taas.com/component": sglangEngineComponent,
-				"go-taas.com/role": serveRoleDecode,
+				"go-taas.com/role":      serveRoleDecode,
 			},
 		},
 		Status: corev1.PodStatus{Conditions: []corev1.PodCondition{{
@@ -94,7 +94,6 @@ func TestSGLangPrometheusQueueDepthFailsClosedWhenMetricMissing(t *testing.T) {
 		t.Fatal("queueDepth() error = nil, want missing-metric error")
 	}
 }
-
 
 func TestFilterSGLangAutoscalingRolesPrefillOptIn(t *testing.T) {
 	roles := []serveRole{{Name: serveRolePrefill}, {Name: serveRoleDecode}}

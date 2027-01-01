@@ -94,7 +94,7 @@ type Service struct {
 	// platformAdminGuard gates the runtime RPCs on the platform
 	// administrator role: the serving runtime belongs to the platform.
 	platformAdminGuard PlatformAdminGuard
-	auditRecorder       AuditRecorder
+	auditRecorder      AuditRecorder
 
 	// userLabelResolver resolves the acting admin's user id to a display
 	// label, so the settings page shows a person rather than a UUID. Nil

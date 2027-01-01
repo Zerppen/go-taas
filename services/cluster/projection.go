@@ -24,8 +24,8 @@ type ClusterNodeHealth struct { //nolint:revive // cluster.ClusterNodeHealth is 
 // (AD4). It is replaced wholesale on each snapshot, following the
 // accelerator-inventory AD1/AD11 pattern.
 type ProjectionCache struct {
-	mu     sync.RWMutex
-	byID   map[string]*ClusterHealth
+	mu   sync.RWMutex
+	byID map[string]*ClusterHealth
 }
 
 // NewProjectionCache constructs an empty ProjectionCache.

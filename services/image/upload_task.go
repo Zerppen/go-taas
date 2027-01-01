@@ -82,21 +82,21 @@ type UploadTaskBegin struct {
 
 // UploadTaskView is one row of the upload history as the console reads it.
 type UploadTaskView struct {
-	TaskID          string `json:"taskId"`
-	ArchiveName     string `json:"archiveName"`
-	Name            string `json:"name"`
-	Tag             string `json:"tag"`
-	Accelerator     string `json:"accelerator"`
-	Engine          string `json:"engine"`
-	State           string `json:"state"`
-	BytesReceived   int64  `json:"bytesReceived"`
-	TotalBytes      int64  `json:"totalBytes"`
-	ImageID         string `json:"imageId"`
-	Reference       string `json:"reference"`
-	Message         string `json:"message"`
-	Actor           string `json:"actor"`
-	CreatedAt       int64  `json:"createdAt"`
-	UpdatedAt       int64  `json:"updatedAt"`
+	TaskID        string `json:"taskId"`
+	ArchiveName   string `json:"archiveName"`
+	Name          string `json:"name"`
+	Tag           string `json:"tag"`
+	Accelerator   string `json:"accelerator"`
+	Engine        string `json:"engine"`
+	State         string `json:"state"`
+	BytesReceived int64  `json:"bytesReceived"`
+	TotalBytes    int64  `json:"totalBytes"`
+	ImageID       string `json:"imageId"`
+	Reference     string `json:"reference"`
+	Message       string `json:"message"`
+	Actor         string `json:"actor"`
+	CreatedAt     int64  `json:"createdAt"`
+	UpdatedAt     int64  `json:"updatedAt"`
 }
 
 // view converts a row into the console-facing shape.

@@ -29,23 +29,23 @@ type concurrencyReport struct {
 // Workload creation, readiness, ownership and teardown remain in the existing
 // reconciler path; this avoids maintaining a second Kubernetes implementation.
 type runtimeAutoscaler struct {
-	reconciler *k8sReconciler
-	mu         sync.RWMutex
-	events     map[string]changeEvent
-	inFlight   map[string]int
-	lastScale     map[string]time.Time
-	lastScaleRole map[string]time.Time
-	pending       map[string]int
+	reconciler     *k8sReconciler
+	mu             sync.RWMutex
+	events         map[string]changeEvent
+	inFlight       map[string]int
+	lastScale      map[string]time.Time
+	lastScaleRole  map[string]time.Time
+	pending        map[string]int
 	pendingPrefill map[string]int
 }
 
 func newRuntimeAutoscaler(r *k8sReconciler) *runtimeAutoscaler {
 	return &runtimeAutoscaler{
-		reconciler: r,
-		events:     make(map[string]changeEvent),
-		inFlight:   make(map[string]int),
-		lastScale:     make(map[string]time.Time),
-		lastScaleRole: make(map[string]time.Time),
+		reconciler:     r,
+		events:         make(map[string]changeEvent),
+		inFlight:       make(map[string]int),
+		lastScale:      make(map[string]time.Time),
+		lastScaleRole:  make(map[string]time.Time),
 		pending:        make(map[string]int),
 		pendingPrefill: make(map[string]int),
 	}

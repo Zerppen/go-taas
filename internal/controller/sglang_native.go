@@ -774,13 +774,12 @@ func (r *k8sReconciler) applySGLangService(ctx context.Context, svc *corev1.Serv
 	return err
 }
 
-
 func (r *k8sReconciler) sglangRoleStatus(ctx context.Context, evt changeEvent) (map[string]roleAutoscalingStatus, error) {
 	out := make(map[string]roleAutoscalingStatus, 2)
 	for _, role := range sglangPDServeRoles(evt) {
 		status := roleAutoscalingStatus{
 			DesiredGroups: role.Replicas,
-			DesiredPods: role.Replicas * role.PodGroupSize,
+			DesiredPods:   role.Replicas * role.PodGroupSize,
 		}
 		set, err := r.clientset.AppsV1().StatefulSets(r.namespace).Get(ctx, sglangStatefulSetName(evt, role.Name), metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {

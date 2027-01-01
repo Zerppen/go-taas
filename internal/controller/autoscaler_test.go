@@ -12,9 +12,9 @@ import (
 func TestAutoscalingDesiredReplicas(t *testing.T) {
 	policy := &autoscalingPolicy{Enabled: true, MinReplicas: 1, MaxReplicas: 8, TargetConcurrency: 10}
 	cases := []struct {
-		name string
+		name     string
 		inFlight int
-		want int
+		want     int
 	}{
 		{name: "idle respects minimum", inFlight: 0, want: 1},
 		{name: "one replica", inFlight: 1, want: 1},
@@ -71,32 +71,31 @@ func TestAutoscalingTargetReplicasKeepsVLLMServiceReplicas(t *testing.T) {
 	}
 }
 
-
 func TestDesiredEnginePodCountForTopologies(t *testing.T) {
 	cases := []struct {
-		name string
+		name  string
 		event changeEvent
-		want int
+		want  int
 	}{
 		{
-			name: "single node replicas map one to one",
+			name:  "single node replicas map one to one",
 			event: changeEvent{Replicas: 3, Topology: "single", TensorParallelSize: 4, PipelineParallelSize: 1, GPUPerPod: 4},
-			want: 3,
+			want:  3,
 		},
 		{
-			name: "multinode replicas include every rank pod",
+			name:  "multinode replicas include every rank pod",
 			event: changeEvent{Replicas: 2, Topology: "multinode", TensorParallelSize: 8, PipelineParallelSize: 2, GPUPerPod: 2},
-			want: 16,
+			want:  16,
 		},
 		{
-			name: "multinode defaults gpu per pod to one",
+			name:  "multinode defaults gpu per pod to one",
 			event: changeEvent{Replicas: 2, Topology: "multinode", TensorParallelSize: 4, PipelineParallelSize: 1},
-			want: 8,
+			want:  8,
 		},
 		{
-			name: "invalid group shape falls back to one pod per replica",
+			name:  "invalid group shape falls back to one pod per replica",
 			event: changeEvent{Replicas: 2, Topology: "multinode", TensorParallelSize: 3, PipelineParallelSize: 1, GPUPerPod: 2},
-			want: 2,
+			want:  2,
 		},
 	}
 	for _, tc := range cases {
@@ -266,7 +265,6 @@ func TestRuntimeAutoscalerPublishesDesiredStateAndDeduplicatesPendingTarget(t *t
 		t.Fatalf("duplicate target published again: got %d events, want 1", len(published))
 	}
 }
-
 
 func TestRuntimeAutoscalerPreservesPendingPrefillWhenDecodeScalesInSameCycle(t *testing.T) {
 	client := mq.NewFake()
@@ -465,8 +463,6 @@ func TestRuntimeAutoscalerPublishFailureDoesNotReservePendingTarget(t *testing.T
 		t.Fatal("failed publish must not reserve pending target")
 	}
 }
-
-
 
 func TestAutoscalerTracksSGLangRoleCooldownsIndependently(t *testing.T) {
 	a := newRuntimeAutoscaler(nil)

@@ -14,13 +14,13 @@ func TestFVTEngineParamTemplateLifecycle(t *testing.T) {
 	env := newModelInferEnv(t)
 
 	code, body := env.call(t, http.MethodPost, "/api/v1/admin/engine-param-templates", map[string]any{
-		"name":            "fvt-template",
-		"engine":          "vllm",
-		"topology":        "single",
-		"accelerator":     "nvidia",
-		"engineArgs":      map[string]any{"max-model-len": "8192"},
-		"extraArgs":       []any{"--enable-chunked-prefill"},
-		"roleEngineArgs":  []any{map[string]any{"role": "worker", "engineArgs": map[string]any{"max-num-seqs": "32"}}},
+		"name":           "fvt-template",
+		"engine":         "vllm",
+		"topology":       "single",
+		"accelerator":    "nvidia",
+		"engineArgs":     map[string]any{"max-model-len": "8192"},
+		"extraArgs":      []any{"--enable-chunked-prefill"},
+		"roleEngineArgs": []any{map[string]any{"role": "worker", "engineArgs": map[string]any{"max-num-seqs": "32"}}},
 	}, "org-fvt")
 	require.Equal(t, http.StatusOK, code, "body: %v", body)
 	tpl, _ := body["template"].(map[string]any)

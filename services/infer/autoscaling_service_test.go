@@ -301,7 +301,6 @@ func TestAutoscalingStateProto(t *testing.T) {
 	assert.Equal(t, inferv1.AutoscalingState_AUTOSCALING_STATE_UNSPECIFIED, autoscalingStateProto("unknown"))
 }
 
-
 func TestAutoscalingPolicyPrefillEnabledRoundTrip(t *testing.T) {
 	protoPolicy := &inferv1.AutoscalingPolicy{
 		Enabled: true, MinReplicas: 1, MaxReplicas: 8,

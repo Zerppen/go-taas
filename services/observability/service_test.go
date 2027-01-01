@@ -12,8 +12,8 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
-	observabilityv1 "github.com/go-taas/go-taas/proto/taas/observability/v1"
 	apierrors "github.com/go-taas/go-taas/pkg/errors"
+	observabilityv1 "github.com/go-taas/go-taas/proto/taas/observability/v1"
 )
 
 // fakeSessionOrgResolver returns a fixed org for the user binding.

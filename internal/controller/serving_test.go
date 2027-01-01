@@ -304,7 +304,6 @@ func TestBuildLLMInferenceServiceAppliesUpdatedMultiNodeReplicaTarget(t *testing
 	}
 }
 
-
 // TestApplyLLMInferenceServiceUpdatesExistingMultiNodeReplicaTarget verifies
 // the actual create/update path: a later desired replica count replaces the
 // live LLMInferenceService spec without changing the number of rank Pods in

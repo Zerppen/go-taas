@@ -6,7 +6,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-
 // TestIsValidReportedState verifies the set of states a controller report
 // may carry: the scheduling and engine-start phases (queued, starting)
 // included, pending and terminated excluded because the RPCs own them.

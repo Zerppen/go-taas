@@ -113,14 +113,14 @@ func (r *Repository) CountSliceServices(ctx context.Context, poolID string) (int
 // SliceService is one service using a slice of the pool (feature #52,
 // FR3.3).
 type SliceService struct {
-	ServiceID   string
-	Name        string
+	ServiceID    string
+	Name         string
 	TemplateName string
-	NodeID      string
-	GPUIndex    int64
-	MemoryGiB   int64
-	ComputePct  int64
-	State       string
+	NodeID       string
+	GPUIndex     int64
+	MemoryGiB    int64
+	ComputePct   int64
+	State        string
 }
 
 // ListSliceServices returns the services using the pool's slices

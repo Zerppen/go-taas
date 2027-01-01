@@ -168,13 +168,13 @@ type statusReport struct {
 // autoscalingStatus is the autoscaling status block inside a status
 // report (feature #16, §6.2).
 type autoscalingStatus struct {
-	State              string                         `json:"state"`
-	CurrentReplicas    int                            `json:"current_replicas"`
-	DesiredReplicas    int                            `json:"desired_replicas"`
-	CurrentConcurrency int                            `json:"current_concurrency"`
-	TargetConcurrency  int                            `json:"target_concurrency"`
-	LastScalingEventAt string                         `json:"last_scaling_event_at"`
-	ErrorReason        string                         `json:"error_reason"`
+	State              string                           `json:"state"`
+	CurrentReplicas    int                              `json:"current_replicas"`
+	DesiredReplicas    int                              `json:"desired_replicas"`
+	CurrentConcurrency int                              `json:"current_concurrency"`
+	TargetConcurrency  int                              `json:"target_concurrency"`
+	LastScalingEventAt string                           `json:"last_scaling_event_at"`
+	ErrorReason        string                           `json:"error_reason"`
 	RoleStatus         map[string]roleAutoscalingStatus `json:"role_status,omitempty"`
 }
 
@@ -284,7 +284,7 @@ type k8sReconciler struct {
 	runtimeRegistry *RuntimeRegistry
 	// autoscaler tracks accepted service specs and concurrency observations.
 	// Its decisions are emitted back onto the existing desired-state subject.
-	autoscaler *runtimeAutoscaler
+	autoscaler    *runtimeAutoscaler
 	sglangMetrics *sglangPrometheusMetrics
 }
 

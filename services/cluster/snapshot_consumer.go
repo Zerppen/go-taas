@@ -18,11 +18,11 @@ type clusterSnapshot struct {
 
 // snapshotCluster is one cluster's health in a snapshot.
 type snapshotCluster struct {
-	ClusterID     string           `json:"cluster_id"`
-	Health        string           `json:"health"`
-	NodeCount     int64            `json:"node_count"`
-	LastCheckedAt int64            `json:"last_checked_at"`
-	Nodes         []snapshotNode   `json:"nodes"`
+	ClusterID     string         `json:"cluster_id"`
+	Health        string         `json:"health"`
+	NodeCount     int64          `json:"node_count"`
+	LastCheckedAt int64          `json:"last_checked_at"`
+	Nodes         []snapshotNode `json:"nodes"`
 }
 
 // snapshotNode is one node's health in a cluster.

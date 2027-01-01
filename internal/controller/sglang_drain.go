@@ -286,9 +286,9 @@ func (p *sglangPrometheusMetrics) engineGroupLoad(
 	}
 
 	selector := labels.Set{
-		labelServiceID: evt.ServiceID,
+		labelServiceID:          evt.ServiceID,
 		"go-taas.com/component": sglangEngineComponent,
-		"go-taas.com/role": role.Name,
+		"go-taas.com/role":      role.Name,
 	}.AsSelector().String()
 	pods, err := clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
 	if err != nil {

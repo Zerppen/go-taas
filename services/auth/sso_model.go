@@ -43,7 +43,7 @@ type SSOProvider struct {
 	// LDAP bind). OAuth2-only providers such as GitHub do not, so the
 	// console offers only the redirect flow and SSOPasswordLogin
 	// rejects them.
-	PasswordLogin     bool   `gorm:"not null;default:true"`
+	PasswordLogin    bool   `gorm:"not null;default:true"`
 	AttributeMapping string `gorm:"type:jsonb;not null;default:'{}'"`
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
@@ -93,8 +93,8 @@ type User struct {
 	// platform has no tenant of its own, so a platform administrator needs
 	// no membership row to carry it.
 	PlatformAdmin bool `gorm:"not null;default:false"`
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 // TableName returns the users table name.

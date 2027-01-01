@@ -109,9 +109,9 @@ func (p *sglangPrometheusMetrics) queueDepth(ctx context.Context, clientset kube
 		return 0, fmt.Errorf("invalid SGLang %s role topology", role.Name)
 	}
 	selector := labels.Set{
-		labelServiceID: evt.ServiceID,
+		labelServiceID:          evt.ServiceID,
 		"go-taas.com/component": sglangEngineComponent,
-		"go-taas.com/role": role.Name,
+		"go-taas.com/role":      role.Name,
 	}.AsSelector().String()
 	pods, err := clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
 	if err != nil {
@@ -192,8 +192,8 @@ func (p *sglangPrometheusMetrics) queryScalar(ctx context.Context, query string)
 	}
 	var payload struct {
 		Status string
-		Error string
-		Data struct {
+		Error  string
+		Data   struct {
 			Result []struct {
 				Value []json.RawMessage
 			}

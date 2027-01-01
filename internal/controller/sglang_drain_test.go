@@ -33,9 +33,9 @@ func TestSGLangEngineGroupLoadUsesOnlySelectedRankZeroPod(t *testing.T) {
 	leader := sglangStatefulSetName(evt, role.Name) + "-2"
 	client := fake.NewSimpleClientset(&corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: leader, Namespace: "taas-infer", Labels: map[string]string{
-			labelServiceID: "service-1",
+			labelServiceID:          "service-1",
 			"go-taas.com/component": sglangEngineComponent,
-			"go-taas.com/role": serveRoleDecode,
+			"go-taas.com/role":      serveRoleDecode,
 		}},
 		Status: corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
 	})
@@ -74,9 +74,9 @@ func TestSGLangEngineGroupLoadFailsClosedWhenLeaderOrMetricsMissing(t *testing.T
 	leader := sglangStatefulSetName(evt, role.Name) + "-0"
 	client := fake.NewSimpleClientset(&corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: leader, Namespace: "taas-infer", Labels: map[string]string{
-			labelServiceID: "service-1",
+			labelServiceID:          "service-1",
 			"go-taas.com/component": sglangEngineComponent,
-			"go-taas.com/role": serveRoleDecode,
+			"go-taas.com/role":      serveRoleDecode,
 		}},
 		Status: corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
 	})

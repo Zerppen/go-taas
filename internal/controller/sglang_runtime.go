@@ -15,7 +15,6 @@ type sglangNativeRuntime struct {
 	reconciler *k8sReconciler
 }
 
-
 // applySGLangNativeWorkload is the SGLang PD workload builder entry point.
 // It owns gang membership and all native StatefulSet/Service/Router resources;
 // shared reconciliation concerns remain in applyUpsertWithRuntime.

@@ -17,9 +17,9 @@ func newUUID() string { return uuid.NewString() }
 // the service_resource_metrics table (feature #37, AD2). It mirrors the
 // resourcemetrics module's read-only projection.
 type serviceResourceMetricRow struct {
-	ID           string `gorm:"primaryKey"`
-	ServiceID    string `gorm:"size:64;not null;index:idx_service_resource_metrics_service_time,priority:1;index:idx_service_resource_metrics_service_replica_time,priority:1"`
-	ReplicaIndex string `gorm:"size:32;not null;index:idx_service_resource_metrics_service_replica_time,priority:2"`
+	ID           string    `gorm:"primaryKey"`
+	ServiceID    string    `gorm:"size:64;not null;index:idx_service_resource_metrics_service_time,priority:1;index:idx_service_resource_metrics_service_replica_time,priority:1"`
+	ReplicaIndex string    `gorm:"size:32;not null;index:idx_service_resource_metrics_service_replica_time,priority:2"`
 	SampledAt    time.Time `gorm:"not null;index:idx_service_resource_metrics_service_time,priority:2"`
 	CPUPercent   float64
 	MemoryBytes  int64

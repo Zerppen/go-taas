@@ -10,9 +10,9 @@ import (
 	"google.golang.org/grpc/metadata"
 	"gorm.io/gorm"
 
-	clusterv1 "github.com/go-taas/go-taas/proto/taas/cluster/v1"
 	apierrors "github.com/go-taas/go-taas/pkg/errors"
 	"github.com/go-taas/go-taas/pkg/server"
+	clusterv1 "github.com/go-taas/go-taas/proto/taas/cluster/v1"
 )
 
 type fakeSessionOrgResolver struct{ org string }
@@ -303,6 +303,7 @@ func TestRegisterClusterEmptyName(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, apierrors.CodeClusterStateInvalid, apierrors.CodeOf(err))
 }
+
 type fakePlatformGuard struct{ platform bool }
 
 func (f fakePlatformGuard) RequirePlatformAdmin(context.Context) error {
