@@ -5,7 +5,7 @@
 | 特性点 | 控制台面分离 —— 位于 `/` 的终端用户控制台（API `/api/v1/*`）从位于 `/admin` 的管理控制台（API `/api/v1/admin/*`）中拆分出来，二者会话相互独立（backlog 第 17 行） |
 | 文档范围 | 需求分析、竞品调研、`web/src/pages/` 中每一个页面的逐页面归属判定、用户控制台的完整 UI 设计、管理控制台的信息架构变更、路由与重定向迁移方案、页面 → API 面对照表，以及编号可测的验收标准 |
 | 归属模块 | `web` 控制台（路由树、外壳、会话存储、全部页面）、`pkg/server` 网关（realm 校验、公开 provider 投影）、`auth`（会话 realm、按 realm 固定的登录路由绑定）、`metering`/`billing`（用户前缀绑定、管理侧可选组织过滤）、`tenancy`（不变） |
-| 相关文档 | [架构设计](./architecture.zh-cn.md) — 第 3.1 节控制面 Gateway、「管理员/用户面分离」 · [SSO 联邦登录与账号绑定](./sso-federation.zh-cn.md) — 登录入口、会话签发、`GetSession` · [请求日志与 API Playground](./request-logs-playground.zh-cn.md) — 迁移到用户控制台的两个页面 · [用量仪表盘与按请求成本归因](./usage-dashboard.zh-cn.md) — 两个面都存在的页面 · [余额（预付费）与配额（后付费）账户模式](./balance-quota.zh-cn.md) — 账户与余额快照 · [组织成员、角色与邀请（RBAC）](./org-members-rbac.zh-cn.md) — 控制台渲染的角色 · [按租户的模型授权](./model-authorization.zh-cn.md) — 用户面模型列表所依赖的特性 |
+| 相关文档 | [架构设计](./architecture.zh-cn.md) — 第 3.1 节控制面 Gateway、「管理员/用户面分离」 · [SSO 联邦登录与账号绑定](./sso-federation.zh-cn.md) — 登录入口、会话签发、`GetSession` · [请求日志与 API Playground](./request-logs-playground.zh-cn.md) — 迁移到用户控制台的两个页面 · [用量仪表盘与按请求成本归因](./usage-dashboard.zh-cn.md) — 两个面都存在的页面 · [余额（预付费）与配额（后付费）账户模式](./balance-quota.zh-cn.md) — 账户与余额快照 · [组织成员、角色与邀请（RBAC）](./org-members-rbac.zh-cn.md) — 控制台渲染的角色 · [按租户的模型授权](./model-authorization.zh-cn.md) — 用户面模型列表所依赖的特性 · [组织管理员控制台](./org-admin-console.zh-cn.md) — 组织控制台与共享 API Key 管理面 |
 | 状态 | 已实现 |
 
 ---
@@ -56,11 +56,12 @@ go-taas 目前只有**一个** Web 控制台。`web/src/App.tsx` 把所有路由
 | D10 | **管理控制台的主页仍是 `/admin/models`**，`/admin` 重定向到那里 | 与拆分前行为一致 —— 运维的第一件事是模型目录 |
 | D11 | **API Key 与 Playground 离开管理导航**（它们是租户自助能力）；请求日志保留租户自助页面 `/request-logs`，同时新增管理员排查页面 `/admin/request-logs`，用于跨组织排查（model-observability D12）。用量、计费账户与账单在两个面都保留为组织维度变体；管理侧账单页在计费导航分类中对平台管理员可见（带组织列与过滤器），组织控制台则保留自己的账单页 | 一个页面一个面：同时服务两类受众的能力就做成两个页面（面规则）；请求日志现在有租户自助与运维排查两类受众，因此做成两个页面；用量、计费账户与定价属运维关注点，账单也可跨组织查看，因此管理侧变体保持可见，而组织控制台保留租户作用域的页面 |
 | D12 | **被迁移的页面保留旧管理 URL 作为客户端重定向**（`/admin/api-keys` → `/api-keys`、`/admin/playground` → `/playground`）。重定向不传递任何令牌。`/admin/request-logs` 不是迁移页面的重定向：它是 model-observability D12 定义的管理员排查页 | 书签、运维手册与既有 e2e 套件继续可用；又因为目标页面强制自己的 realm，重定向永远不可能把凭证搬过面 |
-| D13 | **API Key 不引入新的角色门。** 写操作不按角色禁用，因为今天根本不存在 Key 级别的角色规则（特性 #10 只对成员与邀请 API 设门） | 一条 API 并不强制的纯前端角色门是虚假安全。本设计规定的权限拒绝状态都是后端真实会产出的：10036（角色）、10105（模型未授权）、10017（组织已禁用）、10005（组织不存在）、10038/10027（realm/会话）。Key 管理的角色门记录为待定问题 |
+| D13 | **API Key 不引入新的纯前端角色门。** 个人 Key 的写操作不按角色禁用，因为今天不存在针对个人 Key 的角色规则；组织共享 Key 仅组织所有者和管理员可创建，由服务端强制（D18）。 | 一条 API 并不强制的纯前端角色门是虚假安全。本设计规定的权限拒绝状态都是后端真实会产出的：10036（角色）、10105（模型未授权）、10017（组织已禁用）、10005（组织不存在）、10038/10027（realm/会话）。个人 Key 管理的角色门记录为待定问题 |
 | D14 | **用户控制台的 Playground 以模型为维度** —— 租户选择*模型*，永远看不到推理服务：`POST /api/v1/models/{model_id}:playground`（新增）。运维侧以服务为维度的 Playground 保留在管理前缀上，但不再有控制台页面 | 推理服务属于运维内部的编排产物（副本数、镜像、卡型）。租户是通过 OpenAI 兼容端点消费模型的，因此租户 Playground 必须建模同一个契约 |
 | D15 | **用户前缀绑定不是简单的改前缀** —— 用户面的模型列表是**掩码投影**（不含 `weight_path`，不含镜像或服务标识） | 把一个携带运维字段的响应改个前缀，等于一边宣称面分离、一边泄漏集群内部结构 |
 | D16 | **`GET /api/v1/auth/sso/providers` 是新增的匿名用户 realm 投影**，仅返回已启用的 provider（id、type、display name） | 登录页必须调用自己面的前缀（D8），而管理侧的 provider 目录会返回运维字段（issuer、client id、默认组织、JIT 开关），登录页不应收到这些 |
 | D17 | **404 视图归属于外壳，而不是某个面**：未匹配的非管理路径在 `UserShell` 内渲染，未匹配的 `/admin/...` 路径在 `AdminShell` 内渲染，各自链接回自己的主页，且两者都不发起 API 调用 | 逃出两个外壳的 404，正是用户控制台渲染出管理侧外壳的原因 |
+| D18 | **组织共享 API Key 在用户控制台 `/api-keys` 页面管理。** 页面新增「我的 Key」与「组织共享 Key」页签，使用同一用户面接口（`/api/v1/auth/api-keys?scope=mine|shared`）；创建共享 Key 时提交 `shared=true`，服务端只允许组织所有者与管理员。管理控制台不恢复 `/admin/api-keys`，用户页面不调用 `/api/v1/admin/*`（org-admin-console D7） | 共享 Key 是租户必须可见的组织资产，而用户控制台已经拥有 Key 面；把管理留在用户面既保持面边界，也让服务端保持对创建权限的权威 |
 
 ## 2. 目标与非目标
 
@@ -154,7 +155,7 @@ go-taas 目前只有**一个** Web 控制台。`web/src/App.tsx` 把所有路由
 | # | 页面（源文件） | 面 | 目标路由 | 目标 API 前缀 | 理由 |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `AccountsPage` | **管理** | `/admin/billing/accounts` | `/api/v1/admin/billing/*` | 计费账户（预付费/配额模式、消费上限、充值、退款、交易流水）是面向全部租户的资金操作。自助支付属于特性 #14，因此充值是运维动作 |
-| 2 | `ApiKeysPage` | **用户** | `/api-keys` | `/api/v1/auth/api-keys*` | Key 是租户自己给智能体用的凭证。运维不代租户签发密钥。运维依然可在 `/admin/organizations` 看到按组织的 Key **数量** |
+| 2 | `ApiKeysPage` | **用户** | `/api-keys` | `/api/v1/auth/api-keys*` | Key 是租户自己给智能体用的凭证，其中包括由组织所有者与管理员管理的组织共享 Key（D18）。运维不代租户签发密钥。运维依然可在 `/admin/organizations` 看到按组织的 Key **数量** |
 | 3 | `BillsPage` | **两者**（两个页面） | 用户 `/billing`，管理 `/admin/billing` | 用户 `/api/v1/billing/*`，管理 `/api/v1/admin/billing/*` | 租户读自己的月账单与扣费明细。管理侧变体在计费导航分类中对平台管理员可见，并带组织列与过滤器（FR5.4），使运维能跨组织检查账单 |
 | 4 | `IdentityBindingsPage` | **管理** | `/admin/identity-bindings` | `/api/v1/admin/auth/identity-bindings*` | 预先把外部身份绑定到平台账号属于联邦管理 |
 | 5 | `ImageDetailPage` | **管理** | `/admin/images/:id` | `/api/v1/admin/images/*` | 仓库 digest、占用中的服务与节点级预拉取结果都是集群运维 |
@@ -190,7 +191,7 @@ go-taas 目前只有**一个** Web 控制台。`web/src/App.tsx` 把所有路由
 | 路由 | 页面 | 用途 | API 前缀 |
 | --- | --- | --- | --- |
 | `/usage` | 自己的用量与成本 | 活动组织的 token、请求与成本、余额/配额快照、凭证下钻、CSV 导出 | `/api/v1/metering/*`、`/api/v1/billing/balance` |
-| `/api-keys` | API Key | 创建、改名、限流与吊销组织 Key，一次性显示密钥，展示推理端点 | `/api/v1/auth/api-keys*` |
+| `/api-keys` | API Key | 创建、改名、限流与吊销组织的 Key（含「组织共享 Key」页签），一次性显示密钥，展示推理端点 | `/api/v1/auth/api-keys*` |
 | `/request-logs` | 请求日志 | 组织自身调用的按请求元数据，可过滤、可下钻 | `/api/v1/metering/request-logs` |
 | `/playground` | API Playground | 用组织的一个 Key 向模型发一次测试推理，与其它调用一样计量并记日志 | `/api/v1/models`、`/api/v1/auth/api-keys`、`/api/v1/models/{model_id}:playground` |
 | `/billing` | 账单 | 组织的月账单与扣费明细下钻（只读） | `/api/v1/billing/bills`、`/api/v1/billing/charges` |
@@ -290,17 +291,17 @@ flowchart TD
 
 ### 8.3 `/api-keys` —— 自己的 API Key
 
-- **用途**：签发并治理组织智能体使用的凭证。
-- **路由**：`/api-keys`。**API**：`GET /api/v1/auth/api-keys?page.offset=&page.limit=`、`POST /api/v1/auth/api-keys`、`PUT /api/v1/auth/api-keys/{key_id}`、`POST /api/v1/auth/api-keys/{key_id}:revoke`。
-- **布局区域**：头部（`h1`「API Key」、副标题，以及一行 **Endpoint**：基础 URL `{origin}/v1/chat/completions` 与复制控件 `api-keys-endpoint-copy` —— 这是租户创建 Key 之后的下一个动作）；工具栏（「创建 API Key」，`create-api-key`）；Key 表格（`api-keys-table`）；分页；对话框。
-- **主操作**：创建 API Key。**次操作**：编辑（改名、有效期、限流）、吊销、复制端点。
+- **用途**：签发并治理组织智能体使用的凭证，包括组织在所有成员间共享的 Key（D18）。
+- **路由**：`/api-keys`。**API**：`GET /api/v1/auth/api-keys?page.offset=&page.limit=&scope=mine|shared`、`POST /api/v1/auth/api-keys`（共享 Key 提交 `shared=true`）、`PUT /api/v1/auth/api-keys/{key_id}`、`POST /api/v1/auth/api-keys/{key_id}:revoke`。全部留在用户前缀上；页面从不调用 `/api/v1/admin/*`。
+- **布局区域**：头部（`h1`「API Key」、副标题，以及一行 **Endpoint**：基础 URL `{origin}/v1/chat/completions` 与复制控件 `api-keys-endpoint-copy` —— 这是租户创建 Key 之后的下一个动作）；创建控件（`create-api-key`，在共享页签中为 `create-shared-api-key`）；范围页签（`api-keys-tab-mine`、`api-keys-tab-shared`）与共享管理说明（`api-keys-shared-note`）；Key 表格（`api-keys-table`）；分页；对话框。
+- **主操作**：创建 API Key（共享页签中为创建共享 API Key）。**次操作**：切换范围页签、编辑（改名、有效期、限流）、吊销、复制端点。
 - **表格列**：名称 · Key（`prefix…` 等宽字体，永不显示密钥）· 状态（`StateBadge`：active / revoked / expired）· 限流（`{rpm}/分钟 · {tpm}/分钟`，两者为 0 时显示「不限」—— 特性 #11）· 创建时间 · 过期时间（未设置时显示「永不过期」）· 操作（编辑、吊销）。每页 20 行分页；状态过滤器映射到 API 的服务端 `active_only`（`api-keys-filter-status`：全部 / 仅有效）；名称搜索只过滤**已加载页**，并在占位符中写明（「过滤当前页」）。
 - **对话框**：
-  - *创建 API Key*（`create-dialog`）：字段 名称（`key-name-input`，必填，1–64 字符，同组织内唯一 → 重复文案「同名 Key 已存在。」）、有效期（`key-expiry-select`：永不过期 / 30 天 / 90 天 / 365 天）、限流 RPM（`rate-limit-rpm`，可选非负整数，「0 = 不限」）、限流 TPM（`rate-limit-tpm`，同上）。请求进行中或名称为空时提交禁用。
+  - *创建 API Key*（`create-dialog`）：字段 名称（`key-name-input`，必填，1–64 字符，同组织内唯一 → 重复文案「同名 Key 已存在。」）、有效期（`key-expiry-select`：永不过期 / 30 天 / 90 天 / 365 天）、限流 RPM（`rate-limit-rpm`，可选非负整数，「0 = 不限」）、限流 TPM（`rate-limit-tpm`，同上）。共享页签中的对话框创建共享 Key。请求进行中或名称为空时提交禁用。
   - *密钥展示*（`created-dialog`）：仅此一次展示明文密钥（`created-secret`）、复制控件（`created-copy`），以及确认门 —— 勾选「我已保存该 Key」（`created-confirm`）前关闭按钮保持禁用；对话框提示「该 Key 仅显示一次。」
   - *编辑*（`edit-dialog`）：名称与限流（创建后不可修改有效期），校验同创建。
   - *吊销*（`revoke-dialog`）：确认中列出 Key 名称并警告「使用该 Key 的智能体会立即开始以 10009 失败。此操作不可撤销。」
-- **交互状态**：*默认* —— 首页表格；*加载* —— `Loading…`；*空* —— `api-keys-empty`：「暂无 API Key。创建一个，让你的智能体调用 API。」；*错误* —— 横幅显示映射文案与重试；*禁用* —— 已吊销行隐藏吊销按钮，提交中创建禁用，密钥复制在确认前禁用；*权限拒绝* —— 10036 → 「你在该组织中的角色不允许此操作。」（防御性：目前尚无 Key 级角色门，D13）；10007 → 「该 Key 已不存在，请刷新列表。」；10038/10027 → 按 FR4.3 重定向。
+- **交互状态**：*默认* —— 当前范围页签第一页的表格；*加载* —— `Loading…`；*空* —— `api-keys-empty`：「暂无 API Key。创建一个，让你的智能体调用 API。」（共享页签使用共享空态文案）；*错误* —— 横幅显示映射文案与重试；*禁用* —— 已吊销行隐藏吊销按钮，提交中创建禁用，密钥复制在确认前禁用；*权限拒绝* —— 10036 → 「你在该组织中的角色不允许此操作。」（普通成员创建共享 Key 时由服务端强制，D18；不设纯前端门，D13）；10007 → 「该 Key 已不存在，请刷新列表。」；10038/10027 → 按 FR4.3 重定向。
 
 ### 8.4 `/request-logs` —— 自己的请求日志
 
