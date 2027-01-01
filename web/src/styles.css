@@ -4739,6 +4739,12 @@ table.table tbody tr.row-link:hover {
   font-size: 12px;
   line-height: 1.45;
 }
+.scope-context-capabilities {
+  margin-top: 2px;
+  color: var(--muted-strong);
+  font-size: 12px;
+  line-height: 1.45;
+}
 .scope-context-metrics {
   display: flex;
   flex-wrap: wrap;

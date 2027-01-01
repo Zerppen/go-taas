@@ -93,6 +93,7 @@ import ForecastPage from './pages/ForecastPage';
 import QuotasPage from './pages/QuotasPage';
 import QuotaHistoryPage from './pages/QuotaHistoryPage';
 import OrgSettingsPage from './pages/OrgSettingsPage';
+import OrgHomePage from './pages/OrgHomePage';
 import ProjectMembersPage from './pages/ProjectMembersPage';
 import UserQuotasAdminPage from './pages/UserQuotasAdminPage';
 import OptimizationPage from './pages/OptimizationPage';
@@ -246,6 +247,7 @@ function AdminSurface() {
             <Routes>
               <Route path="/admin/organizations" element={<OrganizationsPage />} />
               <Route path="/admin/organizations/members" element={<MembersPage />} />
+              <Route path="/admin/org-home" element={<OrgHomePage />} />
               <Route path="/admin/users" element={<UsersPage />} />
               <Route path="/admin/projects" element={<ProjectsPage />} />
               <Route path="/admin/members" element={<MembersPage />} />

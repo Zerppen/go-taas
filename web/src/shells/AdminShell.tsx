@@ -24,7 +24,7 @@ import ScopeContextBar from './ScopeContextBar';
 export function AdminShell({ children }: { children: ReactNode }) {
   const realm = useRealm();
   const api = useApi();
-  const { t } = useI18n();
+  const { t, tEnum } = useI18n();
   const [path, setPath] = useState(window.location.pathname);
   const [session, setSession] = useState<SessionInfo | null>(null);
   const avatar = useAvatar(realm);
@@ -73,7 +73,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
   };
   // The role badge names the role in the active scope; before a scope is
   // chosen it falls back to the strongest session role.
-  const roleLabel = scope?.role || highestRole(session?.roles);
+  const roleLabel = tEnum('state', scope?.role || highestRole(session?.roles));
 
   // Cmd/Ctrl+K opens the page palette from anywhere in the admin shell.
   useEffect(() => {
@@ -88,13 +88,46 @@ export function AdminShell({ children }: { children: ReactNode }) {
   }, []);
 
   // Operational counts next to the navigation entries: an operator should
-  // see that there are active incidents or degraded clusters without
-  // opening each list. Counts refresh on a slow timer; failures leave the
-  // last known badges in place instead of showing a false zero.
+  // see that there are active incidents or degraded clusters, and an
+  // organization administrator that access requests are waiting, without
+  // opening each list. Counts refresh on a slow timer and are always scoped
+  // to the active organization; failures leave the last known badges in
+  // place instead of showing a false zero.
   useEffect(() => {
-    if (!scope || scope.scopeType !== 'platform') return;
+    if (!scope) return;
+    // Never show the previous scope's queue counts while the new scope is
+    // being fetched (or if it has no such queues at all).
+    setBadges({});
     let cancelled = false;
     const loadBadges = async () => {
+      if (scope.scopeType === 'organization' && scope.organizationId) {
+        const organizationId = encodeURIComponent(scope.organizationId);
+        const [joinRequests, invitations] = await Promise.allSettled([
+          api.get<{ pageMeta?: { total: string } }>(
+            `/api/v1/admin/tenancy/join-requests?targetType=organization&targetId=${organizationId}&status=pending&page.limit=1&page.offset=0`,
+            orgId,
+          ),
+          api.get<{ pageMeta?: { total: string } }>(
+            `/api/v1/admin/tenancy/organizations/${organizationId}/invitations?status=pending&page.limit=1&page.offset=0`,
+            orgId,
+          ),
+        ]);
+        if (cancelled) return;
+        setBadges((previous) => {
+          const next = { ...previous };
+          if (joinRequests.status === 'fulfilled') {
+            next['/admin/join-requests'] =
+              Number.parseInt(joinRequests.value.pageMeta?.total || '0', 10) || 0;
+          }
+          if (invitations.status === 'fulfilled') {
+            next['/admin/invitations'] =
+              Number.parseInt(invitations.value.pageMeta?.total || '0', 10) || 0;
+          }
+          return next;
+        });
+        return;
+      }
+      if (scope.scopeType !== 'platform') return;
       try {
         const [detected, diagnosing, recovering, clusters, loadTests] = await Promise.all([
           api.get<{ pageMeta?: { total: string } }>(
@@ -319,7 +352,11 @@ export function AdminShell({ children }: { children: ReactNode }) {
                               ? t('nav.badgeFaults', { count: badges[item.path] })
                               : item.path === '/admin/clusters'
                                 ? t('nav.badgeClusters', { count: badges[item.path] })
-                                : t('nav.badgeLoadTests', { count: badges[item.path] })
+                                : item.path === '/admin/join-requests'
+                                  ? t('nav.badgeJoinRequests', { count: badges[item.path] })
+                                  : item.path === '/admin/invitations'
+                                    ? t('nav.badgeInvitations', { count: badges[item.path] })
+                                    : t('nav.badgeLoadTests', { count: badges[item.path] })
                           }
                         >
                           {badges[item.path]}

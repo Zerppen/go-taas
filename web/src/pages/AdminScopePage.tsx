@@ -9,6 +9,7 @@ import { useI18n } from '../i18n';
 import { ErrorBanner } from '../components';
 import ThemeToggle from '../components/ThemeToggle';
 import { scopeHome, scopeTypeLabelKey, useAdminScope } from '../admin-scope';
+import { navCategoriesForScope } from '../shells/nav';
 import { getSessionToken, type AdminScope } from '../api';
 import { useRealm } from '../surface';
 import { realmLoginPath } from '../surface-routes';
@@ -24,8 +25,28 @@ function scopeIcon(scopeType: string) {
   }
 }
 
+// destinationFor resolves where a scope is entered. A scope switch from the
+// context bar arrives with the current path in ?next=; re-enter that path
+// when the target scope can render it, so switching organizations or scopes
+// does not lose the administrator's place. Otherwise fall back to the
+// scope's own home.
+function destinationFor(s: AdminScope, search: string): string {
+  let next = '';
+  try {
+    next = new URLSearchParams(search).get('next') || '';
+  } catch {
+    next = '';
+  }
+  if (next && next.startsWith('/admin/') && !next.startsWith('/admin//')) {
+    const path = next.split(/[?#]/, 1)[0];
+    const items = navCategoriesForScope(s.scopeType, s.role).flatMap((category) => category.items);
+    if (items.some((item) => item.path === path)) return next;
+  }
+  return scopeHome(s);
+}
+
 export default function AdminScopePage() {
-  const { t } = useI18n();
+  const { t, tEnum } = useI18n();
   const realm = useRealm();
   const { scopes, loading, error, scope, selectScope } = useAdminScope();
 
@@ -38,13 +59,13 @@ export default function AdminScopePage() {
     }
     if (scopes.length === 1) {
       selectScope(scopes[0]);
-      navigate(scopeHome(scopes[0]));
+      navigate(destinationFor(scopes[0], window.location.search));
     }
   }, [loading, error, scopes, realm, selectScope]);
 
   const choose = (s: AdminScope) => {
     selectScope(s);
-    navigate(scopeHome(s));
+    navigate(destinationFor(s, window.location.search));
   };
 
   return (
@@ -80,7 +101,7 @@ export default function AdminScopePage() {
                   {s.displayName || s.organizationId || s.projectId || ''}
                 </span>
                 <span className="scope-card-role">
-                  {s.role ? t(`state.${s.role}`) : ''}
+                  {s.role ? tEnum('state', s.role) : ''}
                 </span>
               </button>
             );

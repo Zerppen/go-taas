@@ -41,6 +41,7 @@ export function CommandPalette({
         t(category.labelKey),
         item.path,
         item.groupKey ? t(item.groupKey) : '',
+        ...(item.keywords || []).map((key) => t(key)),
       ]
         .join(' ')
         .toLowerCase();

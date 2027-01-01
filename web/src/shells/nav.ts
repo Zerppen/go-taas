@@ -62,6 +62,8 @@ export interface NavItem {
   groupKey?: string;
   /** Optional capability required to see this entry (scope role mapping). */
   capability?: string;
+  /** Optional extra search terms (i18n keys) for task-oriented lookup. */
+  keywords?: string[];
 }
 
 export interface NavCategory {
@@ -317,12 +319,71 @@ export function organizationNavCategories(): NavCategory[] {
       shortLabelKey: 'nav.cat.orgShort',
       icon: Buildings,
       items: [
-        { path: '/admin/org-settings', labelKey: 'nav.orgSettings', testid: 'nav-org-settings', icon: Buildings, capability: 'org.owner' },
-        { path: '/admin/projects', labelKey: 'nav.projects', testid: 'nav-projects', icon: Folder },
-        { path: '/admin/members', labelKey: 'nav.members', testid: 'nav-members', icon: Users },
-        { path: '/admin/invitations', labelKey: 'nav.invitations', testid: 'nav-invitations', icon: Envelope },
-        { path: '/admin/join-requests', labelKey: 'nav.joinRequests', testid: 'nav-join-requests', icon: UserPlus },
-        { path: '/admin/user-quotas', labelKey: 'nav.userQuotas', testid: 'nav-user-quotas', icon: SlidersHorizontal },
+        {
+          path: '/admin/org-home',
+          labelKey: 'nav.orgHome',
+          testid: 'nav-org-home',
+          icon: House,
+          groupKey: 'nav.group.workbench',
+          keywords: ['nav.keyword.orgHome'],
+        },
+        {
+          path: '/admin/members',
+          labelKey: 'nav.members',
+          testid: 'nav-members',
+          icon: Users,
+          groupKey: 'nav.group.access',
+          keywords: ['nav.keyword.members'],
+        },
+        {
+          path: '/admin/invitations',
+          labelKey: 'nav.invitations',
+          testid: 'nav-invitations',
+          icon: Envelope,
+          groupKey: 'nav.group.access',
+          keywords: ['nav.keyword.invitations'],
+        },
+        {
+          path: '/admin/join-requests',
+          labelKey: 'nav.joinRequests',
+          testid: 'nav-join-requests',
+          icon: UserPlus,
+          groupKey: 'nav.group.access',
+          keywords: ['nav.keyword.joinRequests'],
+        },
+        {
+          path: '/admin/user-quotas',
+          labelKey: 'nav.userQuotas',
+          testid: 'nav-user-quotas',
+          icon: SlidersHorizontal,
+          groupKey: 'nav.group.access',
+          keywords: ['nav.keyword.userQuotas'],
+        },
+        {
+          path: '/admin/projects',
+          labelKey: 'nav.projects',
+          testid: 'nav-projects',
+          icon: Folder,
+          groupKey: 'nav.group.projects',
+          keywords: ['nav.keyword.projects'],
+        },
+        {
+          path: '/admin/audit-logs',
+          labelKey: 'nav.auditLogs',
+          testid: 'nav-audit-logs',
+          icon: Scroll,
+          groupKey: 'nav.group.governance',
+          keywords: ['nav.keyword.auditLogs'],
+        },
+        {
+          path: '/admin/org-settings',
+          labelKey: 'nav.orgSettings',
+          testid: 'nav-org-settings',
+          icon: Buildings,
+          groupKey: 'nav.group.settings',
+          capability: 'org.owner',
+          keywords: ['nav.keyword.orgSettings'],
+        },
       ],
     },
     {

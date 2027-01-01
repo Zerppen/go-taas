@@ -85,7 +85,9 @@ export function scopeHome(scope: AdminScope): string {
       // before the catalog.
       return '/admin/ops';
     case 'organization':
-      return '/admin/members';
+      // The organization workspace surfaces pending work and risk before
+      // the roster; the members page remains one click away.
+      return '/admin/org-home';
     case 'project':
       return '/admin/project-members';
     default:

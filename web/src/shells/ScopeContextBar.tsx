@@ -3,7 +3,16 @@
 // from every page. It replaces the scope hint that used to live only in
 // the account block.
 import { useEffect, useState } from 'react';
-import { ArrowsLeftRight, Buildings, Folder, Pulse, SquaresFour, Users } from '@phosphor-icons/react';
+import {
+  ArrowsLeftRight,
+  Buildings,
+  Envelope,
+  Folder,
+  Pulse,
+  SquaresFour,
+  UserPlus,
+  Users,
+} from '@phosphor-icons/react';
 import { navigate } from '../router';
 import { useApi } from '../surface';
 import { useOrg } from '../org';
@@ -16,6 +25,8 @@ interface Counts {
   users?: number;
   members?: number;
   alerts?: number;
+  pendingJoinRequests?: number;
+  pendingInvitations?: number;
 }
 
 function totalOf(value: unknown): number | undefined {
@@ -30,12 +41,15 @@ function totalOf(value: unknown): number | undefined {
 export default function ScopeContextBar() {
   const api = useApi();
   const { orgId } = useOrg();
-  const { t } = useI18n();
+  const { t, tEnum } = useI18n();
   const { scope, scopes } = useAdminScope();
   const [counts, setCounts] = useState<Counts>({});
 
   useEffect(() => {
     if (!scope) return;
+    // Counts belong to one scope; clear the previous scope's figures before
+    // the new requests settle so a switch never shows stale totals.
+    setCounts({});
     let cancelled = false;
     const activeAlerts = async (): Promise<number | undefined> => {
       const pages = await Promise.allSettled(
@@ -65,13 +79,24 @@ export default function ScopeContextBar() {
           if (users.status === 'fulfilled') next.users = totalOf(users.value);
         }
       } else if (scope.scopeType === 'organization' && scope.organizationId) {
-        const [projects, members] = await Promise.allSettled([
+        const organizationId = encodeURIComponent(scope.organizationId);
+        const [projects, members, joinRequests, invitations] = await Promise.allSettled([
           api.get<unknown>(`/api/v1/admin/tenancy/projects?organizationId=${scope.organizationId}&page.limit=1`, orgId),
           api.get<unknown>(`/api/v1/admin/tenancy/organizations/${scope.organizationId}/members?page.limit=1`, orgId),
+          api.get<unknown>(
+            `/api/v1/admin/tenancy/join-requests?targetType=organization&targetId=${organizationId}&status=pending&page.limit=1&page.offset=0`,
+            orgId,
+          ),
+          api.get<unknown>(
+            `/api/v1/admin/tenancy/organizations/${organizationId}/invitations?status=pending&page.limit=1&page.offset=0`,
+            orgId,
+          ),
         ]);
         if (!cancelled) {
           if (projects.status === 'fulfilled') next.projects = totalOf(projects.value);
           if (members.status === 'fulfilled') next.members = totalOf(members.value);
+          if (joinRequests.status === 'fulfilled') next.pendingJoinRequests = totalOf(joinRequests.value);
+          if (invitations.status === 'fulfilled') next.pendingInvitations = totalOf(invitations.value);
         }
       } else if (scope.scopeType === 'project' && scope.projectId) {
         const members = await api.get<unknown>(
@@ -97,6 +122,14 @@ export default function ScopeContextBar() {
       : scope.scopeType === 'organization'
         ? 'adminScope.boundaryOrganization'
         : 'adminScope.boundaryProject';
+  const capabilityKey =
+    scope.scopeType === 'platform'
+      ? 'adminScope.rolePlatform'
+      : scope.scopeType === 'organization'
+        ? scope.role === 'owner'
+          ? 'adminScope.roleOwner'
+          : 'adminScope.roleAdmin'
+        : 'adminScope.roleProject';
 
   return (
     <section className="scope-context" data-testid="scope-context-bar" aria-label={t('adminScope.contextAria')}>
@@ -110,10 +143,15 @@ export default function ScopeContextBar() {
             <span className="scope-context-type" data-testid="scope-context-type">
               {t(scopeTypeLabelKey(scope.scopeType))}
             </span>
-            <span className="scope-context-role" data-testid="scope-context-role">{scope.role}</span>
+            <span className="scope-context-role" data-testid="scope-context-role">
+              {tEnum('state', scope.role)}
+            </span>
           </div>
           <div className="scope-context-boundary" data-testid="scope-context-boundary">
             {t(boundaryKey, { name })}
+          </div>
+          <div className="scope-context-capabilities" data-testid="scope-context-capabilities">
+            {t(capabilityKey)}
           </div>
         </div>
       </div>
@@ -133,13 +171,27 @@ export default function ScopeContextBar() {
         {counts.alerts !== undefined && (
           <span><Pulse size={14} aria-hidden="true" />{t('adminScope.countAlerts', { count: counts.alerts })}</span>
         )}
+        {counts.pendingJoinRequests !== undefined && (
+          <span data-testid="scope-count-pending-join-requests">
+            <UserPlus size={14} aria-hidden="true" />
+            {t('adminScope.countPendingJoinRequests', { count: counts.pendingJoinRequests })}
+          </span>
+        )}
+        {counts.pendingInvitations !== undefined && (
+          <span data-testid="scope-count-pending-invitations">
+            <Envelope size={14} aria-hidden="true" />
+            {t('adminScope.countPendingInvitations', { count: counts.pendingInvitations })}
+          </span>
+        )}
       </div>
       {scopes.length > 1 && (
         <button
           type="button"
           className="secondary scope-context-switch"
           data-testid="admin-scope-switch"
-          onClick={() => navigate('/admin')}
+          onClick={() =>
+            navigate(`/admin?next=${encodeURIComponent(`${window.location.pathname}${window.location.search}`)}`)
+          }
         >
           <ArrowsLeftRight size={15} aria-hidden="true" />
           {t('adminScope.switch')}
