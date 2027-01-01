@@ -3,13 +3,15 @@ package controller
 import (
 	"context"
 	"fmt"
+	"io"
 	"math"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/errors"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/kubernetes"
@@ -19,7 +21,8 @@ const (
 	sglangDrainStartedAnnotation = "go-taas.com/drain-started-at"
 	sglangDrainSelectorLabel     = "go-taas.com/sglang-drain"
 	sglangDrainSelectorValue     = "excluded"
-	sglangDrainDiscoverySettle   = 5 * time.Second
+	sglangRouterDiscoveryTimeout = 30 * time.Second
+	sglangRouterDiscoveryPoll    = time.Second
 	sglangDrainPollInterval      = 2 * time.Second
 	sglangDrainTimeout           = 2 * time.Minute
 	sglangDrainZeroSamples       = 3
@@ -44,12 +47,12 @@ func sglangDrainGroupIndex(evt changeEvent, role, serviceName string) (int32, er
 // discovery before reducing StatefulSet replicas. The Service itself is kept
 // as the durable drain record: its annotation survives controller restarts,
 // while its deliberately unmatched selector removes the group from Router
-// discovery. Engine running+queued metrics are then sampled until three
-// consecutive zero observations are received.
+// discovery. Every Router replica must confirm that the worker disappeared
+// from its live registry before engine running+queued metrics are sampled.
 //
 // When Prometheus is not configured, preserve the historical immediate-delete
 // behavior for existing installations. When it is configured but unavailable,
-// fail closed and leave both the Service drain record and StatefulSet intact.
+// fail closed and leave the Service drain record and StatefulSet intact.
 func (r *k8sReconciler) drainSGLangDiscoveryService(
 	ctx context.Context,
 	evt changeEvent,
@@ -58,7 +61,7 @@ func (r *k8sReconciler) drainSGLangDiscoveryService(
 ) error {
 	services := r.clientset.CoreV1().Services(r.namespace)
 	svc, err := services.Get(ctx, serviceName, metav1.GetOptions{})
-	if errors.IsNotFound(err) {
+	if apierrors.IsNotFound(err) {
 		return nil
 	}
 	if err != nil {
@@ -71,7 +74,7 @@ func (r *k8sReconciler) drainSGLangDiscoveryService(
 	// Existing installations without a metrics source retain their previous
 	// behavior; do not block scale-down on a feature they have not configured.
 	if r.sglangMetrics == nil {
-		if err := services.Delete(ctx, serviceName, metav1.DeleteOptions{}); err != nil && !errors.IsNotFound(err) {
+		if err := services.Delete(ctx, serviceName, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 			return fmt.Errorf("delete discovery Service: %w", err)
 		}
 		return nil
@@ -81,36 +84,35 @@ func (r *k8sReconciler) drainSGLangDiscoveryService(
 	if err != nil {
 		return err
 	}
+	leaderName := sglangStatefulSetName(evt, role.Name) + "-" + strconv.Itoa(int(group*role.PodGroupSize))
+	leader, err := r.clientset.CoreV1().Pods(r.namespace).Get(ctx, leaderName, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("get Engine Group %d leader Pod %s: %w", group, leaderName, err)
+	}
+	if leader.Status.PodIP == "" || !podReady(leader) {
+		return fmt.Errorf("Engine Group %d leader Pod %s is not ready for drain", group, leaderName)
+	}
 
-	startedAt := time.Now().UTC()
 	if raw := svc.Annotations[sglangDrainStartedAnnotation]; raw == "" {
 		if svc.Annotations == nil {
 			svc.Annotations = make(map[string]string)
 		}
-		svc.Annotations[sglangDrainStartedAnnotation] = startedAt.Format(time.RFC3339Nano)
+		svc.Annotations[sglangDrainStartedAnnotation] = time.Now().UTC().Format(time.RFC3339Nano)
+		// No engine Pod carries this label, so the Service immediately loses
+		// its EndpointSlices without deleting the engine Pod itself.
 		svc.Spec.Selector = map[string]string{sglangDrainSelectorLabel: sglangDrainSelectorValue}
 		if _, err := services.Update(ctx, svc, metav1.UpdateOptions{}); err != nil {
 			return fmt.Errorf("mark discovery Service as draining: %w", err)
 		}
-	} else {
-		startedAt, err = time.Parse(time.RFC3339Nano, raw)
-		if err != nil {
-			return fmt.Errorf("invalid drain timestamp on Service %s: %w", serviceName, err)
-		}
+	} else if _, err := time.Parse(time.RFC3339Nano, raw); err != nil {
+		return fmt.Errorf("invalid drain timestamp on Service %s: %w", serviceName, err)
 	}
 
-	// Kubernetes EndpointSlice and Router informer updates are asynchronous.
-	// Allow a bounded propagation window before trusting the engine's idle
-	// samples. The engine metrics remain scrapeable because the Pods stay up.
-	settleUntil := startedAt.Add(sglangDrainDiscoverySettle)
-	if wait := time.Until(settleUntil); wait > 0 {
-		timer := time.NewTimer(wait)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-timer.C:
-		}
+	// Do not rely on an arbitrary sleep for Router informer convergence.
+	// Every Router replica must stop publishing this worker in its live
+	// registry before engine-side in-flight/queued metrics can be trusted.
+	if err := r.awaitSGLangRouterWorkerRemoval(ctx, evt, leader.Status.PodIP); err != nil {
+		return fmt.Errorf("wait for Router discovery removal of Engine Group %d: %w", group, err)
 	}
 
 	drainCtx, cancel := context.WithTimeout(ctx, sglangDrainTimeout)
@@ -127,7 +129,7 @@ func (r *k8sReconciler) drainSGLangDiscoveryService(
 		} else if load == 0 {
 			zeroSamples++
 			if zeroSamples >= sglangDrainZeroSamples {
-				if err := services.Delete(ctx, serviceName, metav1.DeleteOptions{}); err != nil && !errors.IsNotFound(err) {
+				if err := services.Delete(ctx, serviceName, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 					return fmt.Errorf("delete drained discovery Service: %w", err)
 				}
 				return nil
@@ -148,6 +150,94 @@ func (r *k8sReconciler) drainSGLangDiscoveryService(
 		case <-ticker.C:
 		}
 	}
+}
+
+// awaitSGLangRouterWorkerRemoval waits until every ready Router replica has
+// removed the target engine from its live worker registry. The worker-health
+// gauge is sampled from that registry; after EndpointSlice watch convergence,
+// the target worker_url series disappears on every Router pod.
+func (r *k8sReconciler) awaitSGLangRouterWorkerRemoval(ctx context.Context, evt changeEvent, workerIP string) error {
+	waitCtx, cancel := context.WithTimeout(ctx, sglangRouterDiscoveryTimeout)
+	defer cancel()
+	ticker := time.NewTicker(sglangRouterDiscoveryPoll)
+	defer ticker.Stop()
+
+	selector := "app=" + evt.Name + ",go-taas.com/component=" + sglangRouterComponent + "," + labelServiceID + "=" + evt.ServiceID
+	for {
+		deployment, err := r.clientset.AppsV1().Deployments(r.namespace).Get(waitCtx, sglangRouterDeploymentName(evt), metav1.GetOptions{})
+		if err != nil {
+			return fmt.Errorf("get Router Deployment: %w", err)
+		}
+		expected := int32(1)
+		if deployment.Spec.Replicas != nil {
+			expected = *deployment.Spec.Replicas
+		}
+		pods, err := r.clientset.CoreV1().Pods(r.namespace).List(waitCtx, metav1.ListOptions{LabelSelector: selector})
+		if err != nil {
+			return fmt.Errorf("list Router Pods: %w", err)
+		}
+		ready := make([]*corev1.Pod, 0, expected)
+		for i := range pods.Items {
+			pod := &pods.Items[i]
+			if pod.DeletionTimestamp == nil && pod.Status.PodIP != "" && podReady(pod) {
+				ready = append(ready, pod)
+			}
+		}
+		if int32(len(ready)) == expected && expected > 0 {
+			allRemoved := true
+			for _, pod := range ready {
+				body, err := routerMetrics(waitCtx, pod.Status.PodIP, int(sglangRouterPort))
+				if err != nil {
+					return fmt.Errorf("read Router %s metrics: %w", pod.Name, err)
+				}
+				if routerMetricsContainWorkerIP(body, workerIP) {
+					allRemoved = false
+					break
+				}
+			}
+			if allRemoved {
+				return nil
+			}
+		}
+		select {
+		case <-waitCtx.Done():
+			return fmt.Errorf("Router replicas did not all remove worker %s within %s: %w", workerIP, sglangRouterDiscoveryTimeout, waitCtx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+func routerMetrics(ctx context.Context, host string, port int) (string, error) {
+	client := &http.Client{Timeout: 2 * time.Second}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://%s:%d/metrics", host, port), nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("Router metrics endpoint returned %s", resp.Status)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return "", err
+	}
+	return string(body), nil
+}
+
+func routerMetricsContainWorkerIP(metrics, workerIP string) bool {
+	if workerIP == "" {
+		return true
+	}
+	for _, line := range strings.Split(metrics, "\n") {
+		if strings.HasPrefix(line, "sgl_router_worker_health{") && strings.Contains(line, workerIP) {
+			return true
+		}
+	}
+	return false
 }
 
 // engineGroupLoad observes exactly one rank-zero Pod. A logical Engine Group
