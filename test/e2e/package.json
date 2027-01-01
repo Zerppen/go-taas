@@ -53,7 +53,8 @@
     "test:service-quota-management": "nightwatch --tag service-quota-management",
     "test:vgpu-slicing-pool": "nightwatch --tag vgpu-slicing-pool",
     "test:fault-diagnosis-auto-recovery": "nightwatch --tag fault-diagnosis-auto-recovery",
-    "test:ops-workspace": "nightwatch --tag ops-workspace"
+    "test:ops-workspace": "nightwatch --tag ops-workspace",
+    "test:org-admin-console": "nightwatch --tag org-admin-console"
   },
   "license": "Apache-2.0",
   "devDependencies": {

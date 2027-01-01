@@ -72,6 +72,7 @@ func main() {
 	username := flag.String("username", "e2e-user", "username")
 	email := flag.String("email", "e2e@example.com", "email")
 	roles := flag.String("roles", "admin", "comma-separated session roles")
+	memberRole := flag.String("member-role", "", "organization membership role (default: admin for the admin realm, member for the user realm)")
 	ttl := flag.Duration("ttl", 24*time.Hour, "session TTL")
 	pgAddr := flag.String("pg", "postgres:5432", "PostgreSQL address (host:port)")
 	pgUser := flag.String("pg-user", "taas", "PostgreSQL user")
@@ -101,15 +102,18 @@ func main() {
 	if !*noMember {
 		pgDSN := fmt.Sprintf("postgres://%s:%s@%s/%s?sslmode=disable", *pgUser, *pgPass, *pgAddr, *pgDB)
 		if db, err := sql.Open("pgx", pgDSN); err == nil {
-			memberRole := "member"
-			if *realm == "admin" {
-				memberRole = "admin"
+			role := *memberRole
+			if role == "" {
+				role = "member"
+				if *realm == "admin" {
+					role = "admin"
+				}
 			}
 			_, err = db.ExecContext(ctx,
 				`INSERT INTO org_members (organization_id, user_id, role, joined_at)
 				 VALUES ($1, $2, $3, now())
 				 ON CONFLICT (organization_id, user_id) DO UPDATE SET role = EXCLUDED.role`,
-				*org, *userID, memberRole)
+				*org, *userID, role)
 			if err != nil {
 				log.Printf("warn: add org member: %v", err)
 			}

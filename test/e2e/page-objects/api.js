@@ -215,6 +215,7 @@ const api = {
     const rolesArg = sessionRoles ? ` -roles '${sessionRoles}'` : '';
     const userArg = user ? ` -user '${user}'` : '';
     const noMemberArg = opts && opts.noMember ? ' -no-member' : '';
+    const memberRoleArg = opts && opts.memberRole ? ` -member-role '${opts.memberRole}'` : '';
     const cmd = [
       `docker run --rm --network '${dockerNetwork}'`,
       '-e GOPROXY=https://goproxy.cn,direct',
@@ -223,7 +224,7 @@ const api = {
       `-v "${repoRoot}":/app:ro`,
       '-w /app/test/e2e/seed/session',
       'golang:1.26-alpine',
-      `sh -c "go run seed_session.go -redis 'redis:6379' -realm '${realm}' -org '${org}'${rolesArg}${userArg}${noMemberArg}"`
+      `sh -c "go run seed_session.go -redis 'redis:6379' -realm '${realm}' -org '${org}'${rolesArg}${userArg}${noMemberArg}${memberRoleArg}"`
     ].join(' ');
     let token;
     try {

@@ -46,6 +46,7 @@ against the local docker compose stack.
 | Service quota management | feature-51 `service-quota-management` | `tests/serviceQuota.js` |
 | HAMI-based vGPU slicing pool | feature-52 `vgpu-slicing-pool` | `tests/vgpuSlicingPool.js` |
 | Fault diagnosis & auto-recovery | feature-53 `fault-diagnosis-auto-recovery` | `tests/faultDiagnosis.js` |
+| Organization administrator console | `org-admin-console` | `tests/orgAdminConsole.js` |
 
 Cases are derived from the acceptance criteria in
 `docs/design/api-key-management.md`,
@@ -113,6 +114,7 @@ npm run test:external-model-providers    # feature-48 only
 npm run test:intelligent-model-routing   # feature-49 only
 npm run test:cost-optimization-recommendations # feature-50 only
 npm run test:service-quota-management    # feature-51 only
+npm run test:org-admin-console           # organization administrator console only
 ```
 
 Environment overrides:
