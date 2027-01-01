@@ -36,8 +36,16 @@ the Service.
 SGLang services using the `pd` topology are reconciled by the controller's
 Kubernetes-native runtime: separate Prefill and Decode StatefulSets, role
 headless/discovery Services, and an SGLang Router are created and removed as
-one service lifecycle. vLLM and other engines continue through their existing
-KServe/legacy lifecycle.
+one service lifecycle. vLLM continues through the KServe `LLMInferenceService` lifecycle; engines
+without a native controller path continue through their existing lifecycle.
+The controller-side runtime autoscaler publishes ordinary desired-state events
+and uses the same reconciler for replica updates. Decode is autoscaled by
+default; Prefill autoscaling is opt-in per service with `prefill_enabled: true`.
+When Prometheus is configured, SGLang PD load is collected from fresh queue and
+running-request metrics on ready rank-0 Pods. Native PD roles retain at least
+one Engine Group and do not support scale-to-zero.
+
+Autoscaling is controller-owned rather than delegated to a KServe autoscaler or HPA. When Prometheus is configured, role-aware SGLang PD scaling uses fresh queue and running-request metrics from ready rank-0 Pods; without that source, the backward-compatible service-level concurrency signal targets Decode. Each role keeps at least one Engine Group, so native PD does not scale to zero.
 
 The controller must have the permissions rendered by
 `controller.rbac.create: true`. In particular, native PD needs StatefulSet,

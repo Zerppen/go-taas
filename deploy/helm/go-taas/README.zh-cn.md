@@ -26,13 +26,15 @@ Chart 不创建 Ingress。对外暴露方式由 `taasServer.service.type`（`Clu
 
 使用 `pd` 拓扑的 SGLang 服务由 Controller 的 Kubernetes 原生 Runtime
 管理：分别创建 Prefill、Decode StatefulSet、角色级 Headless/发现 Service
-以及 SGLang Router，并在服务删除时统一清理。vLLM 和其他引擎仍走原有
-KServe/legacy 生命周期，不受这条路径影响。
+以及 SGLang Router，并在服务删除时统一清理。vLLM 仍走 KServe `LLMInferenceService` 生命周期；没有原生 Controller 路径的
+其他引擎继续走既有生命周期。
 
 SGLang PD 的自动扩缩容默认仅调整 Decode。若要为单个服务启用 Prefill
 独立扩缩容，请在该服务的 autoscaling 策略中设置 `prefill_enabled: true`，
 通过 `UpdateInferenceServiceAutoscaling` 更新。该开关按服务生效，默认关闭，
 不会改变既有服务的 Decode-only 行为。
+
+配置 Prometheus 后，Controller 从就绪的 rank-0 Pod 按角色采集新鲜的队列请求数与运行中请求数；缺失或过期的角色指标不会触发扩缩容。SGLang PD 的角色副本数表示逻辑 Engine Group 数，StatefulSet 副本数等于组数乘以每组 rank Pod 数。两个角色都至少保留一个 Engine Group，当前不支持缩容到零。
 
 Controller 必须拥有 `controller.rbac.create: true` 渲染出的权限。
 原生 PD 除常规推理负载权限外，还需要在推理命名空间管理 StatefulSet、
