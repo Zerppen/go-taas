@@ -54,17 +54,24 @@ export default function ApiKeysPage() {
   const [created, setCreated] = useState('');
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState('');
+  // Shared credentials are organization assets: list them beside the
+  // caller's own keys through the user-surface API's explicit shared
+  // scope. Only organization owners/admins can create or change them, and
+  // the server enforces that; the console never calls the admin realm for
+  // this.
+  const [sharedScope, setSharedScope] = useState(false);
 
   const load = useCallback(async () => {
     try {
+      const scope = sharedScope ? 'shared' : 'mine';
       const data = await api.get<{ keys?: ApiKeySummary[] }>(
-        '/api/v1/auth/api-keys?page.limit=100&scope=mine', orgId);
+        `/api/v1/auth/api-keys?page.limit=100&scope=${scope}`, orgId);
       setKeys(data.keys || []);
       setError('');
     } catch (e) {
       setError(e instanceof Error ? e.message : t('uapikeys.loadFailed'));
     }
-  }, [api, orgId, t]);
+  }, [api, orgId, sharedScope, t]);
 
   const restoreKey = async (key: ApiKeySummary) => {
     setBusy(key.keyId);
@@ -87,11 +94,51 @@ export default function ApiKeysPage() {
     <div className="page">
       <div className="page-header">
         <h1>{t('uapikeys.title')}</h1>
-        <button data-testid="create-api-key" onClick={() => setCreateOpen(true)}>{t('uapikeys.create')}</button>
+        <button
+          data-testid={sharedScope ? 'create-shared-api-key' : 'create-api-key'}
+          onClick={() => setCreateOpen(true)}
+        >
+          {t('uapikeys.create')}
+        </button>
       </div>
+      <div className="toolbar" role="tablist" aria-label={t('uapikeys.scopeTabsAria')}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={!sharedScope}
+          className={!sharedScope ? 'secondary' : 'btn ghost'}
+          data-testid="api-keys-tab-mine"
+          onClick={() => {
+            setSharedScope(false);
+            setKeys([]);
+          }}
+        >
+          {t('uapikeys.scopeMine')}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={sharedScope}
+          className={sharedScope ? 'secondary' : 'btn ghost'}
+          data-testid="api-keys-tab-shared"
+          onClick={() => {
+            setSharedScope(true);
+            setKeys([]);
+          }}
+        >
+          {t('uapikeys.scopeShared')}
+        </button>
+      </div>
+      {sharedScope && (
+        <div className="muted small" data-testid="api-keys-shared-note">
+          {t('uapikeys.sharedManagedNote')}
+        </div>
+      )}
       {error && <ErrorBanner message={error} />}
       {keys.length === 0 ? (
-        <div className="empty" data-testid="api-keys-empty">{t('uapikeys.empty')}</div>
+        <div className="empty" data-testid="api-keys-empty">
+          {t(sharedScope ? 'uapikeys.emptyShared' : 'uapikeys.empty')}
+        </div>
       ) : (
         <table className="table" data-testid="api-keys-table">
           <thead><tr>
@@ -158,7 +205,7 @@ export default function ApiKeysPage() {
           ))}</tbody>
         </table>
       )}
-      {createOpen && <KeyDialog api={api} orgId={orgId} t={t} onClose={() => setCreateOpen(false)} onSaved={(secret) => { setCreateOpen(false); setCreated(secret || ''); setSaved(false); void load(); }} />}
+      {createOpen && <KeyDialog api={api} orgId={orgId} t={t} sharedByDefault={sharedScope} onClose={() => setCreateOpen(false)} onSaved={(secret) => { setCreateOpen(false); setCreated(secret || ''); setSaved(false); void load(); }} />}
       {editTarget && <KeyDialog api={api} orgId={orgId} t={t} apiKey={editTarget} onClose={() => setEditTarget(null)} onSaved={() => { setEditTarget(null); void load(); }} />}
       {scopeTarget && <ScopeDialog api={api} orgId={orgId} t={t} apiKey={scopeTarget} onClose={() => setScopeTarget(null)} onSaved={() => { setScopeTarget(null); void load(); }} />}
       {revokeTarget && <Dialog title={t('uapikeys.revokeTitle')} testId="revoke-dialog" onClose={() => setRevokeTarget(null)}>
@@ -201,11 +248,12 @@ export default function ApiKeysPage() {
   );
 }
 
-function KeyDialog({ api, orgId, t, apiKey, onClose, onSaved }: {
+function KeyDialog({ api, orgId, t, apiKey, sharedByDefault, onClose, onSaved }: {
   api: ReturnType<typeof useApi>;
   orgId: string;
   t: (key: string, vars?: Record<string, string | number>) => string;
   apiKey?: ApiKeySummary;
+  sharedByDefault?: boolean;
   onClose: () => void;
   onSaved: (secret?: string) => void;
 }) {
@@ -262,6 +310,7 @@ function KeyDialog({ api, orgId, t, apiKey, onClose, onSaved }: {
     setError('');
     try {
       const body: Record<string, unknown> = { name: name.trim(), rateLimitRpm: rpm || '0', rateLimitTpm: tpm || '0' };
+      if (!edit && sharedByDefault) body.shared = true;
       if (!edit && projectId) body.projectId = projectId;
       if (!edit && scopeMode === 'restricted') body.models = scopeModels;
       if (apiKey) body.expiresAt = apiKey.expiresAt || '0';
