@@ -277,3 +277,28 @@ func TestBuildLLMInferenceServiceUsesDesiredWorkerReplicas(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildLLMInferenceServiceAppliesUpdatedMultiNodeReplicaTarget(t *testing.T) {
+	evt := testChangeEvent("upsert", "multinode-resize")
+	evt.Topology = topologyMultiNode
+	evt.TensorParallelSize = 8
+	evt.PipelineParallelSize = 1
+	evt.GPUPerPod = 2
+
+	for _, target := range []int{2, 5} {
+		evt.Replicas = target
+		obj, err := testReconciler().buildLLMInferenceService(context.Background(), evt)
+		require.NoError(t, err)
+
+		replicas, found, err := unstructured.NestedInt64(obj.Object, "spec", "replicas")
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, int64(target), replicas, "logical Engine Group target")
+
+		rankPods, found, err := unstructured.NestedInt64(obj.Object, "spec", "parallelism", "data")
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, int64(4), rankPods, "each logical replica must retain its four-rank pod group")
+		assert.Equal(t, int64(target*4), replicas*rankPods, "physical rank Pod target")
+	}
+}
