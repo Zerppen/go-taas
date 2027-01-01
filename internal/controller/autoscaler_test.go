@@ -267,6 +267,69 @@ func TestRuntimeAutoscalerPublishesDesiredStateAndDeduplicatesPendingTarget(t *t
 	}
 }
 
+
+func TestRuntimeAutoscalerPublishesSGLangDecodeTargetWithoutMutatingOtherReplicaFields(t *testing.T) {
+	client := mq.NewFake()
+	r := &k8sReconciler{statusPublisher: client}
+	a := newRuntimeAutoscaler(r)
+
+	evt := sglangPDEvent()
+	evt.ServiceID = "sglang-pd-1"
+	evt.PrefillReplicas = 2
+	evt.DecodeReplicas = 3
+	evt.Replicas = 7 // Generic field is not the PD autoscaling target.
+	evt.Autoscaling = &autoscalingPolicy{
+		Enabled: true, MinReplicas: 1, MaxReplicas: 8, TargetConcurrency: 10,
+	}
+	a.remember(evt)
+
+	var published []changeEvent
+	if err := client.Subscribe(context.Background(), mq.DefaultSubjects().InferServiceChanges, func(msg mq.Message) error {
+		var got changeEvent
+		if err := json.Unmarshal(msg.Body, &got); err != nil {
+			return err
+		}
+		published = append(published, got)
+		return nil
+	}); err != nil {
+		t.Fatalf("subscribe to desired-state events: %v", err)
+	}
+
+	body, err := json.Marshal(concurrencyReport{ServiceID: evt.ServiceID, InFlight: 31})
+	if err != nil {
+		t.Fatalf("marshal concurrency report: %v", err)
+	}
+	if err := a.applyConcurrency(context.Background(), mq.Message{Body: body}); err != nil {
+		t.Fatalf("apply SGLang concurrency report: %v", err)
+	}
+	if len(published) != 1 {
+		t.Fatalf("published desired-state events = %d, want 1", len(published))
+	}
+	got := published[0]
+	if got.EventType != "upsert" || got.DecodeReplicas != 4 {
+		t.Fatalf("published SGLang desired state = type %q decode=%d, want upsert/decode=4", got.EventType, got.DecodeReplicas)
+	}
+	if got.PrefillReplicas != 2 {
+		t.Fatalf("autoscaling changed Prefill replicas to %d, want 2", got.PrefillReplicas)
+	}
+	if got.Replicas != 7 {
+		t.Fatalf("autoscaling changed generic Replicas to %d, want unchanged value 7", got.Replicas)
+	}
+	if pending := a.pending[evt.ServiceID]; pending != 4 {
+		t.Fatalf("pending Decode target = %d, want 4", pending)
+	}
+
+	// The normal reconcile acknowledgement commits the new Decode target
+	// and retires the pending marker, just as it does for vLLM replicas.
+	a.remember(got)
+	if committed := a.events[evt.ServiceID].DecodeReplicas; committed != 4 {
+		t.Fatalf("committed Decode replicas = %d, want 4", committed)
+	}
+	if _, ok := a.pending[evt.ServiceID]; ok {
+		t.Fatal("successful SGLang reconcile must clear pending Decode target")
+	}
+}
+
 func TestRuntimeAutoscalerPublishFailureDoesNotReservePendingTarget(t *testing.T) {
 	closedClient := mq.NewFake()
 	_ = closedClient.Close()

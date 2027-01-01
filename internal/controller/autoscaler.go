@@ -149,8 +149,10 @@ func (a *runtimeAutoscaler) applyConcurrency(ctx context.Context, msg mq.Message
 	// running Prefill fleet with no Decode fleet is not a fully stopped
 	// service and must not be reported as scaled-to-zero.
 	if isSGLangNativePD(evt) {
+		// Keep the generic service-level replica field unchanged. For native
+		// PD, DecodeReplicas is the autoscaled logical role count; Replicas
+		// does not represent either the Prefill or Decode fleet.
 		evt.DecodeReplicas = desired
-		evt.Replicas = desired
 	} else {
 		evt.Replicas = desired
 	}
