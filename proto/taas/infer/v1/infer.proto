@@ -1064,6 +1064,10 @@ message AutoscalingPolicy {
   int32 target_concurrency = 4;
   bool scale_to_zero = 5;
   int32 cooldown_seconds = 6;
+  // prefill_enabled opts a native SGLang PD service into independent
+  // Prefill autoscaling. It is per-service and defaults to false so
+  // existing services retain Decode-only autoscaling.
+  bool prefill_enabled = 7;
 }
 
 // AutoscalingState is the closed enum the consoles render badges from

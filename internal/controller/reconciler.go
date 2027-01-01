@@ -148,6 +148,9 @@ type autoscalingPolicy struct {
 	TargetConcurrency int  `json:"target_concurrency"`
 	ScaleToZero       bool `json:"scale_to_zero"`
 	CooldownSeconds   int  `json:"cooldown_seconds"`
+	// PrefillEnabled opts native SGLang PD into independent Prefill
+	// autoscaling. False preserves the established Decode-only default.
+	PrefillEnabled bool `json:"prefill_enabled,omitempty"`
 }
 
 // statusReport is the observed-state report published on the status

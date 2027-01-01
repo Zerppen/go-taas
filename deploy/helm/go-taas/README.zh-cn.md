@@ -29,6 +29,11 @@ Chart 不创建 Ingress。对外暴露方式由 `taasServer.service.type`（`Clu
 以及 SGLang Router，并在服务删除时统一清理。vLLM 和其他引擎仍走原有
 KServe/legacy 生命周期，不受这条路径影响。
 
+SGLang PD 的自动扩缩容默认仅调整 Decode。若要为单个服务启用 Prefill
+独立扩缩容，请在该服务的 autoscaling 策略中设置 `prefill_enabled: true`，
+通过 `UpdateInferenceServiceAutoscaling` 更新。该开关按服务生效，默认关闭，
+不会改变既有服务的 Decode-only 行为。
+
 Controller 必须拥有 `controller.rbac.create: true` 渲染出的权限。
 原生 PD 除常规推理负载权限外，还需要在推理命名空间管理 StatefulSet、
 Service、ServiceAccount、Role 和 RoleBinding。如果配置

@@ -94,3 +94,16 @@ func TestSGLangPrometheusQueueDepthFailsClosedWhenMetricMissing(t *testing.T) {
 		t.Fatal("queueDepth() error = nil, want missing-metric error")
 	}
 }
+
+
+func TestFilterSGLangAutoscalingRolesPrefillOptIn(t *testing.T) {
+	roles := []serveRole{{Name: serveRolePrefill}, {Name: serveRoleDecode}}
+	got := filterSGLangAutoscalingRoles(roles, false)
+	if len(got) != 1 || got[0].Name != serveRoleDecode {
+		t.Fatalf("default roles = %#v, want Decode only", got)
+	}
+	got = filterSGLangAutoscalingRoles(roles, true)
+	if len(got) != 2 || got[0].Name != serveRolePrefill || got[1].Name != serveRoleDecode {
+		t.Fatalf("opt-in roles = %#v, want Prefill and Decode", got)
+	}
+}

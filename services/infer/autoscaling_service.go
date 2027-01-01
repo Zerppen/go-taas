@@ -77,6 +77,7 @@ func policyFromProto(p *inferv1.AutoscalingPolicy) *AutoscalingPolicy {
 		TargetConcurrency: int(p.GetTargetConcurrency()),
 		ScaleToZero:       p.GetScaleToZero(),
 		CooldownSeconds:   int(p.GetCooldownSeconds()),
+		PrefillEnabled:    p.GetPrefillEnabled(),
 	}
 }
 
@@ -92,6 +93,7 @@ func policyToProto(p *AutoscalingPolicy) *inferv1.AutoscalingPolicy {
 		TargetConcurrency: clampToInt32(p.TargetConcurrency),
 		ScaleToZero:       p.ScaleToZero,
 		CooldownSeconds:   clampToInt32(p.CooldownSeconds),
+		PrefillEnabled:    p.PrefillEnabled,
 	}
 }
 

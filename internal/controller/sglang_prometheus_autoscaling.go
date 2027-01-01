@@ -60,15 +60,10 @@ func (a *runtimeAutoscaler) collectSGLangMetrics(ctx context.Context) {
 	a.mu.RUnlock()
 
 	for _, evt := range events {
-		// Preserve the established decode-only autoscaling default. The
-		// role-aware applyConcurrency path can accept an explicit Prefill
-		// report later, but metrics collection must not silently opt every
-		// SGLang PD service into independent Prefill scaling.
-		roles := sglangPDServeRoles(evt)
+		// Prefill remains opt-in per service. Decode is always collected;
+		// Prefill is added only when the effective service policy enables it.
+		roles := filterSGLangAutoscalingRoles(sglangPDServeRoles(evt), evt.Autoscaling != nil && evt.Autoscaling.PrefillEnabled)
 		for _, role := range roles {
-			if role.Name == serveRolePrefill {
-				continue
-			}
 			load, err := a.reconciler.sglangMetrics.queueDepth(ctx, a.reconciler.clientset, a.reconciler.namespace, evt, role)
 			if err != nil {
 				logger.S().Warnw("controller: SGLang Prometheus autoscaling sample unavailable; keeping current replicas",
@@ -85,6 +80,19 @@ func (a *runtimeAutoscaler) collectSGLangMetrics(ctx context.Context) {
 			}
 		}
 	}
+}
+
+func filterSGLangAutoscalingRoles(roles []serveRole, prefillEnabled bool) []serveRole {
+	if prefillEnabled {
+		return roles
+	}
+	filtered := make([]serveRole, 0, len(roles))
+	for _, role := range roles {
+		if role.Name != serveRolePrefill {
+			filtered = append(filtered, role)
+		}
+	}
+	return filtered
 }
 
 func (p *sglangPrometheusMetrics) queueDepth(ctx context.Context, clientset kubernetes.Interface, namespace string, evt changeEvent, role serveRole) (int, error) {
