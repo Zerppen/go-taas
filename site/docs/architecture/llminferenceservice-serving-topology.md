@@ -20,7 +20,8 @@ For vLLM, the platform reconciles a KServe **`LLMInferenceService`**. The object
 | --- | --- | --- |
 | `single` | `spec.replicas`, one `main` template; the pod owns `TP × PP` devices | 1 |
 | `multinode` | the same template plus `spec.worker` and `spec.parallelism.data = TP × PP / gpu_per_pod` | TP × PP / gpu_per_pod |
-| `pd` | `spec.prefill{replicas,template}` plus the decode template in `spec.template`, both with the same `parallelism.data` | prefill pods + decode pods |
+| `pd` (KServe-supported engines) | `spec.prefill{replicas,template}` plus the decode template in `spec.template` | Prefill pods + Decode pods |
+| `pd` (native SGLang) | Separate Prefill and Decode StatefulSets; role-local TP/PP and Engine Group counts | Role-specific Engine Groups × rank Pods per group |
 
 ## 2. Decisions
 
