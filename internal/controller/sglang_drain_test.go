@@ -99,3 +99,39 @@ func TestRouterMetricsContainWorkerIP(t *testing.T) {
 		t.Fatal("empty worker IP must fail closed")
 	}
 }
+
+func TestSGLangDrainGroupIndex(t *testing.T) {
+	evt := changeEvent{Name: "demo"}
+	for _, tc := range []struct {
+		service string
+		want    int32
+	}{
+		{service: sglangLeaderServiceName(evt, serveRoleDecode, 0), want: 0},
+		{service: sglangLeaderServiceName(evt, serveRoleDecode, 7), want: 7},
+	} {
+		got, err := sglangDrainGroupIndex(evt, serveRoleDecode, tc.service)
+		if err != nil {
+			t.Fatalf("sglangDrainGroupIndex(%q) error = %v", tc.service, err)
+		}
+		if got != tc.want {
+			t.Errorf("sglangDrainGroupIndex(%q) = %d, want %d", tc.service, got, tc.want)
+		}
+	}
+	if _, err := sglangDrainGroupIndex(evt, serveRoleDecode, "not-a-discovery-service"); err == nil {
+		t.Fatal("sglangDrainGroupIndex() error = nil, want invalid-name error")
+	}
+}
+
+func TestRouterMetricsWorkerRegisteredRequiresMetricFamily(t *testing.T) {
+	registered, available := routerMetricsWorkerRegistered("# HELP unrelated_metric example\nunrelated_metric 1\n", "10.0.0.8")
+	if registered || available {
+		t.Fatalf("got registered=%v available=%v, want false,false", registered, available)
+	}
+
+	metrics := "# TYPE sgl_router_worker_health gauge\n" +
+		"sgl_router_worker_health{worker_url=\"http://10.0.0.80:8000\"} 1\n"
+	registered, available = routerMetricsWorkerRegistered(metrics, "10.0.0.8")
+	if registered || !available {
+		t.Fatalf("substring collision: got registered=%v available=%v, want false,true", registered, available)
+	}
+}
