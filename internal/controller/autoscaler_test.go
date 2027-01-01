@@ -466,3 +466,38 @@ func TestRuntimeAutoscalerPublishFailureDoesNotReservePendingTarget(t *testing.T
 	}
 }
 
+
+
+func TestAutoscalerTracksSGLangRoleCooldownsIndependently(t *testing.T) {
+	a := newRuntimeAutoscaler(nil)
+	evt := sglangPDEvent()
+	evt.ServiceID = "sglang-cooldown"
+	evt.PrefillReplicas = 2
+	evt.DecodeReplicas = 3
+	evt.Autoscaling = &autoscalingPolicy{Enabled: true}
+	a.remember(evt)
+
+	a.mu.Lock()
+	now := time.Now().UTC()
+	a.pendingPrefill[evt.ServiceID] = 3
+	a.pending[evt.ServiceID] = 4
+	a.mu.Unlock()
+
+	evt.PrefillReplicas = 3
+	evt.DecodeReplicas = 4
+	a.remember(evt)
+
+	prefillAt := a.lastScaleRole[autoscalingRoleKey(evt.ServiceID, serveRolePrefill)]
+	decodeAt := a.lastScaleRole[autoscalingRoleKey(evt.ServiceID, serveRoleDecode)]
+	if prefillAt.IsZero() || decodeAt.IsZero() {
+		t.Fatalf("role cooldown timestamps missing: prefill=%v decode=%v", prefillAt, decodeAt)
+	}
+	if prefillAt.Before(now) || decodeAt.Before(now) {
+		t.Fatalf("role cooldown timestamps not recorded on reconcile: prefill=%v decode=%v", prefillAt, decodeAt)
+	}
+
+	a.forget(evt.ServiceID)
+	if len(a.lastScaleRole) != 0 {
+		t.Fatalf("role cooldown timestamps not cleared on forget: %#v", a.lastScaleRole)
+	}
+}

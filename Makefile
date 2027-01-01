@@ -88,11 +88,11 @@ deps:
 	$(GO) mod download
 
 ## lint: run golangci-lint over the repository
-lint: pbgen-ensure
+lint: pbgen
 	golangci-lint run
 
 ## ut: run unit tests
-ut: pbgen-ensure
+ut: pbgen
 	$(GO) test -count=1 ./...
 
 ## wasm: build the data-plane gateway plugin (TinyGo, separate module)
@@ -104,15 +104,15 @@ wasm-test:
 	$(MAKE) -C wasm/gateway test
 
 ## fvt: run full-verification tests (in-process full stack)
-fvt: pbgen-ensure
+fvt: pbgen
 	$(GO) test -count=1 ./test/fvt/...
 
 ## build: compile all binaries
-build: pbgen-ensure
+build: pbgen
 	$(GO) build ./...
 
 ## test: run unit tests with race detector
-test: pbgen-ensure
+test: pbgen
 	$(GO) test -race -count=1 ./...
 
 ## clean: remove build artifacts

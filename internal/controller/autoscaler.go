@@ -33,8 +33,9 @@ type runtimeAutoscaler struct {
 	mu         sync.RWMutex
 	events     map[string]changeEvent
 	inFlight   map[string]int
-	lastScale  map[string]time.Time
-	pending        map[string]int
+	lastScale     map[string]time.Time
+	lastScaleRole map[string]time.Time
+	pending       map[string]int
 	pendingPrefill map[string]int
 }
 
@@ -43,7 +44,8 @@ func newRuntimeAutoscaler(r *k8sReconciler) *runtimeAutoscaler {
 		reconciler: r,
 		events:     make(map[string]changeEvent),
 		inFlight:   make(map[string]int),
-		lastScale:  make(map[string]time.Time),
+		lastScale:     make(map[string]time.Time),
+		lastScaleRole: make(map[string]time.Time),
 		pending:        make(map[string]int),
 		pendingPrefill: make(map[string]int),
 	}
@@ -61,16 +63,21 @@ func (a *runtimeAutoscaler) remember(evt changeEvent) {
 		delete(a.events, evt.ServiceID)
 		delete(a.inFlight, evt.ServiceID)
 		delete(a.lastScale, evt.ServiceID)
+		deleteAutoscalingRoleTimes(a.lastScaleRole, evt.ServiceID)
 		delete(a.pending, evt.ServiceID)
 		delete(a.pendingPrefill, evt.ServiceID)
 		return
 	}
 	if pending, ok := a.pending[evt.ServiceID]; ok && pending == autoscalingEventReplicas(evt) {
-		a.lastScale[evt.ServiceID] = time.Now().UTC()
+		now := time.Now().UTC()
+		a.lastScale[evt.ServiceID] = now
+		if isSGLangNativePD(evt) {
+			a.lastScaleRole[autoscalingRoleKey(evt.ServiceID, serveRoleDecode)] = now
+		}
 		delete(a.pending, evt.ServiceID)
 	}
 	if pending, ok := a.pendingPrefill[evt.ServiceID]; ok && pending == evt.PrefillReplicas {
-		a.lastScale[evt.ServiceID] = time.Now().UTC()
+		a.lastScaleRole[autoscalingRoleKey(evt.ServiceID, serveRolePrefill)] = time.Now().UTC()
 		delete(a.pendingPrefill, evt.ServiceID)
 	}
 	a.events[evt.ServiceID] = evt
@@ -105,6 +112,7 @@ func (a *runtimeAutoscaler) forget(serviceID string) {
 	delete(a.events, serviceID)
 	delete(a.inFlight, serviceID)
 	delete(a.lastScale, serviceID)
+	deleteAutoscalingRoleTimes(a.lastScaleRole, serviceID)
 	delete(a.pending, serviceID)
 	delete(a.pendingPrefill, serviceID)
 	a.mu.Unlock()
@@ -171,7 +179,13 @@ func (a *runtimeAutoscaler) applyConcurrency(ctx context.Context, msg mq.Message
 	current, desired := autoscalingTargetReplicasForRole(evt, report.InFlight, policy, role)
 	now := time.Now().UTC()
 	if desired < current && policy.CooldownSeconds > 0 {
-		if last := a.lastScale[report.ServiceID]; !last.IsZero() && now.Sub(last) < time.Duration(policy.CooldownSeconds)*time.Second {
+		last := a.lastScale[report.ServiceID]
+		if isSGLangNativePD(evt) {
+			if roleLast := a.lastScaleRole[autoscalingRoleKey(report.ServiceID, role)]; !roleLast.IsZero() {
+				last = roleLast
+			}
+		}
+		if !last.IsZero() && now.Sub(last) < time.Duration(policy.CooldownSeconds)*time.Second {
 			a.mu.Unlock()
 			return nil
 		}
@@ -226,6 +240,19 @@ func (a *runtimeAutoscaler) applyConcurrency(ctx context.Context, msg mq.Message
 		"service_id", report.ServiceID, "in_flight", report.InFlight,
 		"target_concurrency", policy.TargetConcurrency, "desired_replicas", desired, "scaled_role", role)
 	return nil
+}
+
+func autoscalingRoleKey(serviceID, role string) string {
+	return serviceID + "/" + role
+}
+
+func deleteAutoscalingRoleTimes(times map[string]time.Time, serviceID string) {
+	prefix := serviceID + "/"
+	for key := range times {
+		if strings.HasPrefix(key, prefix) {
+			delete(times, key)
+		}
+	}
 }
 
 func autoscalingRole(evt changeEvent) string {
