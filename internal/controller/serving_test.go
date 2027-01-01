@@ -14,6 +14,7 @@ import (
 // neither a leader-worker set nor a prefill half.
 func TestBuildLLMInferenceServiceSingleNode(t *testing.T) {
 	evt := testChangeEvent("upsert", "demo")
+	evt.Replicas = 1
 	obj, err := testReconciler().buildLLMInferenceService(context.Background(), evt)
 	require.NoError(t, err)
 	require.NotNil(t, obj)
