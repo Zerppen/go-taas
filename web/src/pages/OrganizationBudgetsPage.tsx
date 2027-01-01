@@ -51,6 +51,7 @@ export default function OrganizationBudgetsPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [editing, setEditing] = useState<ProjectBudget | null>(null);
+  const [attentionOnly, setAttentionOnly] = useState(false);
 
   const loadBalance = useCallback(async () => {
     if (!orgId) {
@@ -126,6 +127,17 @@ export default function OrganizationBudgetsPage() {
 
   const prepaid = balance?.mode !== 'postpaid';
   const currency = balance?.currency || undefined;
+  const isOverBudget = (project: ProjectBudget): boolean => {
+    const limit = Number(project.monthlySpendLimitCents || 0);
+    return limit > 0 && Number(project.spentThisCycleCents || 0) >= limit;
+  };
+  const isNearBudget = (project: ProjectBudget): boolean => {
+    const limit = Number(project.monthlySpendLimitCents || 0);
+    const spent = Number(project.spentThisCycleCents || 0);
+    return limit > 0 && spent < limit && spent >= limit * 0.8;
+  };
+  const attentionProjects = projects.filter((project) => isOverBudget(project) || isNearBudget(project));
+  const visibleProjects = attentionOnly ? attentionProjects : projects;
 
   return (
     <div>
@@ -196,12 +208,32 @@ export default function OrganizationBudgetsPage() {
           <div className="panel">
             <div className="panel-header">
               <h2>{t('budgets.projectsTitle')}</h2>
+              {attentionProjects.length > 0 && (
+                <button
+                  type="button"
+                  className={attentionOnly ? 'secondary' : 'btn ghost'}
+                  data-testid="budgets-attention-toggle"
+                  onClick={() => {
+                    setAttentionOnly((value) => !value);
+                    setOffset(0);
+                  }}
+                >
+                  {attentionOnly
+                    ? t('budgets.showAllProjects')
+                    : t('budgets.showAttention', { count: attentionProjects.length })}
+                </button>
+              )}
             </div>
+            {attentionProjects.length > 0 && (
+              <div className="warning-banner" data-testid="budgets-attention-banner">
+                {t('budgets.attentionBanner', { count: attentionProjects.length })}
+              </div>
+            )}
             {loading ? (
               <div className="loading">{t('common.loading')}</div>
-            ) : projects.length === 0 ? (
+            ) : visibleProjects.length === 0 ? (
               <div className="empty-state" data-testid="budgets-empty">
-                {t('budgets.empty')}
+                {attentionOnly ? t('budgets.emptyAttention') : t('budgets.empty')}
               </div>
             ) : (
               <table className="data" data-testid="budgets-table">
@@ -215,7 +247,7 @@ export default function OrganizationBudgetsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {projects.slice(offset, offset + PAGE_SIZE).map((project) => {
+                  {visibleProjects.slice(offset, offset + PAGE_SIZE).map((project) => {
                     const limit = Number(project.monthlySpendLimitCents || 0);
                     const spent = Number(project.spentThisCycleCents || 0);
                     const percent = limit > 0 ? Math.min(100, (spent / limit) * 100) : 0;
@@ -223,6 +255,16 @@ export default function OrganizationBudgetsPage() {
                       <tr key={project.projectId} data-testid={`budget-row-${project.projectId}`}>
                         <td>
                           <strong>{project.displayName}</strong>
+                          {isOverBudget(project) && (
+                            <span className="badge error" data-testid={`budget-over-${project.projectId}`}>
+                              {t('budgets.overBudget')}
+                            </span>
+                          )}
+                          {isNearBudget(project) && (
+                            <span className="badge warn" data-testid={`budget-near-${project.projectId}`}>
+                              {t('budgets.nearBudget')}
+                            </span>
+                          )}
                           <div className="muted small mono">{project.projectId}</div>
                         </td>
                         <td data-testid={`budget-limit-${project.projectId}`}>
@@ -256,11 +298,11 @@ export default function OrganizationBudgetsPage() {
                 </tbody>
               </table>
             )}
-            {projects.length > PAGE_SIZE && (
+            {visibleProjects.length > PAGE_SIZE && (
               <Pagination
                 offset={offset}
                 limit={PAGE_SIZE}
-                total={projects.length}
+                total={visibleProjects.length}
                 onPageChange={setOffset}
               />
             )}
