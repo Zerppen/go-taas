@@ -15,7 +15,6 @@ import (
 
 	"github.com/go-taas/go-taas/pkg/logger"
 	"github.com/go-taas/go-taas/pkg/mq"
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/kubernetes"
@@ -23,6 +22,7 @@ import (
 
 const (
 	sglangQueueMetric     = "sglang:num_queue_reqs"
+	sglangRunningMetric   = "sglang:num_running_reqs"
 	sglangMetricFreshness = 45 * time.Second
 )
 
@@ -121,9 +121,20 @@ func (p *sglangPrometheusMetrics) queueDepth(ctx context.Context, clientset kube
 	for _, name := range leaders {
 		podPattern = append(podPattern, regexp.QuoteMeta(name))
 	}
-	metricSelector := fmt.Sprintf("%s{namespace=%q,pod=~%q}", sglangQueueMetric, namespace, strings.Join(podPattern, "|"))
-	freshMetric := fmt.Sprintf("%s and (time() - timestamp(%s) < %d)", metricSelector, metricSelector, int(sglangMetricFreshness.Seconds()))
-	perPod := fmt.Sprintf("max by (pod) (%s)", freshMetric)
+	// namespace and pod are Kubernetes target labels added by the
+	// ServiceMonitor relabelings below; SGLang itself exports engine/rank
+	// labels (model_name, engine_type, tp_rank, pp_rank, moe_ep_rank).
+	podMatcher := fmt.Sprintf("namespace=%q,pod=~%q", namespace, strings.Join(podPattern, "|"))
+	freshPerPod := func(metric string) string {
+		selector := metric + "{" + podMatcher + "}"
+		fresh := fmt.Sprintf("%s and (time() - timestamp(%s) < %d)",
+			selector, selector, int(sglangMetricFreshness.Seconds()))
+		return fmt.Sprintf("max by (pod) (%s)", fresh)
+	}
+	// Include running requests as well as queued requests. Queue-only
+	// scaling misses saturation when all Engine Groups are busy but their
+	// waiting queues have not started growing yet.
+	perPod := freshPerPod(sglangQueueMetric) + " + " + freshPerPod(sglangRunningMetric)
 	sum, found, err := p.queryScalar(ctx, "sum("+perPod+")")
 	if err != nil {
 		return 0, err
@@ -142,15 +153,6 @@ func (p *sglangPrometheusMetrics) queueDepth(ctx context.Context, clientset kube
 		return 0, fmt.Errorf("SGLang %s queue metric is invalid: %v", role.Name, sum)
 	}
 	return int(math.Ceil(sum)), nil
-}
-
-func podReady(pod *corev1.Pod) bool {
-	for _, condition := range pod.Status.Conditions {
-		if condition.Type == corev1.PodReady {
-			return condition.Status == corev1.ConditionTrue
-		}
-	}
-	return false
 }
 
 func (p *sglangPrometheusMetrics) queryScalar(ctx context.Context, query string) (float64, bool, error) {
