@@ -85,3 +85,17 @@ func TestSGLangEngineGroupLoadFailsClosedWhenLeaderOrMetricsMissing(t *testing.T
 		t.Fatalf("engineGroupLoad() error = %v, want missing-metrics error", err)
 	}
 }
+
+func TestRouterMetricsContainWorkerIP(t *testing.T) {
+	metrics := "# HELP sgl_router_worker_health Worker health\n" +
+		"sgl_router_worker_health{worker_url=\"http://10.0.0.8:8000\",model_id=\"demo\"} 1\n"
+	if !routerMetricsContainWorkerIP(metrics, "10.0.0.8") {
+		t.Fatal("expected worker IP to be found in Router registry metrics")
+	}
+	if routerMetricsContainWorkerIP(metrics, "10.0.0.9") {
+		t.Fatal("unexpected worker IP match")
+	}
+	if !routerMetricsContainWorkerIP(metrics, "") {
+		t.Fatal("empty worker IP must fail closed")
+	}
+}
