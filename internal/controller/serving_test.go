@@ -237,3 +237,42 @@ func TestBuildLLMInferenceServiceEPP(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, hasRouter)
 }
+
+// TestBuildLLMInferenceServiceUsesDesiredWorkerReplicas verifies that the
+// first LLMInferenceService apply already carries the event's desired worker
+// count. The follow-up pin patch is an idempotent safeguard, not a temporary
+// scale-down to the serveRoles default of one.
+func TestBuildLLMInferenceServiceUsesDesiredWorkerReplicas(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		topology string
+	}{
+		{name: "single"},
+		{name: "multinode", topology: topologyMultiNode},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			evt := testChangeEvent("upsert", "replica-target")
+			evt.Replicas = 4
+			evt.Topology = tc.topology
+			if tc.topology == topologyMultiNode {
+				evt.TensorParallelSize = 8
+				evt.PipelineParallelSize = 1
+				evt.GPUPerPod = 2
+			}
+
+			obj, err := testReconciler().buildLLMInferenceService(context.Background(), evt)
+			require.NoError(t, err)
+			replicas, found, err := unstructured.NestedInt64(obj.Object, "spec", "replicas")
+			require.NoError(t, err)
+			require.True(t, found)
+			assert.Equal(t, int64(4), replicas)
+
+			if tc.topology == topologyMultiNode {
+				parallelism, found, err := unstructured.NestedInt64(obj.Object, "spec", "parallelism", "data")
+				require.NoError(t, err)
+				require.True(t, found)
+				assert.Equal(t, int64(4), parallelism, "one logical replica still spans four rank Pods")
+			}
+		})
+	}
+}
