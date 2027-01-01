@@ -20,7 +20,8 @@
 | --- | --- | --- |
 | `single` | `spec.replicas` 与一个 `main` 模板；Pod 独占 `TP × PP` 张卡 | 1 |
 | `multinode` | 同一模板加 `spec.worker` 与 `spec.parallelism.data = TP × PP / gpu_per_pod` | TP × PP / gpu_per_pod |
-| `pd` | `spec.prefill{replicas,template}` 加 `spec.template` 里的 decode 模板，两者 `parallelism.data` 相同 | prefill Pod 数 + decode Pod 数 |
+| `pd`（KServe 支持的引擎） | `spec.prefill{replicas,template}` 加 `spec.template` 里的 decode 模板 | Prefill Pod 数 + Decode Pod 数 |
+| `pd`（SGLang 原生） | 独立的 Prefill / Decode StatefulSet；角色级 TP/PP 与 Engine Group 数 | 各角色 Engine Group 数 × 每组 rank Pod 数 |
 
 ## 2. 设计决策
 
