@@ -257,8 +257,8 @@ func routerMetricsWorkerRegistered(metrics, workerIP string) (registered, metric
 
 // routerMetricsContainWorkerIP is retained as a small predicate for unit tests.
 func routerMetricsContainWorkerIP(metrics, workerIP string) bool {
-	registered, available := routerMetricsWorkerRegistered(metrics, workerIP)
-	return !available || registered
+	registered, _ := routerMetricsWorkerRegistered(metrics, workerIP)
+	return registered
 }
 
 // engineGroupLoad observes exactly one rank-zero Pod. A logical Engine Group
