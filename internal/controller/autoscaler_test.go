@@ -501,3 +501,50 @@ func TestAutoscalerTracksSGLangRoleCooldownsIndependently(t *testing.T) {
 		t.Fatalf("role cooldown timestamps not cleared on forget: %#v", a.lastScaleRole)
 	}
 }
+
+func TestRuntimeAutoscalerReplacesPendingTargetWithLatestDemand(t *testing.T) {
+	client := mq.NewFake()
+	r := &k8sReconciler{statusPublisher: client}
+	a := newRuntimeAutoscaler(r)
+
+	evt := testChangeEvent("upsert", "autoscale-latest")
+	evt.ServiceID = "service-latest"
+	evt.Replicas = 2
+	evt.Autoscaling = &autoscalingPolicy{
+		Enabled: true, MinReplicas: 1, MaxReplicas: 8, TargetConcurrency: 10,
+	}
+	a.remember(evt)
+
+	var published []changeEvent
+	if err := client.Subscribe(context.Background(), mq.DefaultSubjects().InferServiceChanges, func(msg mq.Message) error {
+		var got changeEvent
+		if err := json.Unmarshal(msg.Body, &got); err != nil {
+			return err
+		}
+		published = append(published, got)
+		return nil
+	}); err != nil {
+		t.Fatalf("subscribe to desired-state events: %v", err)
+	}
+
+	for _, inFlight := range []int{21, 41} {
+		body, err := json.Marshal(concurrencyReport{ServiceID: evt.ServiceID, InFlight: inFlight})
+		if err != nil {
+			t.Fatalf("marshal concurrency report: %v", err)
+		}
+		if err := a.applyConcurrency(context.Background(), mq.Message{Body: body}); err != nil {
+			t.Fatalf("apply concurrency report (%d): %v", inFlight, err)
+		}
+	}
+
+	if len(published) != 2 {
+		t.Fatalf("published desired-state events = %d, want 2", len(published))
+	}
+	if published[0].Replicas != 3 || published[1].Replicas != 5 {
+		t.Fatalf("published targets = %d then %d, want 3 then 5",
+			published[0].Replicas, published[1].Replicas)
+	}
+	if got := a.pending[evt.ServiceID]; got != 5 {
+		t.Fatalf("latest pending target = %d, want 5", got)
+	}
+}

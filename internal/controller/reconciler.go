@@ -1192,6 +1192,14 @@ func (r *k8sReconciler) applyUpsert(ctx context.Context, evt changeEvent) error 
 	} else {
 		err = r.runtimeRegistry.Apply(ctx, evt)
 	}
+	// A superseded event is acknowledged, but it must not become the
+	// autoscaler's committed desired state: a newer change owns the service.
+	if errors.Is(err, errReconcileSuperseded) {
+		if r.autoscaler != nil {
+			r.autoscaler.reject(evt)
+		}
+		return nil
+	}
 	if r.autoscaler != nil {
 		if err == nil {
 			r.autoscaler.remember(evt)
@@ -1229,7 +1237,7 @@ func (r *k8sReconciler) applyUpsertWithRuntime(ctx context.Context, evt changeEv
 	if r.serviceSuperseded(ctx, evt.ServiceID) {
 		logger.S().Infow("controller: skipping obsolete change, service is stopped, deleted or has a newer change queued",
 			"service_id", evt.ServiceID, "name", evt.Name, "event", evt.EventType)
-		return nil
+		return errReconcileSuperseded
 	}
 	// Enflame S60 is a GCushare partition, not a whole card. The API rejects
 	// this at creation; this guard keeps a pre-existing or hand-published
@@ -1379,7 +1387,7 @@ func (r *k8sReconciler) applyUpsertWithRuntime(ctx context.Context, evt changeEv
 		if errors.Is(err, errReconcileSuperseded) {
 			logger.S().Infow("controller: engine wait abandoned, service was stopped, deleted or has a newer change queued",
 				"service_id", evt.ServiceID, "name", evt.Name)
-			return nil
+			return errReconcileSuperseded
 		}
 		return r.reportFailure(ctx, evt, err)
 	}

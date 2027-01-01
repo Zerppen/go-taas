@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -234,4 +235,26 @@ func TestNewReconcilerCarriesWarmupHostPath(t *testing.T) {
 		WeightsConfig{}, nil)
 	assert.Equal(t, "/models", plain.(*k8sReconciler).warmupHostPath,
 		"the default warmup directory is also mounted")
+}
+
+func TestApplyUpsertDoesNotRememberSupersededEvent(t *testing.T) {
+	r := testReconciler()
+	r.autoscaler = newRuntimeAutoscaler(r)
+	r.serviceState = func(context.Context, string) (string, time.Time, bool, error) {
+		return "stopped", time.Time{}, true, nil
+	}
+
+	evt := testChangeEvent("upsert", "obsolete")
+	r.autoscaler.pending[evt.ServiceID] = evt.Replicas
+	evt.Autoscaling = &autoscalingPolicy{
+		Enabled: true, MinReplicas: 1, MaxReplicas: 8, TargetConcurrency: 10,
+	}
+	require.NoError(t, r.applyUpsert(context.Background(), evt))
+
+	if _, ok := r.autoscaler.events[evt.ServiceID]; ok {
+		t.Fatal("superseded event must not enter the autoscaler working set")
+	}
+	if _, ok := r.autoscaler.pending[evt.ServiceID]; ok {
+		t.Fatal("superseded event must release its matching pending target")
+	}
 }
