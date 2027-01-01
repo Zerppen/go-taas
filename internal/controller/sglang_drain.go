@@ -190,7 +190,11 @@ func (r *k8sReconciler) awaitSGLangRouterWorkerRemoval(ctx context.Context, evt 
 				if err != nil {
 					return fmt.Errorf("read Router %s metrics: %w", pod.Name, err)
 				}
-				if routerMetricsContainWorkerIP(body, workerIP) {
+				registered, metricAvailable := routerMetricsWorkerRegistered(body, workerIP)
+				if !metricAvailable {
+					return fmt.Errorf("Router %s does not expose sgl_router_worker_health; refusing unsafe scale-down", pod.Name)
+				}
+				if registered {
 					allRemoved = false
 					break
 				}
@@ -228,16 +232,33 @@ func routerMetrics(ctx context.Context, host string, port int) (string, error) {
 	return string(body), nil
 }
 
-func routerMetricsContainWorkerIP(metrics, workerIP string) bool {
-	if workerIP == "" {
-		return true
-	}
+func routerMetricsWorkerRegistered(metrics, workerIP string) (registered, metricAvailable bool) {
 	for _, line := range strings.Split(metrics, "\n") {
-		if strings.HasPrefix(line, "sgl_router_worker_health{") && strings.Contains(line, workerIP) {
-			return true
+		if strings.HasPrefix(line, "# HELP sgl_router_worker_health ") || strings.HasPrefix(line, "# TYPE sgl_router_worker_health ") {
+			metricAvailable = true
+		}
+		if !strings.HasPrefix(line, "sgl_router_worker_health{") {
+			continue
+		}
+		metricAvailable = true
+		if workerIP == "" {
+			return true, true
+		}
+		// Kubernetes discovery registers endpoint Pod IPs as worker URLs.
+		// Match the worker_url label boundary rather than a loose IP substring
+		// (10.0.0.8 must not match 10.0.0.80).
+		if strings.Contains(line, `worker_url="http://`+workerIP+":") ||
+			strings.Contains(line, `worker_url="https://`+workerIP+":") {
+			return true, true
 		}
 	}
-	return false
+	return false, metricAvailable
+}
+
+// routerMetricsContainWorkerIP is retained as a small predicate for unit tests.
+func routerMetricsContainWorkerIP(metrics, workerIP string) bool {
+	registered, available := routerMetricsWorkerRegistered(metrics, workerIP)
+	return !available || registered
 }
 
 // engineGroupLoad observes exactly one rank-zero Pod. A logical Engine Group
