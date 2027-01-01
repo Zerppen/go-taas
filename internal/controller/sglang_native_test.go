@@ -446,15 +446,26 @@ func TestSGLangHeadlessServiceExistsBeforeStatefulSetCreation(t *testing.T) {
 	evt := sglangPDEvent()
 	r := testReconciler()
 	client := r.clientset.(*k8sfake.Clientset)
+	headlessCreated := false
 	headlessCreatedBeforeStatefulSet := false
+	headlessName := sglangHeadlessServiceName(evt, serveRolePrefill)
+	statefulSetName := sglangStatefulSetName(evt, serveRolePrefill)
 
+	// Fake-client reactors execute while the client's action lock is held.
+	// Record the create actions directly instead of making a nested API call,
+	// which would deadlock the fake client.
+	client.PrependReactor("create", "services", func(action ktesting.Action) (bool, k8sruntime.Object, error) {
+		obj, ok := action.(ktesting.CreateAction).GetObject().(*corev1.Service)
+		if ok && obj.Name == headlessName {
+			headlessCreated = true
+		}
+		return false, nil, nil
+	})
 	client.PrependReactor("create", "statefulsets", func(action ktesting.Action) (bool, k8sruntime.Object, error) {
-		_, err := client.CoreV1().Services(reconcileNamespace).Get(
-			context.Background(),
-			sglangHeadlessServiceName(evt, serveRolePrefill),
-			metav1.GetOptions{},
-		)
-		headlessCreatedBeforeStatefulSet = err == nil
+		obj, ok := action.(ktesting.CreateAction).GetObject().(*appsv1.StatefulSet)
+		if ok && obj.Name == statefulSetName {
+			headlessCreatedBeforeStatefulSet = headlessCreated
+		}
 		return false, nil, nil
 	})
 
