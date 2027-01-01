@@ -1,3 +1,18 @@
+# [1.159.0](https://github.com/go-taas/go-taas/compare/v1.158.4...v1.159.0) (2027-01-01)
+
+
+### Bug Fixes
+
+* **admin:** harden organization scope, validation and pending ops fixes ([91cca0d](https://github.com/go-taas/go-taas/commit/91cca0dfed96b841bd7756eb9c34756a3179ba48))
+
+
+### Features
+
+* **api-keys:** manage organization-shared keys in the user console ([d7de262](https://github.com/go-taas/go-taas/commit/d7de2629b861443adb9894e60d7484d0e153a211))
+* **billing:** flag project budgets that need attention ([8a48fda](https://github.com/go-taas/go-taas/commit/8a48fdaa82d983cebd9602c4f53fb1a752d3cbb9))
+* **console:** add organization workspace and scoped task navigation ([e941dd9](https://github.com/go-taas/go-taas/commit/e941dd92addcf0bacd77b822d9eb52e16c62be27))
+* **console:** pin organization audit to the active organization ([456e704](https://github.com/go-taas/go-taas/commit/456e704e5886e2cdbc70dba367f2e8f8e0a925e3))
+
 ## [1.158.4](https://github.com/go-taas/go-taas/compare/v1.158.3...v1.158.4) (2026-12-31)
 
 
