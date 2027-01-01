@@ -548,3 +548,62 @@ func TestRuntimeAutoscalerReplacesPendingTargetWithLatestDemand(t *testing.T) {
 		t.Fatalf("latest pending target = %d, want 5", got)
 	}
 }
+
+func TestRuntimeAutoscalerScaleDownSupersedesUnreconciledScaleUp(t *testing.T) {
+	client := mq.NewFake()
+	r := &k8sReconciler{statusPublisher: client}
+	a := newRuntimeAutoscaler(r)
+
+	evt := testChangeEvent("upsert", "autoscale-reverse")
+	evt.ServiceID = "service-reverse"
+	evt.Replicas = 2
+	evt.Autoscaling = &autoscalingPolicy{
+		Enabled: true, MinReplicas: 1, MaxReplicas: 8, TargetConcurrency: 10,
+	}
+	a.remember(evt)
+
+	var published []changeEvent
+	if err := client.Subscribe(context.Background(), mq.DefaultSubjects().InferServiceChanges, func(msg mq.Message) error {
+		var got changeEvent
+		if err := json.Unmarshal(msg.Body, &got); err != nil {
+			return err
+		}
+		published = append(published, got)
+		return nil
+	}); err != nil {
+		t.Fatalf("subscribe to desired-state events: %v", err)
+	}
+
+	publishReport := func(inFlight int) {
+		t.Helper()
+		body, err := json.Marshal(concurrencyReport{ServiceID: evt.ServiceID, InFlight: inFlight})
+		if err != nil {
+			t.Fatalf("marshal concurrency report: %v", err)
+		}
+		if err := a.applyConcurrency(context.Background(), mq.Message{Body: body}); err != nil {
+			t.Fatalf("apply concurrency report (%d): %v", inFlight, err)
+		}
+	}
+
+	publishReport(41) // Desired target 5; reconciliation is deliberately delayed.
+	if got := a.pending[evt.ServiceID]; got != 5 {
+		t.Fatalf("pending scale-up target = %d, want 5", got)
+	}
+
+	// An older successful reconcile may complete after the newer report was
+	// published. It must not prevent a later low-load report from replacing
+	// the still-pending scale-up with a scale-down target.
+	a.remember(evt)
+	publishReport(0)
+
+	if len(published) != 2 {
+		t.Fatalf("published desired-state events = %d, want 2", len(published))
+	}
+	if published[0].Replicas != 5 || published[1].Replicas != 1 {
+		t.Fatalf("desired targets = %d then %d, want 5 then 1",
+			published[0].Replicas, published[1].Replicas)
+	}
+	if got := a.pending[evt.ServiceID]; got != 1 {
+		t.Fatalf("latest pending target = %d, want 1", got)
+	}
+}
