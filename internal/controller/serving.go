@@ -245,8 +245,16 @@ func (r *k8sReconciler) buildLLMInferenceService(ctx context.Context, evt change
 		return nil, nil
 	}
 
+	// Worker replicas are the service-level desired count for both
+	// single-node and multi-node vLLM. PD keeps its role-local Decode count.
+	// Writing the desired value into the first object avoids briefly applying
+	// the serveRoles default (one) before pinLLMInferenceReplicas patches it.
+	replicas := main.Replicas
+	if main.Name == serveRoleWorker {
+		replicas = clampReplicas(evt.Replicas)
+	}
 	spec := map[string]any{
-		"replicas": int64(main.Replicas),
+		"replicas": int64(replicas),
 		// A model pod holds its accelerator for its whole life, so a rollout
 		// that starts the replacement before stopping the old one cannot fit:
 		// the new pod stays Pending on the device the old one still holds and
