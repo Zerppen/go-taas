@@ -267,6 +267,56 @@ func TestRuntimeAutoscalerPublishesDesiredStateAndDeduplicatesPendingTarget(t *t
 	}
 }
 
+
+func TestRuntimeAutoscalerPreservesPendingPrefillWhenDecodeScalesInSameCycle(t *testing.T) {
+	client := mq.NewFake()
+	r := &k8sReconciler{statusPublisher: client}
+	a := newRuntimeAutoscaler(r)
+
+	evt := sglangPDEvent()
+	evt.ServiceID = "sglang-pd-independent"
+	evt.PrefillReplicas = 2
+	evt.DecodeReplicas = 3
+	evt.Autoscaling = &autoscalingPolicy{
+		Enabled: true, MinReplicas: 1, MaxReplicas: 8, TargetConcurrency: 10,
+	}
+	a.remember(evt)
+
+	var published []changeEvent
+	if err := client.Subscribe(context.Background(), mq.DefaultSubjects().InferServiceChanges, func(msg mq.Message) error {
+		var got changeEvent
+		if err := json.Unmarshal(msg.Body, &got); err != nil {
+			return err
+		}
+		published = append(published, got)
+		return nil
+	}); err != nil {
+		t.Fatalf("subscribe to desired-state events: %v", err)
+	}
+
+	for _, report := range []concurrencyReport{
+		{ServiceID: evt.ServiceID, InFlight: 21, Role: serveRolePrefill},
+		{ServiceID: evt.ServiceID, InFlight: 31, Role: serveRoleDecode},
+	} {
+		body, err := json.Marshal(report)
+		if err != nil {
+			t.Fatalf("marshal role report: %v", err)
+		}
+		if err := a.applyConcurrency(context.Background(), mq.Message{Body: body}); err != nil {
+			t.Fatalf("apply %s report: %v", report.Role, err)
+		}
+	}
+
+	if len(published) != 2 {
+		t.Fatalf("published desired-state events = %d, want 2", len(published))
+	}
+	last := published[1]
+	if last.PrefillReplicas != 3 || last.DecodeReplicas != 4 {
+		t.Fatalf("second desired state lost pending role target: prefill=%d decode=%d, want 3/4",
+			last.PrefillReplicas, last.DecodeReplicas)
+	}
+}
+
 func TestRuntimeAutoscalerPublishesSGLangPrefillTargetWithoutMutatingOtherReplicaFields(t *testing.T) {
 	client := mq.NewFake()
 	r := &k8sReconciler{statusPublisher: client}
