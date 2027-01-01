@@ -504,3 +504,62 @@ func TestSGLangPDDecodeScaleUpLeavesPrefillUnchanged(t *testing.T) {
 	assert.Len(t, decodeServices.Items, 4,
 		"Decode discovery must expose all four Engine Groups")
 }
+
+
+// TestSGLangPDScaleUpAndDownReconcilesBothRoles verifies that Prefill can
+// scale up independently and that scaling either role down updates both the
+// physical rank count and Router discovery endpoints.
+func TestSGLangPDScaleUpAndDownReconcilesBothRoles(t *testing.T) {
+	ctx := context.Background()
+	evt := sglangPDEvent()
+	r := testReconciler()
+	require.NoError(t, r.applySGLangPD(ctx, evt))
+
+	// Grow Prefill while Decode remains at its original target.
+	evt.PrefillReplicas = 3
+	require.NoError(t, r.applySGLangPD(ctx, evt))
+
+	prefill, err := r.clientset.AppsV1().StatefulSets(reconcileNamespace).Get(ctx,
+		sglangStatefulSetName(evt, serveRolePrefill), metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, prefill.Spec.Replicas)
+	assert.Equal(t, int32(24), *prefill.Spec.Replicas,
+		"three Prefill groups each span eight rank Pods")
+	decode, err := r.clientset.AppsV1().StatefulSets(reconcileNamespace).Get(ctx,
+		sglangStatefulSetName(evt, serveRoleDecode), metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, decode.Spec.Replicas)
+	assert.Equal(t, int32(6), *decode.Spec.Replicas,
+		"Prefill scale-up must not change Decode rank Pods")
+
+	// Shrink both roles to different targets to catch accidental coupling.
+	evt.PrefillReplicas = 1
+	evt.DecodeReplicas = 2
+	require.NoError(t, r.applySGLangPD(ctx, evt))
+
+	prefill, err = r.clientset.AppsV1().StatefulSets(reconcileNamespace).Get(ctx,
+		sglangStatefulSetName(evt, serveRolePrefill), metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, prefill.Spec.Replicas)
+	assert.Equal(t, int32(8), *prefill.Spec.Replicas)
+	decode, err = r.clientset.AppsV1().StatefulSets(reconcileNamespace).Get(ctx,
+		sglangStatefulSetName(evt, serveRoleDecode), metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, decode.Spec.Replicas)
+	assert.Equal(t, int32(4), *decode.Spec.Replicas)
+
+	for _, tc := range []struct {
+		role string
+		want int
+	}{
+		{role: serveRolePrefill, want: 1},
+		{role: serveRoleDecode, want: 2},
+	} {
+		services, listErr := r.clientset.CoreV1().Services(reconcileNamespace).List(ctx, metav1.ListOptions{
+			LabelSelector: labelServiceID + "=" + evt.ServiceID +
+				",go-taas.com/discovery=sglang-router,go-taas.com/role=" + tc.role,
+		})
+		require.NoError(t, listErr)
+		assert.Len(t, services.Items, tc.want, "%s discovery must match its Engine Group target", tc.role)
+	}
+}

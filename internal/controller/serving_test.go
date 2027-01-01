@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -300,5 +302,42 @@ func TestBuildLLMInferenceServiceAppliesUpdatedMultiNodeReplicaTarget(t *testing
 		require.True(t, found)
 		assert.Equal(t, int64(4), rankPods, "each logical replica must retain its four-rank pod group")
 		assert.Equal(t, int64(target*4), replicas*rankPods, "physical rank Pod target")
+	}
+}
+
+
+// TestApplyLLMInferenceServiceUpdatesExistingMultiNodeReplicaTarget verifies
+// the actual create/update path: a later desired replica count replaces the
+// live LLMInferenceService spec without changing the number of rank Pods in
+// each logical Engine Group.
+func TestApplyLLMInferenceServiceUpdatesExistingMultiNodeReplicaTarget(t *testing.T) {
+	ctx := context.Background()
+	evt := testChangeEvent("upsert", "multinode-live-resize")
+	evt.Topology = topologyMultiNode
+	evt.TensorParallelSize = 8
+	evt.PipelineParallelSize = 1
+	evt.GPUPerPod = 2
+
+	dyn := newFakeDynamic()
+	for _, target := range []int{2, 5, 1} {
+		evt.Replicas = target
+		obj, err := testReconciler().buildLLMInferenceService(ctx, evt)
+		require.NoError(t, err)
+		require.NoError(t, applyLLMInferenceService(ctx, dyn, obj))
+
+		live, err := dyn.Resource(llmSVCGVR).Namespace(reconcileNamespace).
+			Get(ctx, llmSVCName(evt), metav1.GetOptions{})
+		require.NoError(t, err)
+
+		replicas, found, err := unstructured.NestedInt64(live.Object, "spec", "replicas")
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, int64(target), replicas, "live logical Engine Group target")
+
+		rankPods, found, err := unstructured.NestedInt64(live.Object, "spec", "parallelism", "data")
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, int64(4), rankPods, "rank group size must remain stable")
+		assert.Equal(t, int64(target*4), replicas*rankPods, "live physical rank Pod target")
 	}
 }
