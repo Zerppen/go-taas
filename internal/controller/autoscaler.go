@@ -305,12 +305,14 @@ func (r *k8sReconciler) RunAutoscaling(ctx context.Context) {
 func (a *runtimeAutoscaler) run(ctx context.Context) {
 	ticker := time.NewTicker(autoscalingStatusInterval)
 	defer ticker.Stop()
+	a.collectSGLangMetrics(ctx)
 	a.publishStatuses(ctx)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			a.collectSGLangMetrics(ctx)
 			a.publishStatuses(ctx)
 		}
 	}

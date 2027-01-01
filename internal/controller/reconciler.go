@@ -282,6 +282,7 @@ type k8sReconciler struct {
 	// autoscaler tracks accepted service specs and concurrency observations.
 	// Its decisions are emitted back onto the existing desired-state subject.
 	autoscaler *runtimeAutoscaler
+	sglangMetrics *sglangPrometheusMetrics
 }
 
 // ServiceStateProvider reports the current desired state of an inference
@@ -386,6 +387,13 @@ func (r *k8sReconciler) SetSGLangRouterConfig(image string, args []string) error
 	r.sglangRouterImage = strings.TrimSpace(image)
 	r.sglangRouterArgs = append([]string(nil), args...)
 	return nil
+}
+
+// SetSGLangAutoscalingPrometheus configures the Prometheus read path used by
+// native SGLang PD autoscaling. An empty URL disables metrics-driven scaling
+// and leaves the existing Gateway concurrency-report path unchanged.
+func (r *k8sReconciler) SetSGLangAutoscalingPrometheus(baseURL string, timeout time.Duration) {
+	r.sglangMetrics = newSGLangPrometheusMetrics(baseURL, r.namespace, timeout)
 }
 
 // SetSGLangMooncakeConfig configures an externally managed Mooncake
@@ -1965,6 +1973,13 @@ func engineCommand(evt changeEvent, mountPath, weightPath, servedName string, ro
 		base = append(base, "--served-model-name", servedName)
 	}
 	base = append(base, topologyEngineArgs(evt.Image.Engine, role, engineArgs, evt)...)
+	// Native SGLang PD autoscaling consumes Engine queue metrics. Enable the
+	// exporter on both roles when autoscaling is active.
+	if isSGLangNativePD(evt) && evt.Autoscaling != nil && evt.Autoscaling.Enabled {
+		if _, configured := engineArgs["enable-metrics"]; !configured {
+			base = append(base, "--enable-metrics")
+		}
+	}
 	base = appendEngineArgs(base, engineArgs, extraArgs)
 	if !multiPod {
 		return base
