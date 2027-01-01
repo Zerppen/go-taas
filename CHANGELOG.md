@@ -1,3 +1,10 @@
+## [1.158.4](https://github.com/go-taas/go-taas/compare/v1.158.3...v1.158.4) (2026-12-31)
+
+
+### Bug Fixes
+
+* **accelerator:** report Metax sgpu nodes as vGPU slicing ([a748736](https://github.com/go-taas/go-taas/commit/a748736beb2cd125e3c332d1a45b8d2734e53fc9))
+
 ## [1.158.3](https://github.com/go-taas/go-taas/compare/v1.158.2...v1.158.3) (2026-12-31)
 
 
