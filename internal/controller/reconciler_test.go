@@ -2,6 +2,8 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -9,9 +11,11 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/apimachinery/pkg/runtime"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 
 	"github.com/go-taas/go-taas/pkg/mq"
 )
@@ -256,5 +260,71 @@ func TestApplyUpsertDoesNotRememberSupersededEvent(t *testing.T) {
 	}
 	if _, ok := r.autoscaler.pending[evt.ServiceID]; ok {
 		t.Fatal("superseded event must release its matching pending target")
+	}
+}
+
+func TestApplyUpsertFailureReleasesPendingTargetForRetry(t *testing.T) {
+	client := mq.NewFake()
+	r := testReconciler()
+	r.statusPublisher = client
+	r.autoscaler = newRuntimeAutoscaler(r)
+
+	committed := testChangeEvent("upsert", "retry-after-api-failure")
+	committed.Autoscaling = &autoscalingPolicy{
+		Enabled: true, MinReplicas: 1, MaxReplicas: 8, TargetConcurrency: 10,
+	}
+	r.autoscaler.remember(committed)
+
+	desired := committed
+	desired.Replicas = 3
+	r.autoscaler.pending[desired.ServiceID] = desired.Replicas
+
+	// Fail the real Kubernetes PVC create path, after the autoscaler has
+	// published and reserved the desired replica target.
+	pvcCreateFailed := false
+	r.clientset.(*fake.Clientset).PrependReactor("create", "persistentvolumeclaims",
+		func(ktesting.Action) (bool, runtime.Object, error) {
+			pvcCreateFailed = true
+			return true, nil, errors.New("simulated Kubernetes API outage")
+		})
+
+	var published []changeEvent
+	if err := client.Subscribe(context.Background(), mq.DefaultSubjects().InferServiceChanges,
+		func(msg mq.Message) error {
+			var got changeEvent
+			if err := json.Unmarshal(msg.Body, &got); err != nil {
+				return err
+			}
+			published = append(published, got)
+			return nil
+		}); err != nil {
+		t.Fatalf("subscribe to desired-state events: %v", err)
+	}
+
+	if err := r.applyUpsert(context.Background(), desired); err == nil {
+		t.Fatal("expected reconcile failure from simulated Kubernetes API outage")
+	}
+	if !pvcCreateFailed {
+		t.Fatal("expected reconcile to reach the Kubernetes PVC create request")
+	}
+	if _, ok := r.autoscaler.pending[desired.ServiceID]; ok {
+		t.Fatal("failed reconcile must release its pending target")
+	}
+
+	body, err := json.Marshal(concurrencyReport{ServiceID: committed.ServiceID, InFlight: 21})
+	if err != nil {
+		t.Fatalf("marshal concurrency report: %v", err)
+	}
+	if err := r.autoscaler.applyConcurrency(context.Background(), mq.Message{Body: body}); err != nil {
+		t.Fatalf("retry autoscaling decision after reconcile failure: %v", err)
+	}
+	if len(published) != 1 {
+		t.Fatalf("retry published %d desired-state events, want 1", len(published))
+	}
+	if published[0].Replicas != 3 {
+		t.Fatalf("retry target = %d replicas, want 3", published[0].Replicas)
+	}
+	if got := r.autoscaler.pending[desired.ServiceID]; got != 3 {
+		t.Fatalf("retry pending target = %d, want 3", got)
 	}
 }
