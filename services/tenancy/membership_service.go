@@ -238,11 +238,14 @@ func (s *Service) CreateInvitation(ctx context.Context, req *tenancyv1.CreateInv
 	}
 	email := strings.TrimSpace(req.GetEmail())
 	role := strings.TrimSpace(req.GetRole())
-	if !emailRegex.MatchString(email) || !validAssignableRole(role) {
+	if !emailRegex.MatchString(email) {
+		return nil, apierrors.New(apierrors.CodeEmailInvalid)
+	}
+	if !validAssignableRole(role) {
 		return nil, apierrors.New(apierrors.CodeRoleInvalid)
 	}
 	if req.GetExpiresIn() < 0 {
-		return nil, apierrors.New(apierrors.CodeRoleInvalid)
+		return nil, apierrors.New(apierrors.CodeTenancyInvalid)
 	}
 	repo, err := s.membershipRepo()
 	if err != nil {

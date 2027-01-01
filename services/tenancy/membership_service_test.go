@@ -170,6 +170,51 @@ func TestServiceCreateInvitation(t *testing.T) {
 	assert.Equal(t, apierrors.CodeInvitationExists, ae.Code)
 }
 
+// CreateInvitation reports the offending field with a caller-input code, so
+// the gateway answers 400 instead of masking an invalid email behind a
+// misleading role error or a 500.
+func TestServiceCreateInvitationValidation(t *testing.T) {
+	svc := newMembershipService(t)
+	ctx := context.Background()
+	seedMember(t, svc, "org-a", "u-admin", RoleOwner)
+
+	cases := []struct {
+		name string
+		req  *tenancyv1.CreateInvitationRequest
+		code apierrors.Code
+	}{
+		{
+			name: "empty email",
+			req:  &tenancyv1.CreateInvitationRequest{OrganizationId: "org-a", Email: "  ", Role: RoleMember},
+			code: apierrors.CodeEmailInvalid,
+		},
+		{
+			name: "malformed email",
+			req:  &tenancyv1.CreateInvitationRequest{OrganizationId: "org-a", Email: "not-an-email", Role: RoleMember},
+			code: apierrors.CodeEmailInvalid,
+		},
+		{
+			name: "unknown role",
+			req:  &tenancyv1.CreateInvitationRequest{OrganizationId: "org-a", Email: "invitee@x.com", Role: "superuser"},
+			code: apierrors.CodeRoleInvalid,
+		},
+		{
+			name: "negative expiry",
+			req: &tenancyv1.CreateInvitationRequest{
+				OrganizationId: "org-a", Email: "invitee@x.com", Role: RoleMember, ExpiresIn: -1,
+			},
+			code: apierrors.CodeTenancyInvalid,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := svc.CreateInvitation(ctx, tc.req)
+			require.Error(t, err)
+			assert.Equal(t, tc.code, apierrors.CodeOf(err))
+		})
+	}
+}
+
 // AC5: AcceptInvitation creates a membership and marks the invite
 // accepted; a used token -> 10033.
 func TestServiceAcceptInvitation(t *testing.T) {

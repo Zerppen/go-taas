@@ -130,6 +130,13 @@ func (g *RoleGuard) RequireAdminOrOwner(ctx context.Context, orgID, userID strin
 	return g.RequireRole(ctx, orgID, userID, RoleAdmin)
 }
 
+// RequireOwner returns CodeForbidden unless the caller is the organization
+// owner. Sensitive metadata writes use it; organization administrators run
+// the roster and projects instead.
+func (g *RoleGuard) RequireOwner(ctx context.Context, orgID, userID string) error {
+	return g.RequireRole(ctx, orgID, userID, RoleOwner)
+}
+
 // IsOwner reports whether the caller is the org owner.
 func (g *RoleGuard) IsOwner(ctx context.Context, orgID, userID string) (bool, error) {
 	role, err := g.ResolveRole(ctx, orgID, userID)

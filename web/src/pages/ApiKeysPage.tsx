@@ -361,7 +361,7 @@ function TransferDialog({
     api.get<{ users?: UserSummary[] }>('/api/v1/admin/auth/users?page.limit=100', orgId)
       .then((data) => setUsers(data.users || []))
       .catch(() => setUsers([]));
-    api.get<{ projects?: ProjectSummary[] }>(`/api/v1/admin/tenancy/projects?organization_id=${orgId}&page.limit=100`, orgId)
+    api.get<{ projects?: ProjectSummary[] }>(`/api/v1/admin/tenancy/projects?organizationId=${encodeURIComponent(orgId)}&page.limit=100`, orgId)
       .then((data) => setProjects(data.projects || []))
       .catch(() => setProjects([]));
   }, [api, orgId]);

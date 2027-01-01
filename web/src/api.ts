@@ -26,6 +26,18 @@ export class ApiError extends Error {
   }
 }
 
+// errorCode extracts the business code from a failed API call. The gateway
+// carries the code in the typed ApiError (`code`) while the human-readable
+// `message` is the backend's English text, so callers must branch on the
+// code instead of substring-matching the message.
+export function errorCode(error: unknown): number {
+  if (error && typeof error === 'object' && 'code' in error) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === 'number') return code;
+  }
+  return 0;
+}
+
 // isPermissionDenied reports whether an admin API failure means the caller
 // lacks the platform role (or is using the wrong console's session). The
 // gateway puts the numeric code in the error message for some pages and in

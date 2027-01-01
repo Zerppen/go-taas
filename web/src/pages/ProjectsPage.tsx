@@ -15,7 +15,15 @@ import {
 } from '../api';
 import { candidateLabel } from '../candidates';
 import { useOrg } from '../org';
-import { Dialog, ErrorBanner, Pagination, RowActionsMenu, StateBadge, Toast } from '../components';
+import {
+  Dialog,
+  ErrorBanner,
+  Pagination,
+  PermissionDenied,
+  RowActionsMenu,
+  StateBadge,
+  Toast,
+} from '../components';
 import { MemberQuotaDialog } from './ProjectMembersPage';
 import { useI18n } from '../i18n';
 import { FieldLabel, FormLegend, RequiredStatus } from '../components/FormField';
@@ -37,13 +45,23 @@ const PAGE_SIZE = 20;
 export default function ProjectsPage() {
   const { orgId } = useOrg();
   const { t } = useI18n();
-  const { scope } = useAdminScope();
+  const { scope, loading: scopeLoading } = useAdminScope();
   // In the organization console the project registry is fixed to that
   // organization, so an org admin cannot browse or act on another's.
   const scopedOrgId = scope?.scopeType === 'organization' ? scope.organizationId : '';
+  // The project console has no project registry at all (it only manages the
+  // selected project), so a direct visit must not widen to every tenant.
+  const projectScope = scope?.scopeType === 'project';
+  // The organization directory is a platform-only list. In the organization
+  // console the only organization in play is the fixed scope itself.
+  const canLoadOrgs = !scopeLoading && scope?.scopeType === 'platform';
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [orgs, setOrgs] = useState<OrganizationSummary[]>([]);
   const [orgFilter, setOrgFilter] = useState(scopedOrgId || 'all');
+  // Resolve the effective filter from the authoritative scope rather than
+  // the local selector: the selector is initialized before the scope has
+  // loaded and must never widen an organization console.
+  const effectiveOrgFilter = scopedOrgId || orgFilter;
   const [stateFilter, setStateFilter] = useState('all');
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
@@ -61,6 +79,7 @@ export default function ProjectsPage() {
   const [deleteTarget, setDeleteTarget] = useState<ProjectSummary | null>(null);
 
   const loadOrgs = useCallback(async () => {
+    if (!canLoadOrgs) return;
     try {
       const data = await api.get<OrgListResponse>(
         '/api/v1/admin/tenancy/organizations?page.limit=100',
@@ -70,9 +89,12 @@ export default function ProjectsPage() {
     } catch {
       // The org filter falls back to "all"; a banner is not needed here.
     }
-  }, [orgId]);
+  }, [canLoadOrgs, orgId]);
 
   const load = useCallback(async () => {
+    // Never query before the scope is known: an unscoped request returns the
+    // whole fleet and leaks other tenants into the organization console.
+    if (scopeLoading || projectScope) return;
     setLoading(true);
     setError('');
     try {
@@ -80,7 +102,7 @@ export default function ProjectsPage() {
         [`page.offset`]: String(offset),
         [`page.limit`]: String(PAGE_SIZE),
       });
-      if (orgFilter !== 'all') params.set('organizationId', orgFilter);
+      if (effectiveOrgFilter !== 'all') params.set('organizationId', effectiveOrgFilter);
       if (stateFilter !== 'all') params.set('state', stateFilter);
       const data = await api.get<ListResponse>(
         `/api/v1/admin/tenancy/projects?${params.toString()}`,
@@ -93,7 +115,7 @@ export default function ProjectsPage() {
     } finally {
       setLoading(false);
     }
-  }, [orgId, offset, orgFilter, stateFilter, t]);
+  }, [effectiveOrgFilter, orgId, offset, projectScope, scopeLoading, stateFilter, t]);
 
   useEffect(() => {
     void loadOrgs();
@@ -102,6 +124,19 @@ export default function ProjectsPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Switching the active scope fixes a different organization; the old
+  // offset belongs to the previous result set.
+  useEffect(() => {
+    setOffset(0);
+  }, [scopedOrgId]);
+
+  if (scopeLoading) {
+    return <div className="loading">{t('common.loading')}</div>;
+  }
+  if (projectScope) {
+    return <PermissionDenied title={t('projects.title')} testId="projects-page" />;
+  }
 
   return (
     <div>

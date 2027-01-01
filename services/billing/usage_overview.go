@@ -16,6 +16,7 @@ import (
 
 	billingv1 "github.com/go-taas/go-taas/proto/taas/billing/v1"
 
+	"github.com/go-taas/go-taas/pkg/authctx"
 	apierrors "github.com/go-taas/go-taas/pkg/errors"
 )
 
@@ -61,14 +62,32 @@ func validateUsageOverviewRange(since, until int64) (int64, int64, error) {
 	return since, until, nil
 }
 
-// GetUsageOverview returns the platform usage dashboard. Admin surface only:
-// the user binding has no fleet-wide view (its usage pages are tenant-scoped).
+// GetUsageOverview returns the usage dashboard. Admin surface only: the user
+// binding has no fleet-wide view (its usage pages are tenant-scoped). On the
+// admin surface an explicit organization_id narrows the result to that tenant
+// (the organization console); an empty one is the platform fleet view and is
+// reserved for platform administrators.
 func (s *Service) GetUsageOverview(ctx context.Context, req *billingv1.GetUsageOverviewRequest) (*billingv1.GetUsageOverviewResponse, error) {
 	if surfaceFromContext(ctx) != SurfaceAdmin {
 		return nil, apierrors.New(apierrors.CodeForbidden)
 	}
-	if err := s.requireAdminRole(ctx, ""); err != nil {
-		return nil, err
+	orgFilter := strings.TrimSpace(req.GetOrganizationId())
+	if orgFilter == "" {
+		// An organization administrator must not see every tenant's usage
+		// by omitting the filter. With no role guard there is no caller to
+		// identify (legacy/unit wiring), which keeps the historical path.
+		if !authctx.IsPlatformAdmin(ctx) && s.roleGuard != nil {
+			if _, hasSession, err := s.resolveSessionActor(ctx); err != nil {
+				return nil, err
+			} else if hasSession {
+				return nil, apierrors.New(apierrors.CodeForbidden)
+			}
+		}
+	} else if !authctx.IsPlatformAdmin(ctx) {
+		// Scoped dashboard: the caller must administer that organization.
+		if err := s.requireAdminRole(ctx, orgFilter); err != nil {
+			return nil, err
+		}
 	}
 	dimension := strings.TrimSpace(req.GetDimension())
 	if dimension == "" {
@@ -86,11 +105,11 @@ func (s *Service) GetUsageOverview(ctx context.Context, req *billingv1.GetUsageO
 		return nil, err
 	}
 	bucketSize := usageOverviewBucketSize(since, until)
-	buckets, breakdown, err := repo.AggregateCost(ctx, "", dimension, "", since, until, bucketSize)
+	buckets, breakdown, err := repo.AggregateCost(ctx, orgFilter, dimension, "", since, until, bucketSize)
 	if err != nil {
 		return nil, err
 	}
-	watermark, err := repo.DataThrough(ctx, "", since, until, bucketSize)
+	watermark, err := repo.DataThrough(ctx, orgFilter, since, until, bucketSize)
 	if err != nil {
 		return nil, err
 	}

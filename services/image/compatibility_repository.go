@@ -465,13 +465,20 @@ func (r *CompatibilityRepository) ListCells(ctx context.Context, modelID, engine
 
 	// Build the union: stored cells plus derived (not-yet-stored) cells
 	// for the current cross product.
-	byKey := map[string]*CompatibilityCell{}
-	for _, c := range stored {
-		byKey[c.ModelID+"\x00"+c.Engine+"\x00"+c.CardType] = c
-	}
 	modelName := map[string]string{}
 	for _, m := range models {
 		modelName[m.ID] = m.Name
+	}
+	byKey := map[string]*CompatibilityCell{}
+	for _, c := range stored {
+		// A cell survives its model being deleted (AD: no hard foreign key),
+		// but it is a curation record, not a ghost grid row: hide it while
+		// the model is absent from the catalog. If the model is recreated
+		// with the same id, the stored curation becomes visible again.
+		if _, live := modelName[c.ModelID]; !live {
+			continue
+		}
+		byKey[c.ModelID+"\x00"+c.Engine+"\x00"+c.CardType] = c
 	}
 	byAcc := enginesByAccelerator(engines)
 	engineNames := sortedEngines(engines)
@@ -571,6 +578,18 @@ func (r *CompatibilityRepository) ListDimensions(ctx context.Context, cardTypes 
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
+	modelIDs := make(map[string]bool, len(models))
+	for _, m := range models {
+		modelIDs[m.ID] = true
+	}
+	// Keep the same visibility rule as ListCells: orphan cells survive in
+	// storage but must not resurrect a model row or a grid column.
+	visible := make([]*CompatibilityCell, 0, len(stored))
+	for _, c := range stored {
+		if modelIDs[c.ModelID] {
+			visible = append(visible, c)
+		}
+	}
 	counts := map[string]int64{
 		StatusSupported:    0,
 		StatusExperimental: 0,
@@ -590,7 +609,7 @@ func (r *CompatibilityRepository) ListDimensions(ctx context.Context, cardTypes 
 		axis = append(axis, ct)
 		seen[ct.CardType] = true
 	}
-	for _, c := range stored {
+	for _, c := range visible {
 		if !seen[c.CardType] {
 			axis = append(axis, CardType{CardType: c.CardType})
 			seen[c.CardType] = true
@@ -604,7 +623,7 @@ func (r *CompatibilityRepository) ListDimensions(ctx context.Context, cardTypes 
 	// departed card type has no vendor to match); departed card types
 	// contribute only their stored cells.
 	byKey := map[string]*CompatibilityCell{}
-	for _, c := range stored {
+	for _, c := range visible {
 		byKey[c.ModelID+"\x00"+c.Engine+"\x00"+c.CardType] = c
 	}
 	byAcc := enginesByAccelerator(engines)

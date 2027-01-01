@@ -353,14 +353,30 @@ function ProjectBudgetDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  const cents = Math.round(Number(amount || '0') * 100);
-
   const submit = async () => {
-    setSaving(true);
     setError('');
+    const trimmed = amount.trim();
+    if (!trimmed) {
+      setError(t('budgets.amountRequired'));
+      return;
+    }
+    // Money is entered in the display currency and stored in cents. Reject
+    // anything that is not a plain non-negative amount with at most two
+    // decimals: silently coercing a negative or NaN to 0 would mean
+    // "unlimited" and lift the project's guard rail.
+    if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) {
+      setError(t('budgets.amountInvalid'));
+      return;
+    }
+    const cents = Math.round(Number(trimmed) * 100);
+    if (!Number.isSafeInteger(cents)) {
+      setError(t('budgets.amountInvalid'));
+      return;
+    }
+    setSaving(true);
     try {
       await api.patch(`/api/v1/admin/tenancy/projects/${project.projectId}/quota`, orgId, {
-        monthlySpendLimitCents: Number.isFinite(cents) && cents > 0 ? cents : 0,
+        monthlySpendLimitCents: cents,
       });
       onDone(project.displayName);
     } catch (e) {
@@ -392,8 +408,12 @@ function ProjectBudgetDialog({
           <input
             data-testid="budget-amount"
             inputMode="decimal"
+            aria-invalid={error ? true : undefined}
             value={amount}
-            onChange={(e) => setAmount(e.target.value)}
+            onChange={(e) => {
+              setAmount(e.target.value);
+              if (error) setError('');
+            }}
           />
           <span className="field-hint">{t('budgets.amountHint')}</span>
         </label>

@@ -49,7 +49,9 @@ export default function AuditLogsPage() {
   const { orgId } = useOrg();
   const { t, tOr } = useI18n();
   const url = useUrlState();
-  const { scope } = useAdminScope();
+  const { scope, loading: scopeLoading } = useAdminScope();
+  const scopeType = scope?.scopeType;
+  const projectScope = scopeType === 'project';
   // An organization-scoped administrator sees only their own organization's
   // trail: the filter is fixed to the active scope and the selector is
   // hidden, so a project or URL parameter cannot widen the view.
@@ -69,7 +71,11 @@ export default function AuditLogsPage() {
   const [orgList, setOrgList] = useState<OrganizationSummary[]>([]);
 
   useEffect(() => {
-    if (scopedOrgId) {
+    // Do not query before the scope is known: an unscoped organization list
+    // leaks other tenants into the console. Only a platform scope needs the
+    // directory; an organization scope filters by its fixed id and has no
+    // organization selector.
+    if (scopeLoading || scopeType !== 'platform') {
       setOrgList([]);
       return;
     }
@@ -80,9 +86,12 @@ export default function AuditLogsPage() {
       )
       .then((data) => setOrgList(data.organizations || []))
       .catch(() => setOrgList([]));
-  }, [api, orgId, scopedOrgId]);
+  }, [api, orgId, scopeLoading, scopeType]);
 
   useEffect(() => {
+    // An unscoped audit query returns every tenant's trail, so it must wait
+    // for the scope to resolve. The project console has no audit surface.
+    if (scopeLoading || !scope || projectScope) return;
     const query = new URLSearchParams();
     if (orgFilter) query.set('organizationId', orgFilter);
     if (resourceType) query.set('resourceType', resourceType);
@@ -106,7 +115,19 @@ export default function AuditLogsPage() {
         else setError(e instanceof Error ? e.message : t('audit.loadFailed'));
       })
       .finally(() => setLoading(false));
-  }, [api, orgId, orgFilter, resourceType, action, result, offset, t]);
+  }, [
+    api,
+    orgId,
+    orgFilter,
+    resourceType,
+    action,
+    result,
+    offset,
+    t,
+    projectScope,
+    scope,
+    scopeLoading,
+  ]);
 
   // Any filter change starts a new result set. The filters live in the URL
   // so a review link copied from here opens the same slice.
@@ -150,6 +171,12 @@ export default function AuditLogsPage() {
     tOr(`audit.resource.${resourceType}`, humanizeAction(resourceType));
 
   if (permissionDenied) {
+    return <PermissionDenied title={t('audit.title')} testId="audit-logs-page" />;
+  }
+  if (scopeLoading) {
+    return <div className="loading">{t('common.loading')}</div>;
+  }
+  if (projectScope) {
     return <PermissionDenied title={t('audit.title')} testId="audit-logs-page" />;
   }
 

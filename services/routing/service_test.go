@@ -257,6 +257,78 @@ func TestUpdateRoutingGroupEnableGuards(t *testing.T) {
 	assert.Equal(t, apierrors.CodeRoutingGroupNameConflict, apierrors.CodeOf(err))
 }
 
+// TestUpdateRoutingGroupPartialPatch covers the list-toggle contract: a
+// PATCH that omits name (only group_id + enabled) must keep the stored name
+// and description instead of failing 13103 or clearing the description.
+func TestUpdateRoutingGroupPartialPatch(t *testing.T) {
+	svc, catalog, _ := newRoutingSvc(t)
+	ctx := context.Background()
+	catalog.addModel("m1", "qwen", false, false)
+
+	resp, err := svc.CreateRoutingGroup(ctx, &routingv1.CreateRoutingGroupRequest{
+		Name: "team-a", Description: "keep me", Strategy: StrategyWeighted,
+	})
+	require.NoError(t, err)
+	id := resp.GetGroup().GetGroupId()
+	setCandidates(t, svc, id, candidate("m1", 10, 0, 0, false))
+
+	// Toggle on with only {group_id, enabled}.
+	updated, err := svc.UpdateRoutingGroup(ctx, &routingv1.UpdateRoutingGroupRequest{
+		GroupId: id, Enabled: true,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "team-a", updated.GetGroup().GetName())
+	assert.Equal(t, "keep me", updated.GetGroup().GetDescription())
+	assert.True(t, updated.GetGroup().GetEnabled())
+
+	// Toggle off the same way.
+	updated, err = svc.UpdateRoutingGroup(ctx, &routingv1.UpdateRoutingGroupRequest{
+		GroupId: id, Enabled: false,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "keep me", updated.GetGroup().GetDescription())
+	assert.False(t, updated.GetGroup().GetEnabled())
+}
+
+// TestUpdateRoutingGroupRevalidatesEnabledManual covers F3: switching an
+// already-enabled group to manual without exactly one pinned candidate must
+// fail, not only the first disabled→enabled transition.
+func TestUpdateRoutingGroupRevalidatesEnabledManual(t *testing.T) {
+	svc, catalog, _ := newRoutingSvc(t)
+	ctx := context.Background()
+	catalog.addModel("m1", "qwen", false, false)
+	catalog.addModel("m2", "deepseek", false, false)
+
+	id := createGroup(t, svc, "team-a", StrategyWeighted)
+	setCandidates(t, svc, id, candidate("m1", 10, 0, 0, false), candidate("m2", 10, 0, 0, false))
+	_, err := svc.UpdateRoutingGroup(ctx, &routingv1.UpdateRoutingGroupRequest{
+		GroupId: id, Name: "team-a", Enabled: true,
+	})
+	require.NoError(t, err)
+
+	// Already enabled; switching to manual without a pin fails 13107.
+	_, err = svc.UpdateRoutingGroup(ctx, &routingv1.UpdateRoutingGroupRequest{
+		GroupId: id, Name: "team-a", Strategy: StrategyManual, Enabled: true,
+	})
+	require.Error(t, err)
+	assert.Equal(t, apierrors.CodeRoutingGroupStrategyInvalid, apierrors.CodeOf(err))
+
+	// An already-enabled manual group cannot replace candidates with zero
+	// pins either.
+	manualID := createGroup(t, svc, "team-b", StrategyManual)
+	setCandidates(t, svc, manualID, candidate("m1", 10, 0, 0, true), candidate("m2", 10, 0, 0, false))
+	_, err = svc.UpdateRoutingGroup(ctx, &routingv1.UpdateRoutingGroupRequest{
+		GroupId: manualID, Name: "team-b", Strategy: StrategyManual, Enabled: true,
+	})
+	require.NoError(t, err)
+	_, err = svc.ReplaceRoutingGroupCandidates(ctx, &routingv1.ReplaceRoutingGroupCandidatesRequest{
+		GroupId:    manualID,
+		Candidates: []*routingv1.RoutingGroupCandidateInput{candidate("m1", 10, 0, 0, false)},
+	})
+	require.Error(t, err)
+	assert.Equal(t, apierrors.CodeRoutingGroupStrategyInvalid, apierrors.CodeOf(err))
+}
+
 // TestReplaceCandidatesValidation covers the candidate validation
 // (AC5, §5.4).
 func TestReplaceCandidatesValidation(t *testing.T) {

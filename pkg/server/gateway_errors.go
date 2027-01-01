@@ -79,8 +79,31 @@ func isClientInputCode(code int32) bool {
 	switch apierrors.Code(code) {
 	case apierrors.CodeImageDigestInvalid,
 		apierrors.CodeImageReferenceInvalid,
+		apierrors.CodeModelExists,
+		apierrors.CodeModelPathInvalid,
+		apierrors.CodeClusterStateInvalid,
+		apierrors.CodeClusterKubeconfigInvalid,
+		apierrors.CodeRoutingGroupNameConflict,
+		apierrors.CodeRoutingGroupNameInvalid,
+		apierrors.CodeRoutingGroupCandidateInvalid,
+		apierrors.CodeRoutingGroupCandidateExists,
+		apierrors.CodeRoutingGroupStrategyInvalid,
+		apierrors.CodeRoutingGroupRuleInvalid,
+		apierrors.CodeRoutingGroupRuleExists,
+		apierrors.CodeRoutingGroupNameReserved,
+		apierrors.CodeVGPUPoolInvalid,
+		apierrors.CodeVGPUSliceTemplateInvalid,
 		apierrors.CodeCompatibilityDimensionInvalid,
-		apierrors.CodeCompatibilityStatusInvalid:
+		apierrors.CodeCompatibilityStatusInvalid,
+		// Tenancy/member/invitation/quota validation is caller input too:
+		// answering 500 for a malformed email or an out-of-range quota hid
+		// the actionable business code behind an apparent server fault.
+		apierrors.CodeTenancyInvalid,
+		apierrors.CodeRoleInvalid,
+		apierrors.CodeEmailInvalid,
+		apierrors.CodeInvitationExists,
+		apierrors.CodeInvitationExpired,
+		apierrors.CodeQuotaInvalid:
 		return true
 	}
 	return false

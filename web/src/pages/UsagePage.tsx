@@ -11,7 +11,8 @@ import { api, formatTime, type UsageOverviewResponse, type UsageOverviewSeriesPo
 import { useOrg } from '../org';
 import { useI18n } from '../i18n';
 import { formatMicros } from '../display';
-import { ErrorBanner, Pagination } from '../components';
+import { ErrorBanner, Pagination, PermissionDenied } from '../components';
+import { useAdminScope } from '../admin-scope';
 
 type Metric = 'cost' | 'tokens' | 'requests';
 type Dimension = 'organization' | 'project' | 'user' | 'model';
@@ -97,6 +98,11 @@ export default function UsagePage() {
   const apiClient = api;
   const { orgId } = useOrg();
   const { t } = useI18n();
+  const { scope, loading: scopeLoading } = useAdminScope();
+  // The organization console reports one tenant's usage; the platform
+  // console keeps the fleet-wide view. A project scope has no usage surface.
+  const scopedOrgId = scope?.scopeType === 'organization' ? scope.organizationId : '';
+  const projectScope = scope?.scopeType === 'project';
 
   const [preset, setPreset] = useState<string>('1w');
   const [customSince, setCustomSince] = useState('');
@@ -123,6 +129,7 @@ export default function UsagePage() {
         until: String(range.until),
         dimension,
       });
+      if (scopedOrgId) params.set('organizationId', scopedOrgId);
       const next = await apiClient.get<UsageOverviewResponse>(
         `/api/v1/admin/usage/overview?${params.toString()}`,
         orgId,
@@ -135,12 +142,13 @@ export default function UsagePage() {
     } finally {
       setLoading(false);
     }
-  }, [apiClient, orgId, range.since, range.until, dimension, t, data]);
+  }, [apiClient, orgId, range.since, range.until, dimension, t, data, scopedOrgId]);
 
   useEffect(() => {
+    if (scopeLoading || !scope || projectScope) return;
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [apiClient, orgId, range.since, range.until, dimension]);
+  }, [apiClient, orgId, range.since, range.until, dimension, scopedOrgId, scopeLoading, projectScope]);
 
   const cards = data?.cards;
   const breakdown = data?.breakdown || [];
@@ -155,12 +163,21 @@ export default function UsagePage() {
     setOffset(0);
   }, [range.since, range.until, dimension]);
 
+  if (scopeLoading) {
+    return <div className="loading">{t('common.loading')}</div>;
+  }
+  if (projectScope) {
+    return <PermissionDenied title={t('usage.overviewTitle')} testId="usage-overview-page" />;
+  }
+
   return (
     <div data-testid="usage-overview-page">
       <div className="page-header">
         <div>
-          <h1>{t('usage.overviewTitle')}</h1>
-          <div className="subtitle">{t('usage.overviewSubtitle')}</div>
+          <h1>{scopedOrgId ? t('usage.orgOverviewTitle') : t('usage.overviewTitle')}</h1>
+          <div className="subtitle">
+            {scopedOrgId ? t('usage.orgOverviewSubtitle') : t('usage.overviewSubtitle')}
+          </div>
         </div>
         <button className="secondary" data-testid="usage-refresh" disabled={loading} onClick={() => void load()}>
           {loading ? t('common.refreshing') : t('common.refresh')}

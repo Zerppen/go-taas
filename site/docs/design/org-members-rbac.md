@@ -383,9 +383,10 @@ selects from a list instead of typing an id.
 
 ### 9.5 Authorization
 
-Organization metadata edits require a platform administrator or the
-organization's admin/owner. Project create/update/disable/enable require the
-owning organization's admin/owner; a platform administrator has no project
+Organization metadata edits require the organization's owner or a platform
+administrator (the organization console hides and rejects the settings surface
+for organization administrators). Project create/update/disable/enable require
+the owning organization's admin/owner; a platform administrator has no project
 management. Member, invitation, join-request and quota operations keep the
 existing admin/owner (organization) and project-admin gates.
 

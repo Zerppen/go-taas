@@ -388,6 +388,12 @@ func (s *Service) CreateOrganization(ctx context.Context, req *tenancyv1.CreateO
 // ListOrganizations returns the organization directory, newest first,
 // with per-organization resource counts (AC2).
 func (s *Service) ListOrganizations(ctx context.Context, req *tenancyv1.ListOrganizationsRequest) (*tenancyv1.ListOrganizationsResponse, error) {
+	// The cross-tenant directory is a platform surface. An organization or
+	// project administrator works inside one tenant and must not enumerate
+	// the other tenants.
+	if !s.callerIsPlatformAdmin(ctx) {
+		return nil, apierrors.New(apierrors.CodeForbidden)
+	}
 	state := req.GetState()
 	if state != "" && state != StateActive && state != StateDisabled {
 		return nil, apierrors.New(apierrors.CodeTenancyInvalid)
@@ -418,6 +424,9 @@ func (s *Service) ListOrganizations(ctx context.Context, req *tenancyv1.ListOrga
 
 // GetOrganization returns one organization; unknown ids return 10005.
 func (s *Service) GetOrganization(ctx context.Context, req *tenancyv1.GetOrganizationRequest) (*tenancyv1.GetOrganizationResponse, error) {
+	if err := s.requireOrgReaderOrPlatform(ctx, req.GetOrganizationId()); err != nil {
+		return nil, err
+	}
 	repo, err := s.repository()
 	if err != nil {
 		return nil, err
@@ -446,7 +455,7 @@ func (s *Service) UpdateOrganization(ctx context.Context, req *tenancyv1.UpdateO
 	if len(req.GetDescription()) > maxDescriptionLen {
 		return nil, apierrors.New(apierrors.CodeTenancyInvalid)
 	}
-	if err := s.requireOrgAdminOrPlatform(ctx, req.GetOrganizationId()); err != nil {
+	if err := s.requireOrgOwnerOrPlatform(ctx, req.GetOrganizationId()); err != nil {
 		return nil, err
 	}
 	repo, err := s.repository()
@@ -655,13 +664,24 @@ func (s *Service) ListProjects(ctx context.Context, req *tenancyv1.ListProjectsR
 	if state != "" && state != StateActive && state != StateDisabled {
 		return nil, apierrors.New(apierrors.CodeTenancyInvalid)
 	}
+	organizationID := strings.TrimSpace(req.GetOrganizationId())
+	if !s.callerIsPlatformAdmin(ctx) {
+		// A tenant administrator must name the organization they administer;
+		// an omitted filter is not an implicit "all tenants".
+		if organizationID == "" {
+			return nil, apierrors.New(apierrors.CodeForbidden)
+		}
+		if err := s.requireOrgReaderOrPlatform(ctx, organizationID); err != nil {
+			return nil, err
+		}
+	}
 	repo, err := s.repository()
 	if err != nil {
 		return nil, err
 	}
 	offset, limit := normalizePagination(req.GetPage())
 	rows, total, err := repo.ListProjects(ctx, ProjectFilter{
-		OrganizationID: strings.TrimSpace(req.GetOrganizationId()),
+		OrganizationID: organizationID,
 		State:          state,
 	}, offset, limit)
 	if err != nil {
@@ -689,6 +709,9 @@ func (s *Service) GetProject(ctx context.Context, req *tenancyv1.GetProjectReque
 		return nil, apierrors.New(apierrors.CodeProjectNotFound)
 	}
 	if err != nil {
+		return nil, err
+	}
+	if err := s.requireOrgReaderOrPlatform(ctx, project.OrganizationID); err != nil {
 		return nil, err
 	}
 	return &tenancyv1.GetProjectResponse{Response: okResponse(), Project: summarizeProject(project)}, nil

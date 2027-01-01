@@ -500,7 +500,13 @@ func (s *Service) UpdateRoutingGroup(ctx context.Context, req *routingv1.UpdateR
 	if err != nil {
 		return nil, err
 	}
-	name := strings.TrimSpace(req.GetName())
+	rawName := strings.TrimSpace(req.GetName())
+	name := rawName
+	if name == "" {
+		// PATCH semantics: the list toggle sends only {group_id, enabled};
+		// an omitted name keeps the current one instead of failing 13103.
+		name = row.Name
+	}
 	if err := validateGroupName(name); err != nil {
 		return nil, err
 	}
@@ -523,11 +529,17 @@ func (s *Service) UpdateRoutingGroup(ctx context.Context, req *routingv1.UpdateR
 		}
 		row.Name = name
 	}
-	row.Description = description
+	// The description is only replaced by a request that carries the name
+	// (the full overview form), so a partial toggle cannot clear it.
+	if rawName != "" {
+		row.Description = description
+	}
 	enabled := req.GetEnabled()
-	if enabled && !row.Enabled {
-		// Enabling requires >= 1 candidate; manual requires exactly one
-		// pinned candidate (13107).
+	if enabled {
+		// An enabled group always needs >= 1 candidate and, when manual,
+		// exactly one pinned candidate (13107). Validate the final state even
+		// when the group was already enabled, so switching an enabled group's
+		// strategy to manual cannot bypass the invariant (FR1.4/FR2.3).
 		candidates, err := repo.ListCandidates(ctx, row.ID)
 		if err != nil {
 			return nil, err
@@ -679,6 +691,12 @@ func (s *Service) ReplaceRoutingGroupCandidates(ctx context.Context, req *routin
 			LatencyTier: latencyTier,
 			Pinned:      pinned,
 		})
+	}
+	// An already-enabled manual group must keep exactly one pinned candidate
+	// after the replacement; otherwise the running group would silently lose
+	// its alias target (FR2.3).
+	if row.Enabled && row.Strategy == StrategyManual && pins != 1 {
+		return nil, apierrors.New(apierrors.CodeRoutingGroupStrategyInvalid)
 	}
 	if err := repo.ReplaceCandidates(ctx, row.ID, rows); err != nil {
 		return nil, err

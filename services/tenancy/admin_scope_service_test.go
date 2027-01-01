@@ -385,6 +385,82 @@ func TestDeleteOrganizationForbidden(t *testing.T) {
 	assert.Equal(t, apierrors.CodeForbidden, apierrors.CodeOf(err))
 }
 
+// Organization metadata is owner-only for tenants; platform administrators
+// keep the override. An organization admin runs the roster and projects but
+// cannot rename the organization or change its description.
+func TestUpdateOrganizationOwnerOnly(t *testing.T) {
+	ctx := context.Background()
+	svc := newMembershipService(t)
+	ensureCountTables(t, svc)
+	seedOrgNamed(t, svc, "org-a", "Acme")
+	seedMember(t, svc, "org-a", "u-admin", RoleAdmin)
+	seedMember(t, svc, "org-a", "u-owner", RoleOwner)
+	svc.SetSessionRolesResolver(&fakeRolesResolver{roles: []string{RoleAdmin}})
+
+	svc.SetSessionResolver(&fakeSessionResolver{userID: "u-admin", email: "admin@x.com"})
+	_, err := svc.UpdateOrganization(ctx, &tenancyv1.UpdateOrganizationRequest{
+		OrganizationId: "org-a", DisplayName: "Renamed", Description: "d",
+	})
+	require.Error(t, err)
+	assert.Equal(t, apierrors.CodeForbidden, apierrors.CodeOf(err))
+
+	svc.SetSessionResolver(&fakeSessionResolver{userID: "u-owner", email: "owner@x.com"})
+	upd, err := svc.UpdateOrganization(ctx, &tenancyv1.UpdateOrganizationRequest{
+		OrganizationId: "org-a", DisplayName: "Renamed", Description: "d",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "Renamed", upd.GetOrganization().GetDisplayName())
+
+	// A platform administrator may edit without an organization membership.
+	svc.SetSessionRolesResolver(&fakeRolesResolver{roles: []string{RolePlatformAdmin}})
+	svc.SetSessionResolver(&fakeSessionResolver{userID: "u-platform", email: "ops@x.com"})
+	_, err = svc.UpdateOrganization(ctx, &tenancyv1.UpdateOrganizationRequest{
+		OrganizationId: "org-a", DisplayName: "Platform Rename",
+	})
+	require.NoError(t, err)
+}
+
+// Tenant administrators must name the organization they administer: the
+// project registry no longer treats an omitted filter as every tenant, and
+// the organization directory is a platform surface.
+func TestTenantCannotEnumerateOtherTenants(t *testing.T) {
+	ctx := context.Background()
+	svc := newMembershipService(t)
+	ensureCountTables(t, svc)
+	seedOrgNamed(t, svc, "org-a", "Acme")
+	seedOrgNamed(t, svc, "org-b", "Beta")
+	seedProject(t, svc, "proj-a", "org-a")
+	seedProject(t, svc, "proj-b", "org-b")
+	seedMember(t, svc, "org-a", "u-admin", RoleAdmin)
+	svc.SetSessionRolesResolver(&fakeRolesResolver{roles: []string{RoleAdmin}})
+
+	_, err := svc.ListProjects(ctx, &tenancyv1.ListProjectsRequest{})
+	require.Error(t, err)
+	assert.Equal(t, apierrors.CodeForbidden, apierrors.CodeOf(err))
+
+	filtered, err := svc.ListProjects(ctx, &tenancyv1.ListProjectsRequest{OrganizationId: "org-a"})
+	require.NoError(t, err)
+	require.Len(t, filtered.Projects, 1)
+	assert.Equal(t, "proj-a", filtered.Projects[0].GetProjectId())
+
+	_, err = svc.ListProjects(ctx, &tenancyv1.ListProjectsRequest{OrganizationId: "org-b"})
+	require.Error(t, err)
+	assert.Equal(t, apierrors.CodeForbidden, apierrors.CodeOf(err))
+
+	_, err = svc.ListOrganizations(ctx, &tenancyv1.ListOrganizationsRequest{})
+	require.Error(t, err)
+	assert.Equal(t, apierrors.CodeForbidden, apierrors.CodeOf(err))
+
+	// A platform administrator still sees the whole fleet.
+	svc.SetSessionRolesResolver(&fakeRolesResolver{roles: []string{RolePlatformAdmin}})
+	all, err := svc.ListProjects(ctx, &tenancyv1.ListProjectsRequest{})
+	require.NoError(t, err)
+	assert.Len(t, all.Projects, 2)
+	orgs, err := svc.ListOrganizations(ctx, &tenancyv1.ListOrganizationsRequest{})
+	require.NoError(t, err)
+	assert.Len(t, orgs.Organizations, 2)
+}
+
 // TestDeleteOrganizationInUse verifies an organization that still owns
 // platform assets is not deleted.
 func TestDeleteOrganizationInUse(t *testing.T) {

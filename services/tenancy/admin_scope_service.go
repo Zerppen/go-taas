@@ -252,6 +252,35 @@ func (s *Service) requireOrgAdminOrPlatform(ctx context.Context, orgID string) e
 	return s.requireAdminOrOwner(ctx, orgID)
 }
 
+// requireOrgReaderOrPlatform gates tenant reads by id. A platform
+// administrator may read any organization; every other caller must be an
+// admin or owner of that organization. This keeps the organization console
+// from widening to another tenant by changing a URL or API parameter.
+func (s *Service) requireOrgReaderOrPlatform(ctx context.Context, orgID string) error {
+	if s.callerIsPlatformAdmin(ctx) {
+		return nil
+	}
+	return s.requireAdminOrOwner(ctx, orgID)
+}
+
+// requireOrgOwnerOrPlatform gates sensitive organization metadata writes.
+// The organization owner is the only tenant role that may change them; a
+// platform administrator keeps the platform-side override. Organization
+// administrators still run members, projects, quotas and budgets.
+func (s *Service) requireOrgOwnerOrPlatform(ctx context.Context, orgID string) error {
+	if s.callerIsPlatformAdmin(ctx) {
+		return nil
+	}
+	if s.roleGuard == nil {
+		return nil
+	}
+	userID, err := s.sessionUserID(ctx)
+	if err != nil {
+		return err
+	}
+	return s.roleGuard.RequireOwner(ctx, orgID, userID)
+}
+
 // requireOrgAdminWrite gates a project write on the caller being an admin
 // or owner of the project's owning organization. A platform administrator
 // has no project management (requirement 2), so it resolves the membership

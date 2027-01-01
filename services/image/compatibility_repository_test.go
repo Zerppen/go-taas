@@ -321,6 +321,54 @@ func TestCompatibilityGetModelCompatibilityMasked(t *testing.T) {
 	}
 }
 
+// TestCompatibilityHidesCellsOfDeletedModels verifies AD "a cell must survive
+// a model being deleted": the stored curation row is kept, but the matrix
+// stops projecting it while the model is absent from the catalog, so the grid
+// and the dimension summary stay consistent and no nameless rows appear.
+func TestCompatibilityHidesCellsOfDeletedModels(t *testing.T) {
+	db := newCompatTestDB(t)
+	seedCompatDimensions(t, db)
+	repo := NewCompatibilityRepository(db)
+	ctx := context.Background()
+
+	_, err := repo.SeedIfEmpty(ctx, testCardTypes, StatusExperimental)
+	require.NoError(t, err)
+	_, err = repo.SetStatus(ctx, testModelID, "vllm", "M100", StatusSupported, "kept", testCardTypes, StatusExperimental)
+	require.NoError(t, err)
+
+	// Delete the catalog model; the compatibility rows have no hard FK and
+	// must not be cascaded.
+	require.NoError(t, db.Where("id = ?", testModelID).Delete(&ModelRow{}).Error)
+	var stored int64
+	require.NoError(t, db.Model(&CompatibilityCell{}).Count(&stored).Error)
+	assert.Equal(t, int64(4), stored, "stored cells survive model deletion")
+
+	// The grid no longer projects orphan cells.
+	cells, total, err := repo.ListCells(ctx, "", "", "", "", "", 0, 20, testCardTypes, StatusExperimental)
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), total)
+	assert.Empty(t, cells)
+
+	// The dimensions agree: no orphan model and no card-type column that only
+	// exists because of orphan rows, and no counts.
+	models, _, axis, counts, err := repo.ListDimensions(ctx, []CardType{{Vendor: "nvidia", CardType: "A800"}}, StatusExperimental)
+	require.NoError(t, err)
+	assert.Empty(t, models)
+	require.Len(t, axis, 1)
+	assert.Equal(t, "A800", axis[0].CardType)
+	assert.Equal(t, int64(0), counts[StatusSupported])
+	assert.Equal(t, int64(0), counts[StatusExperimental])
+	assert.Equal(t, int64(0), counts[StatusUnsupported])
+
+	// Recreating the model with the same id makes the stored curation visible
+	// again, proving it was hidden rather than deleted.
+	require.NoError(t, db.Create(&ModelRow{ID: testModelID, Name: "qwen-3b"}).Error)
+	cells, total, err = repo.ListCells(ctx, "", "", "", "", "", 0, 20, testCardTypes, StatusExperimental)
+	require.NoError(t, err)
+	assert.Equal(t, int64(4), total)
+	assert.Len(t, cells, 4)
+}
+
 // TestEnsureCellAcceptsCardTypeFromHistory verifies a card type a stored
 // cell already uses stays a valid dimension even when the current fleet no
 // longer reports it (the "not in fleet" case on the matrix page).

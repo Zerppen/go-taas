@@ -7,7 +7,8 @@ import { api, ApiError, type OrganizationSummary } from '../api';
 import { useOrg } from '../org';
 import { useI18n } from '../i18n';
 import { FieldLabel, FormLegend, RequiredStatus } from '../components/FormField';
-import { ErrorBanner } from '../components';
+import { ErrorBanner, PermissionDenied } from '../components';
+import { useAdminScope } from '../admin-scope';
 
 interface GetOrgResponse {
   response: { code: number; message: string };
@@ -17,6 +18,13 @@ interface GetOrgResponse {
 export default function OrgSettingsPage() {
   const { orgId } = useOrg();
   const { t } = useI18n();
+  const { scope, loading: scopeLoading } = useAdminScope();
+  // Only the organization owner edits metadata in the tenant console. The
+  // navigation already hides this entry for administrators; a direct URL
+  // must be closed too. The platform console keeps its own override.
+  const denied =
+    scope?.scopeType === 'project' ||
+    (scope?.scopeType === 'organization' && scope.role !== 'owner');
   const [displayName, setDisplayName] = useState('');
   const [description, setDescription] = useState('');
   const [state, setState] = useState('');
@@ -44,8 +52,9 @@ export default function OrgSettingsPage() {
   }, [api, orgId, t]);
 
   useEffect(() => {
+    if (scopeLoading || denied) return;
     void load();
-  }, [load]);
+  }, [denied, load, scopeLoading]);
 
   const save = async () => {
     setSaving(true);
@@ -64,6 +73,10 @@ export default function OrgSettingsPage() {
       setSaving(false);
     }
   };
+
+  if (denied) {
+    return <PermissionDenied title={t('orgSettings.title')} testId="org-settings-page" />;
+  }
 
   return (
     <div className="page" data-testid="org-settings-page">

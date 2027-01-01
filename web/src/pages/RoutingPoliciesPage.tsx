@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useApi } from '../surface';
 import { useOrg } from '../org';
-import { formatTime, type PageMeta } from '../api';
+import { errorCode, formatTime, type PageMeta } from '../api';
 import { Dialog, ErrorBanner, Pagination } from '../components';
 import { SavedViews } from '../components/SavedViews';
 import { navigate } from '../router';
@@ -236,8 +236,7 @@ function RoutingPolicyDrawer({
       onSaved();
       await load();
     } catch (e) {
-      const message = e instanceof Error ? e.message : '';
-      if (message.includes('10313')) {
+      if (errorCode(e) === 10313) {
         setSaveError(t('routingPolicies.validationConflict'));
       } else {
         setSaveError(t('routingPolicies.saveFailed'));

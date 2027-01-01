@@ -47,11 +47,13 @@ export default function MembersPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [addUserId, setAddUserId] = useState('');
   const [addRole, setAddRole] = useState('member');
+  const [addError, setAddError] = useState('');
   // The pick-list: accounts that belong to no organization yet. A roster
   // dropdown beats pasting a UUID, and the API decides eligibility.
   const [candidates, setCandidates] = useState<MemberCandidate[]>([]);
   const [candidatesLoading, setCandidatesLoading] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<OrgMember | null>(null);
+  const [removeError, setRemoveError] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -113,7 +115,7 @@ export default function MembersPage() {
   }, [addOpen, orgId]);
 
   const addMember = async () => {
-    setError('');
+    setAddError('');
     try {
       const added = candidates.find((c) => c.userId === addUserId);
       await api.post(
@@ -124,6 +126,7 @@ export default function MembersPage() {
       setAddOpen(false);
       setAddUserId('');
       setAddRole('member');
+      setAddError('');
       setNotice(
         t('members.addSuccess', {
           name: added ? candidateLabel(added) : addUserId,
@@ -131,7 +134,7 @@ export default function MembersPage() {
       );
       await load();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : t('members.addFailed'));
+      setAddError(e instanceof ApiError ? e.message : t('members.addFailed'));
     }
   };
 
@@ -158,7 +161,7 @@ export default function MembersPage() {
 
   const removeMember = async () => {
     if (!removeTarget) return;
-    setError('');
+    setRemoveError('');
     try {
       await api.del(
         `/api/v1/admin/tenancy/organizations/${orgId}/members/${removeTarget.userId}`,
@@ -166,10 +169,11 @@ export default function MembersPage() {
       );
       const removedName = removeTarget.displayName || removeTarget.userId;
       setRemoveTarget(null);
+      setRemoveError('');
       setNotice(t('members.removeSuccess', { name: removedName }));
       await load();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : t('members.removeFailed'));
+      setRemoveError(e instanceof ApiError ? e.message : t('members.removeFailed'));
     }
   };
 
@@ -200,7 +204,13 @@ export default function MembersPage() {
               testId="members-org-picker"
             />
           )}
-          <button data-testid="add-member-button" onClick={() => setAddOpen(true)}>
+          <button
+            data-testid="add-member-button"
+            onClick={() => {
+              setAddError('');
+              setAddOpen(true);
+            }}
+          >
             {t('members.add')}
           </button>
         </div>
@@ -288,7 +298,18 @@ export default function MembersPage() {
       </div>
 
       {addOpen && (
-        <Dialog title={t('members.addTitle')} onClose={() => setAddOpen(false)}>
+        <Dialog
+          title={t('members.addTitle')}
+          onClose={() => {
+            setAddError('');
+            setAddOpen(false);
+          }}
+        >
+          {addError && (
+            <div className="field-error" role="alert" data-testid="add-member-error">
+              {addError}
+            </div>
+          )}
           <div className="form">
             <label>
               {t('members.fieldUser')}
@@ -328,7 +349,14 @@ export default function MembersPage() {
               </select>
             </label>
             <div className="dialog-actions">
-              <button className="secondary" data-testid="add-member-cancel" onClick={() => setAddOpen(false)}>
+              <button
+                className="secondary"
+                data-testid="add-member-cancel"
+                onClick={() => {
+                  setAddError('');
+                  setAddOpen(false);
+                }}
+              >
                 {t('common.cancel')}
               </button>
               <button
@@ -346,9 +374,17 @@ export default function MembersPage() {
       {removeTarget && (
         <Dialog
           title={t('members.removeTitle')}
-          onClose={() => setRemoveTarget(null)}
+          onClose={() => {
+            setRemoveError('');
+            setRemoveTarget(null);
+          }}
           testId="member-remove-dialog"
         >
+          {removeError && (
+            <div className="field-error" role="alert" data-testid="member-remove-error">
+              {removeError}
+            </div>
+          )}
           <p
             dangerouslySetInnerHTML={{
               __html: t('members.removeBody', {
@@ -361,7 +397,10 @@ export default function MembersPage() {
             <button
               className="secondary"
               data-testid="member-remove-cancel"
-              onClick={() => setRemoveTarget(null)}
+              onClick={() => {
+                setRemoveError('');
+                setRemoveTarget(null);
+              }}
             >
               {t('common.cancel')}
             </button>

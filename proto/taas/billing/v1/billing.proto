@@ -1450,6 +1450,10 @@ message GetUsageOverviewRequest {
   // dimension selects the distribution: organization (default) /
   // project / user / model. An unsupported value returns 11301.
   string dimension = 3;
+  // organization_id narrows the admin overview to one tenant (the
+  // organization console's usage page). Empty means the platform fleet
+  // view, which requires a platform administrator.
+  string organization_id = 4;
 }
 
 message GetUsageOverviewResponse {

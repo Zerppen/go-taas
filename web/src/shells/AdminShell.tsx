@@ -431,7 +431,16 @@ export function AdminShell({ children }: { children: ReactNode }) {
       </aside>
       <main className="main">
         <ScopeContextBar />
-        <ErrorBoundary title={t('common.pageError')}>{children}</ErrorBoundary>
+        {/* Pages must not mount before the server validates the active
+            scope: an unscoped mount issues fleet-wide requests before the
+            organization filter is known. */}
+        {scopeLoading || !scope ? (
+          <div className="loading" data-testid="admin-scope-loading">
+            {t('common.loading')}
+          </div>
+        ) : (
+          <ErrorBoundary title={t('common.pageError')}>{children}</ErrorBoundary>
+        )}
       </main>
       {paletteOpen && (
         <CommandPalette categories={navCategories} onClose={() => setPaletteOpen(false)} />

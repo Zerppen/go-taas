@@ -25,7 +25,7 @@ interface JoinRequest {
 
 export default function JoinRequestsPage() {
   const { orgId } = useOrg();
-  const { t } = useI18n();
+  const { t, tEnum } = useI18n();
   const { scope } = useAdminScope();
   // When the console is scoped to an organization or project, the target
   // is fixed to that scope so the admin cannot accidentally query another.
@@ -135,9 +135,9 @@ export default function JoinRequestsPage() {
           value={status}
           onChange={(e) => setStatus(e.target.value)}
         >
-          <option value="pending">pending</option>
-          <option value="approved">approved</option>
-          <option value="rejected">rejected</option>
+          <option value="pending">{tEnum('state', 'pending')}</option>
+          <option value="approved">{tEnum('state', 'approved')}</option>
+          <option value="rejected">{tEnum('state', 'rejected')}</option>
         </select>
       </div>
 
@@ -167,7 +167,11 @@ export default function JoinRequestsPage() {
                     <div className="muted small mono">{r.userId}</div>
                   </td>
                   <td>
-                    <span className="muted">{r.targetType}</span>{' '}
+                    <span className="muted">
+                      {r.targetType === 'project'
+                        ? t('joinreq.project')
+                        : t('joinreq.organization')}
+                    </span>{' '}
                     <strong className="mono">{r.targetId}</strong>
                   </td>
                   <td>

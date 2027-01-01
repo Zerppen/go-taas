@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useApi } from '../surface';
 import { useOrg } from '../org';
 import {
+  errorCode,
   type GetRoutingGroupResponse,
   type ModelSummary,
   type RoutingGroup,
@@ -140,8 +141,8 @@ export default function RoutingGroupDetailPage() {
       setCatalog(catalogRes.models || []);
       setPermissionDenied(false);
     } catch (e) {
-      const message = e instanceof Error ? e.message : '';
-      if (message.includes('10036') || message.includes('10001')) {
+      const code = errorCode(e);
+      if (code === 10036 || code === 10001) {
         setPermissionDenied(true);
       } else {
         setError(t('routingGroupDetail.loadFailed'));
@@ -211,8 +212,10 @@ export default function RoutingGroupDetailPage() {
     }
     if (pinned > 1 || (pinned === 1 && strategy !== 'manual'))
       errors.push(t('routingGroupDetail.pinnedInvalid'));
+    if (enabled && strategy === 'manual' && pinned !== 1)
+      errors.push(t('routingGroupDetail.pinnedRequired'));
     return errors;
-  }, [candidateDrafts, strategy, t]);
+  }, [candidateDrafts, strategy, enabled, t]);
 
   const candidatesDirty = useMemo(() => {
     if (candidateDrafts.length !== candidates.length) return true;
@@ -284,9 +287,11 @@ export default function RoutingGroupDetailPage() {
       await load();
     } catch (e) {
       const message = e instanceof Error ? e.message : '';
-      if (message.includes('13102')) setOverviewError(t('routingGroups.nameConflict'));
-      else if (message.includes('13113')) setOverviewError(t('routingGroups.nameReserved'));
-      else if (message.includes('13103')) setOverviewError(t('routingGroups.nameInvalid'));
+      const code = errorCode(e);
+      if (code === 13102) setOverviewError(t('routingGroups.nameConflict'));
+      else if (code === 13113) setOverviewError(t('routingGroups.nameReserved'));
+      else if (code === 13103) setOverviewError(t('routingGroups.nameInvalid'));
+      else if (code === 13107) setOverviewError(t('routingGroups.enableStrategyInvalid'));
       else setOverviewError(message || t('routingGroups.saveFailed'));
     } finally {
       setSavingOverview(false);
@@ -311,9 +316,12 @@ export default function RoutingGroupDetailPage() {
       await load();
     } catch (e) {
       const message = e instanceof Error ? e.message : '';
-      if (message.includes('13106')) setCandidatesError(t('routingGroupDetail.duplicateModel'));
-      else if (message.includes('13104'))
+      const code = errorCode(e);
+      if (code === 13106) setCandidatesError(t('routingGroupDetail.duplicateModel'));
+      else if (code === 13104)
         setCandidatesError(t('routingGroupDetail.candidatesInvalid'));
+      else if (code === 13107)
+        setCandidatesError(t('routingGroups.enableStrategyInvalid'));
       else setCandidatesError(message || t('routingGroupDetail.candidatesInvalid'));
     } finally {
       setSavingCandidates(false);
@@ -338,8 +346,9 @@ export default function RoutingGroupDetailPage() {
       await load();
     } catch (e) {
       const message = e instanceof Error ? e.message : '';
-      if (message.includes('13112')) setRulesError(t('routingGroupDetail.ruleNameConflict'));
-      else if (message.includes('13108')) setRulesError(t('routingGroupDetail.rulesInvalid'));
+      const code = errorCode(e);
+      if (code === 13112) setRulesError(t('routingGroupDetail.ruleNameConflict'));
+      else if (code === 13108) setRulesError(t('routingGroupDetail.rulesInvalid'));
       else setRulesError(message || t('routingGroupDetail.rulesInvalid'));
     } finally {
       setSavingRules(false);
@@ -743,6 +752,13 @@ export default function RoutingGroupDetailPage() {
           </select>
         </div>
         <p className="muted">{t('routingGroupDetail.candidatesHint')}</p>
+        {candidateErrors.length > 0 && (
+          <div className="error" data-testid="routing-group-candidate-errors">
+            {Array.from(new Set(candidateErrors)).map((message, i) => (
+              <div key={i}>{message}</div>
+            ))}
+          </div>
+        )}
         {candidatesError && <ErrorBanner message={candidatesError} />}
         <button
           onClick={() => void saveCandidates()}
@@ -783,7 +799,7 @@ export default function RoutingGroupDetailPage() {
             <tbody>
               {ruleDrafts.map((draft, index) => (
                   <tr
-                    key={`${draft.name}-${index}`}
+                    key={index}
                     data-testid={`routing-group-rule-row-${draft.name}`}
                   >
                     <td>{index + 1}</td>
@@ -911,6 +927,13 @@ export default function RoutingGroupDetailPage() {
           </button>
         </div>
         <p className="muted">{t('routingGroupDetail.rulesHint')}</p>
+        {ruleErrors.length > 0 && (
+          <div className="error" data-testid="routing-group-rule-errors">
+            {Array.from(new Set(ruleErrors)).map((message, i) => (
+              <div key={i}>{message}</div>
+            ))}
+          </div>
+        )}
         {rulesError && <ErrorBanner message={rulesError} />}
         <button
           onClick={() => void saveRules()}

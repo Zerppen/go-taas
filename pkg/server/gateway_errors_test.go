@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -43,4 +44,48 @@ func TestGatewayErrorHandlerKeepsServerFaultsAt500(t *testing.T) {
 	gatewayErrorHandler(context.Background(), runtime.NewServeMux(), &runtime.JSONPb{}, rec, req, err)
 
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+}
+
+// TestGatewayErrorHandlerMapsReproducedInputErrors covers the validation codes
+// the ops audit reproduced: routing, model/warmup, cluster and vGPU inputs
+// must answer 400 with their business code instead of a misleading 500.
+func TestGatewayErrorHandlerMapsReproducedInputErrors(t *testing.T) {
+	inputCodes := []apierrors.Code{
+		apierrors.CodeModelExists,
+		apierrors.CodeModelPathInvalid,
+		apierrors.CodeClusterStateInvalid,
+		apierrors.CodeClusterKubeconfigInvalid,
+		apierrors.CodeRoutingGroupNameConflict,
+		apierrors.CodeRoutingGroupNameInvalid,
+		apierrors.CodeRoutingGroupCandidateInvalid,
+		apierrors.CodeRoutingGroupCandidateExists,
+		apierrors.CodeRoutingGroupStrategyInvalid,
+		apierrors.CodeRoutingGroupRuleInvalid,
+		apierrors.CodeRoutingGroupRuleExists,
+		apierrors.CodeRoutingGroupNameReserved,
+		apierrors.CodeVGPUPoolInvalid,
+		apierrors.CodeVGPUSliceTemplateInvalid,
+		apierrors.CodeCompatibilityDimensionInvalid,
+		apierrors.CodeCompatibilityStatusInvalid,
+		apierrors.CodeTenancyInvalid,
+		apierrors.CodeRoleInvalid,
+		apierrors.CodeEmailInvalid,
+		apierrors.CodeInvitationExists,
+		apierrors.CodeInvitationExpired,
+		apierrors.CodeQuotaInvalid,
+	}
+	for _, code := range inputCodes {
+		t.Run(fmt.Sprintf("%d", code), func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPatch, "/api/v1/admin/routing-groups/x", nil)
+			err := status.Error(codes.Code(code), "invalid input")
+
+			gatewayErrorHandler(context.Background(), runtime.NewServeMux(), &runtime.JSONPb{}, rec, req, err)
+
+			require.Equal(t, http.StatusBadRequest, rec.Code)
+			var body map[string]any
+			require.NoError(t, json.NewDecoder(rec.Body).Decode(&body))
+			assert.Equal(t, float64(code), body["code"])
+		})
+	}
 }

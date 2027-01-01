@@ -78,7 +78,7 @@ export default function AccessSubjectPicker({
       setLoading(true);
       try {
         const data = await api.get<{ projects?: ProjectSummary[] }>(
-          `/api/v1/admin/tenancy/projects?organization_id=${encodeURIComponent(cascadeOrg)}&page.limit=100`,
+          `/api/v1/admin/tenancy/projects?organizationId=${encodeURIComponent(cascadeOrg)}&page.limit=100`,
           orgId,
         );
         if (!cancelled) setProjects(data.projects || []);

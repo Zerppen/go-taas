@@ -4,7 +4,7 @@
 // and the controller materializes KServe LocalModelNodeGroup resources.
 
 import { useCallback, useEffect, useState } from 'react';
-import { api, ApiError, isPermissionDenied, type WarmupNodeGroup } from '../api';
+import { api, ApiError, errorCode, isPermissionDenied, type WarmupNodeGroup } from '../api';
 import { useOrg } from '../org';
 import { useI18n } from '../i18n';
 import { Dialog, ErrorBanner, PermissionDenied, RowActionsMenu, Toast } from '../components';
@@ -94,7 +94,13 @@ export default function WarmupNodeGroupsPage() {
     } catch (e) {
       // The dialog stays open so the operator can retry or cancel; reporting
       // above it kept the page banner hidden behind the backdrop.
-      setDeleteError(e instanceof ApiError ? `${e.message} (code ${e.code})` : t('warmupGroups.deleteFailed'));
+      setDeleteError(
+        errorCode(e) === 10104
+          ? t('warmupGroups.deleteFailed')
+          : e instanceof ApiError
+            ? `${e.message} (code ${e.code})`
+            : t('warmupGroups.deleteFailed'),
+      );
     } finally {
       setDeleting(false);
     }
@@ -261,7 +267,10 @@ function NodeGroupDialog({ orgId, existing, onClose, onDone }: {
         onDone(form.name.trim());
       }
     } catch (e) {
-      setError(e instanceof ApiError ? `${e.message} (code ${e.code})` : t('warmupGroups.saveFailed'));
+      const code = errorCode(e);
+      if (code === 10102) setError(t('warmupGroups.nameExists'));
+      else if (code === 10104) setError(t('warmupGroups.invalidInput'));
+      else setError(e instanceof ApiError ? `${e.message} (code ${e.code})` : t('warmupGroups.saveFailed'));
     } finally {
       setBusy(false);
     }

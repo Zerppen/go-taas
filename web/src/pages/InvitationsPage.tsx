@@ -35,6 +35,8 @@ export default function InvitationsPage() {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState('member');
+  const [inviteError, setInviteError] = useState('');
+  const [inviteSaving, setInviteSaving] = useState(false);
   const [newToken, setNewToken] = useState('');
   const [revokeTarget, setRevokeTarget] = useState<Invitation | null>(null);
 
@@ -73,10 +75,21 @@ export default function InvitationsPage() {
   }, [orgId]);
 
   const createInvite = async () => {
-    setError('');
+    setInviteError('');
     setNotice('');
     setNewToken('');
     const email = inviteEmail.trim();
+    // Validate inside the dialog: the page-level banner sits behind the
+    // modal backdrop, so a server-side 4xx there would be invisible.
+    if (!email) {
+      setInviteError(t('invitations.emailRequired'));
+      return;
+    }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+      setInviteError(t('invitations.emailInvalid'));
+      return;
+    }
+    setInviteSaving(true);
     try {
       const data = await api.post<{ response: { code: number; message: string }; token: string }>(
         `/api/v1/admin/tenancy/organizations/${orgId}/invitations`,
@@ -87,10 +100,13 @@ export default function InvitationsPage() {
       setInviteOpen(false);
       setInviteEmail('');
       setInviteRole('member');
+      setInviteError('');
       setNotice(t('invitations.createSuccess', { email }));
       await load();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : t('invitations.createFailed'));
+      setInviteError(e instanceof ApiError ? e.message : t('invitations.createFailed'));
+    } finally {
+      setInviteSaving(false);
     }
   };
 
@@ -150,7 +166,13 @@ export default function InvitationsPage() {
               testId="invitations-org-picker"
             />
           )}
-          <button data-testid="invite-button" onClick={() => setInviteOpen(true)}>
+          <button
+            data-testid="invite-button"
+            onClick={() => {
+              setInviteError('');
+              setInviteOpen(true);
+            }}
+          >
             {t('invitations.invite')}
           </button>
         </div>
@@ -229,16 +251,29 @@ export default function InvitationsPage() {
       {inviteOpen && (
         <Dialog
           title={t('invitations.inviteTitle')}
-          onClose={() => setInviteOpen(false)}
+          onClose={() => {
+            setInviteError('');
+            setInviteOpen(false);
+          }}
           testId="invite-dialog"
         >
+          {inviteError && (
+            <div className="field-error" role="alert" data-testid="invite-error">
+              {inviteError}
+            </div>
+          )}
           <div className="form">
             <label>
               {t('invitations.fieldEmail')}
               <input
                 data-testid="invite-email-input"
+                type="email"
+                aria-invalid={inviteError ? true : undefined}
                 value={inviteEmail}
-                onChange={(e) => setInviteEmail(e.target.value)}
+                onChange={(e) => {
+                  setInviteEmail(e.target.value);
+                  if (inviteError) setInviteError('');
+                }}
                 placeholder={t('invitations.placeholderEmail')}
               />
             </label>
@@ -261,11 +296,18 @@ export default function InvitationsPage() {
             <button
               className="secondary"
               data-testid="invite-cancel"
-              onClick={() => setInviteOpen(false)}
+              onClick={() => {
+                setInviteError('');
+                setInviteOpen(false);
+              }}
             >
               {t('common.cancel')}
             </button>
-            <button data-testid="invite-save" onClick={() => void createInvite()}>
+            <button
+              data-testid="invite-save"
+              disabled={inviteSaving}
+              onClick={() => void createInvite()}
+            >
               {t('invitations.invite')}
             </button>
           </div>

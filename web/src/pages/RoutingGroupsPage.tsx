@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useApi } from '../surface';
 import { useOrg } from '../org';
-import { formatTime, type ListRoutingGroupsResponse, type RoutingGroup } from '../api';
+import { errorCode, formatTime, type ListRoutingGroupsResponse, type RoutingGroup } from '../api';
 import { Dialog, ErrorBanner, Pagination, RowActionsMenu } from '../components';
 import { navigate } from '../router';
 import { offsetFromParam, useDebouncedValue, useUrlState } from '../url-state';
@@ -117,14 +117,22 @@ export default function RoutingGroupsPage() {
       await api.patch(
         `/api/v1/admin/routing-groups/${group.groupId}`,
         orgId,
-        { group_id: group.groupId, enabled },
+        {
+          group_id: group.groupId,
+          name: group.name,
+          description: group.description || '',
+          strategy: group.strategy,
+          enabled,
+        },
       );
       await load(false);
     } catch (e) {
-      const message = e instanceof Error ? e.message : '';
       // 13107: enable validation failed (no candidates / manual without pin).
+      const code = errorCode(e);
       setToggleError(
-        message.includes('13107') ? message : t('routingGroups.enableFailed'),
+        code === 13107
+          ? t('routingGroups.enableStrategyInvalid')
+          : t('routingGroups.enableFailed'),
       );
     } finally {
       setToggling('');
@@ -406,7 +414,7 @@ export default function RoutingGroupsPage() {
         <Dialog
           title={t('routingGroups.disableTitle')}
           onClose={() => setDisableTarget(null)}
-          testId="routing-group-disable-confirm"
+          testId="routing-group-disable-dialog"
         >
           <p data-testid="routing-group-disable-message">
             {t('routingGroups.disableBody', { name: disableTarget.name })}
@@ -464,10 +472,11 @@ function CreateGroupDialog({
       onCreated(data.group?.groupId || '');
     } catch (e) {
       const message = e instanceof Error ? e.message : '';
-      if (message.includes('13102')) setError(t('routingGroups.nameConflict'));
-      else if (message.includes('13113')) setError(t('routingGroups.nameReserved'));
-      else if (message.includes('13103')) setError(t('routingGroups.nameInvalid'));
-      else if (message.includes('13107')) setError(t('routingGroups.strategyInvalid'));
+      const code = errorCode(e);
+      if (code === 13102) setError(t('routingGroups.nameConflict'));
+      else if (code === 13113) setError(t('routingGroups.nameReserved'));
+      else if (code === 13103) setError(t('routingGroups.nameInvalid'));
+      else if (code === 13107) setError(t('routingGroups.strategyInvalid'));
       else setError(message || t('routingGroups.saveFailed'));
       setSaving(false);
     }

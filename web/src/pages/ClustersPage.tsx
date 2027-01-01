@@ -4,7 +4,7 @@
 // docs/architecture/multi-cluster-management.md §6.5.
 
 import { useCallback, useEffect, useState } from 'react';
-import { api, isPermissionDenied, type ClusterSummary } from '../api';
+import { api, errorCode, isPermissionDenied, type ClusterSummary } from '../api';
 import { useOrg } from '../org';
 import { useI18n } from '../i18n';
 import { BackLink, Dialog, ErrorBanner, Pagination, PermissionDenied, StateBadge, Toast } from '../components';
@@ -37,6 +37,7 @@ export default function ClustersPage() {
   const [regName, setRegName] = useState('');
   const [regRegion, setRegRegion] = useState('');
   const [regKubeconfig, setRegKubeconfig] = useState('');
+  const [regError, setRegError] = useState('');
 
   const discover = async (auto = false) => {
     setDiscovering(true);
@@ -84,20 +85,28 @@ export default function ClustersPage() {
   }, [load]);
 
   const register = async () => {
+    if (!regName.trim() || !regRegion.trim() || !regKubeconfig.trim()) {
+      setRegError(t('clusters.requiredFields'));
+      return;
+    }
     try {
       await api.post<{ clusterId: string }>('/api/v1/admin/clusters', orgId, {
-        name: regName,
-        region: regRegion,
-        kubeconfigRef: regKubeconfig,
+        name: regName.trim(),
+        region: regRegion.trim(),
+        kubeconfigRef: regKubeconfig.trim(),
       });
       setNotice(t('clusters.registerSuccess', { name: regName.trim() }));
+      setRegError('');
       setRegOpen(false);
       setRegName('');
       setRegRegion('');
       setRegKubeconfig('');
       void load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : t('clusters.registerFailed'));
+      const code = errorCode(e);
+      if (code === 12402) setRegError(t('clusters.nameConflict'));
+      else if (code === 12404) setRegError(t('clusters.kubeconfigInvalid'));
+      else setRegError(e instanceof Error ? e.message : t('clusters.registerFailed'));
     }
   };
 
@@ -140,7 +149,14 @@ export default function ClustersPage() {
           >
             {t('clusters.refresh')}
           </button>
-          <button className="primary" data-testid="clusters-register" onClick={() => setRegOpen(true)}>
+          <button
+            className="primary"
+            data-testid="clusters-register"
+            onClick={() => {
+              setRegError('');
+              setRegOpen(true);
+            }}
+          >
             {t('clusters.register')}
           </button>
         </div>
@@ -189,7 +205,7 @@ export default function ClustersPage() {
         </div>
       )}
 
-      {!loading && !error && filtered.length > 0 && (
+      {!loading && filtered.length > 0 && (
         <div className="panel" data-testid="clusters-list">
           <table className="table">
             <thead>
@@ -264,7 +280,14 @@ export default function ClustersPage() {
       )}
 
       {regOpen && (
-        <Dialog title={t('clusters.register')} onClose={() => setRegOpen(false)} testId="clusters-register-dialog">
+        <Dialog
+          title={t('clusters.register')}
+          onClose={() => {
+            setRegOpen(false);
+            setRegError('');
+          }}
+          testId="clusters-register-dialog"
+        >
           <FormLegend />
           <FieldLabel htmlFor="cluster-reg-name" text={t('clusters.name')} requirement="required" />
           <input id="cluster-reg-name" data-testid="clusters-reg-name" value={regName} onChange={(e) => setRegName(e.target.value)} />
@@ -272,6 +295,11 @@ export default function ClustersPage() {
           <input id="cluster-reg-region" data-testid="clusters-reg-region" value={regRegion} onChange={(e) => setRegRegion(e.target.value)} />
           <FieldLabel htmlFor="cluster-reg-kubeconfig" text={t('clusters.kubeconfigRef')} requirement="required" />
           <input id="cluster-reg-kubeconfig" data-testid="clusters-reg-kubeconfig" value={regKubeconfig} onChange={(e) => setRegKubeconfig(e.target.value)} />
+          {regError && (
+            <div data-testid="clusters-reg-error">
+              <ErrorBanner message={regError} />
+            </div>
+          )}
           <div className="dialog-actions">
             <button className="secondary" onClick={() => setRegOpen(false)}>
               {t('common.cancel')}
