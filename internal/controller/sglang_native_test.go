@@ -462,3 +462,45 @@ func TestSGLangHeadlessServiceExistsBeforeStatefulSetCreation(t *testing.T) {
 	assert.True(t, headlessCreatedBeforeStatefulSet,
 		"the StatefulSet serviceName must exist before the StatefulSet can create pods")
 }
+
+func TestSGLangPDDecodeScaleUpLeavesPrefillUnchanged(t *testing.T) {
+	ctx := context.Background()
+	evt := sglangPDEvent()
+	r := testReconciler()
+	require.NoError(t, r.applySGLangPD(ctx, evt))
+
+	prefillName := sglangStatefulSetName(evt, serveRolePrefill)
+	decodeName := sglangStatefulSetName(evt, serveRoleDecode)
+	beforePrefill, err := r.clientset.AppsV1().StatefulSets(reconcileNamespace).Get(ctx, prefillName, metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, beforePrefill.Spec.Replicas)
+	assert.Equal(t, int32(16), *beforePrefill.Spec.Replicas)
+
+	evt.DecodeReplicas = 4
+	require.NoError(t, r.applySGLangPD(ctx, evt))
+
+	afterPrefill, err := r.clientset.AppsV1().StatefulSets(reconcileNamespace).Get(ctx, prefillName, metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, afterPrefill.Spec.Replicas)
+	assert.Equal(t, int32(16), *afterPrefill.Spec.Replicas,
+		"Decode scale-up must not alter Prefill rank Pods")
+
+	afterDecode, err := r.clientset.AppsV1().StatefulSets(reconcileNamespace).Get(ctx, decodeName, metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, afterDecode.Spec.Replicas)
+	assert.Equal(t, int32(8), *afterDecode.Spec.Replicas,
+		"four Decode Engine Groups each contain two rank Pods")
+
+	prefillServices, err := r.clientset.CoreV1().Services(reconcileNamespace).List(ctx, metav1.ListOptions{
+		LabelSelector: labelServiceID + "=" + evt.ServiceID + ",go-taas.com/discovery=sglang-router,go-taas.com/role=prefill",
+	})
+	require.NoError(t, err)
+	assert.Len(t, prefillServices.Items, 2,
+		"Prefill Engine Group discovery must remain unchanged")
+	decodeServices, err := r.clientset.CoreV1().Services(reconcileNamespace).List(ctx, metav1.ListOptions{
+		LabelSelector: labelServiceID + "=" + evt.ServiceID + ",go-taas.com/discovery=sglang-router,go-taas.com/role=decode",
+	})
+	require.NoError(t, err)
+	assert.Len(t, decodeServices.Items, 4,
+		"Decode discovery must expose all four Engine Groups")
+}
