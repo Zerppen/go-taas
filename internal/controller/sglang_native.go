@@ -531,11 +531,7 @@ func (r *k8sReconciler) applySGLangRole(ctx context.Context, evt changeEvent, ro
 	if err := r.createOrUpdateStatefulSet(ctx, set); err != nil {
 		return fmt.Errorf("controller: apply SGLang %s StatefulSet: %w", role.Name, err)
 	}
-	if err := r.restartStaleSGLangGroups(ctx, evt, role, setName, labels, templateHash); err != nil {
-		return err
-	}
-
-	return nil
+	return r.restartStaleSGLangGroups(ctx, evt, role, setName, labels, templateHash)
 }
 
 // restartStaleSGLangGroups uses StatefulSet OnDelete semantics and restarts

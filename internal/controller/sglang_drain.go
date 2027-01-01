@@ -90,7 +90,7 @@ func (r *k8sReconciler) drainSGLangDiscoveryService(
 		return fmt.Errorf("get Engine Group %d leader Pod %s: %w", group, leaderName, err)
 	}
 	if leader.Status.PodIP == "" || !podReady(leader) {
-		return fmt.Errorf("Engine Group %d leader Pod %s is not ready for drain", group, leaderName)
+		return fmt.Errorf("engine group %d leader Pod %s is not ready for drain", group, leaderName)
 	}
 
 	if raw := svc.Annotations[sglangDrainStartedAnnotation]; raw == "" {
@@ -144,9 +144,9 @@ func (r *k8sReconciler) drainSGLangDiscoveryService(
 			return ctx.Err()
 		case <-drainCtx.Done():
 			if lastErr != nil {
-				return fmt.Errorf("Engine Group %d did not produce trustworthy drain metrics before timeout: %w", group, lastErr)
+				return fmt.Errorf("engine group %d did not produce trustworthy drain metrics before timeout: %w", group, lastErr)
 			}
-			return fmt.Errorf("Engine Group %d did not drain within %s", group, sglangDrainTimeout)
+			return fmt.Errorf("engine group %d did not drain within %s", group, sglangDrainTimeout)
 		case <-ticker.C:
 		}
 	}
@@ -183,7 +183,7 @@ func (r *k8sReconciler) awaitSGLangRouterWorkerRemoval(ctx context.Context, evt 
 				ready = append(ready, pod)
 			}
 		}
-		if int32(len(ready)) == expected && expected > 0 {
+		if len(ready) == int(expected) && expected > 0 {
 			allRemoved := true
 			for _, pod := range ready {
 				body, err := routerMetrics(waitCtx, pod.Status.PodIP, int(sglangRouterPort))
@@ -192,7 +192,7 @@ func (r *k8sReconciler) awaitSGLangRouterWorkerRemoval(ctx context.Context, evt 
 				}
 				registered, metricAvailable := routerMetricsWorkerRegistered(body, workerIP)
 				if !metricAvailable {
-					return fmt.Errorf("Router %s does not expose sgl_router_worker_health; refusing unsafe scale-down", pod.Name)
+					return fmt.Errorf("router %s does not expose sgl_router_worker_health; refusing unsafe scale-down", pod.Name)
 				}
 				if registered {
 					allRemoved = false
@@ -205,7 +205,7 @@ func (r *k8sReconciler) awaitSGLangRouterWorkerRemoval(ctx context.Context, evt 
 		}
 		select {
 		case <-waitCtx.Done():
-			return fmt.Errorf("Router replicas did not all remove worker %s within %s: %w", workerIP, sglangRouterDiscoveryTimeout, waitCtx.Err())
+			return fmt.Errorf("router replicas did not all remove worker %s within %s: %w", workerIP, sglangRouterDiscoveryTimeout, waitCtx.Err())
 		case <-ticker.C:
 		}
 	}
@@ -223,7 +223,7 @@ func routerMetrics(ctx context.Context, host string, port int) (string, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("Router metrics endpoint returned %s", resp.Status)
+		return "", fmt.Errorf("router metrics endpoint returned %s", resp.Status)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
@@ -273,7 +273,7 @@ func (p *sglangPrometheusMetrics) engineGroupLoad(
 	group int32,
 ) (int, error) {
 	if p == nil {
-		return 0, fmt.Errorf("Prometheus metrics source is not configured")
+		return 0, fmt.Errorf("prometheus metrics source is not configured")
 	}
 	if namespace == "" {
 		namespace = p.namespace

@@ -97,7 +97,7 @@ func filterSGLangAutoscalingRoles(roles []serveRole, prefillEnabled bool) []serv
 
 func (p *sglangPrometheusMetrics) queueDepth(ctx context.Context, clientset kubernetes.Interface, namespace string, evt changeEvent, role serveRole) (int, error) {
 	if p == nil {
-		return 0, fmt.Errorf("Prometheus metrics source is not configured")
+		return 0, fmt.Errorf("prometheus metrics source is not configured")
 	}
 	if namespace == "" {
 		namespace = p.namespace
@@ -188,7 +188,7 @@ func (p *sglangPrometheusMetrics) queryScalar(ctx context.Context, query string)
 		return 0, false, fmt.Errorf("read Prometheus response: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return 0, false, fmt.Errorf("Prometheus returned %s", resp.Status)
+		return 0, false, fmt.Errorf("prometheus returned %s", resp.Status)
 	}
 	var payload struct {
 		Status string
@@ -203,7 +203,7 @@ func (p *sglangPrometheusMetrics) queryScalar(ctx context.Context, query string)
 		return 0, false, fmt.Errorf("decode Prometheus response: %w", err)
 	}
 	if payload.Status != "success" {
-		return 0, false, fmt.Errorf("Prometheus query failed: %s", payload.Error)
+		return 0, false, fmt.Errorf("prometheus query failed: %s", payload.Error)
 	}
 	if len(payload.Data.Result) == 0 || len(payload.Data.Result[0].Value) != 2 {
 		return 0, false, nil
