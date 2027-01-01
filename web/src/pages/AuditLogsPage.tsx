@@ -13,6 +13,7 @@ import { useI18n } from '../i18n';
 import { StateBadge, Pagination, PermissionDenied } from '../components';
 import { SavedViews } from '../components/SavedViews';
 import { offsetFromParam, useUrlState } from '../url-state';
+import { useAdminScope } from '../admin-scope';
 
 interface AuditEvent {
   auditEventId: string;
@@ -48,7 +49,12 @@ export default function AuditLogsPage() {
   const { orgId } = useOrg();
   const { t, tOr } = useI18n();
   const url = useUrlState();
-  const orgFilter = url.get('organizationId');
+  const { scope } = useAdminScope();
+  // An organization-scoped administrator sees only their own organization's
+  // trail: the filter is fixed to the active scope and the selector is
+  // hidden, so a project or URL parameter cannot widen the view.
+  const scopedOrgId = scope?.scopeType === 'organization' ? scope.organizationId : '';
+  const orgFilter = scopedOrgId || url.get('organizationId');
   const resourceType = url.get('resourceType');
   const action = url.get('action');
   const result = url.get('result');
@@ -63,6 +69,10 @@ export default function AuditLogsPage() {
   const [orgList, setOrgList] = useState<OrganizationSummary[]>([]);
 
   useEffect(() => {
+    if (scopedOrgId) {
+      setOrgList([]);
+      return;
+    }
     api
       .get<{ organizations?: OrganizationSummary[] }>(
         '/api/v1/admin/tenancy/organizations?page.limit=100',
@@ -70,7 +80,7 @@ export default function AuditLogsPage() {
       )
       .then((data) => setOrgList(data.organizations || []))
       .catch(() => setOrgList([]));
-  }, [api, orgId]);
+  }, [api, orgId, scopedOrgId]);
 
   useEffect(() => {
     const query = new URLSearchParams();
@@ -115,7 +125,7 @@ export default function AuditLogsPage() {
       { replace: true },
     );
   };
-  const hasFilters = Boolean(orgFilter || resourceType || action || result);
+  const hasFilters = Boolean((!scopedOrgId && orgFilter) || resourceType || action || result);
 
   // Organization display names by id: the event carries one, and the
   // organization list backfills it for rows recorded before the backend
@@ -147,21 +157,28 @@ export default function AuditLogsPage() {
     <div className="page">
       <h1>{t('audit.title')}</h1>
       <div className="toolbar" style={{ marginBottom: 14 }} data-testid="audit-filters">
-        <label className="field">
-          <span>{t('audit.filterOrganization')}</span>
-          <select
-            data-testid="audit-org-filter"
-            value={orgFilter}
-            onChange={(e) => setFilter('organizationId', e.target.value)}
-          >
-            <option value="">{t('audit.allOrganizations')}</option>
-            {orgList.map((o) => (
-              <option key={o.organizationId} value={o.organizationId}>
-                {o.displayName || o.organizationId}
-              </option>
-            ))}
-          </select>
-        </label>
+        {scopedOrgId ? (
+          <div className="field" data-testid="audit-org-fixed">
+            <span>{t('audit.filterOrganization')}</span>
+            <strong>{t('audit.scopedOrganization')}</strong>
+          </div>
+        ) : (
+          <label className="field">
+            <span>{t('audit.filterOrganization')}</span>
+            <select
+              data-testid="audit-org-filter"
+              value={orgFilter}
+              onChange={(e) => setFilter('organizationId', e.target.value)}
+            >
+              <option value="">{t('audit.allOrganizations')}</option>
+              {orgList.map((o) => (
+                <option key={o.organizationId} value={o.organizationId}>
+                  {o.displayName || o.organizationId}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label className="field">
           <span>{t('audit.filterResourceType')}</span>
           <input
