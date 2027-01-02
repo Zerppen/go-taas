@@ -4903,3 +4903,74 @@ table.table tbody tr.row-link:hover {
   font-weight: 500;
   color: var(--text);
 }
+
+/* ============================================================
+   End-user workspace
+   The landing page combines four summary cards with a two-row
+   getting-started panel. Rows are quiet by default and turn
+   green once the prerequisite is in place, so the remaining
+   work reads first.
+   ============================================================ */
+
+.home-setup {
+  display: grid;
+  gap: 10px;
+}
+
+.home-setup-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.home-setup-row .actions {
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+
+.home-setup-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  background: var(--badge-neutral-bg);
+  color: var(--muted-strong);
+  flex: 0 0 auto;
+}
+
+.home-setup-icon.done {
+  background: var(--badge-ok-bg);
+  color: var(--ok);
+}
+
+.home-setup-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.home-setup-title {
+  font-weight: 600;
+  font-size: 13.5px;
+}
+
+.home-warn {
+  color: var(--warn);
+}
+
+@media (max-width: 720px) {
+  .home-setup-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .home-setup-row .actions {
+    margin-left: 42px;
+    width: 100%;
+  }
+}

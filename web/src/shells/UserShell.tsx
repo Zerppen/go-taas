@@ -2,8 +2,8 @@
 // session guard and transitional banner. It never reads the admin realm's
 // keys (AD12).
 
-import { useEffect, useState, type ReactNode } from 'react';
-import { ArrowsLeftRight, SignOut } from '@phosphor-icons/react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { ArrowsLeftRight, MagnifyingGlass, SignOut } from '@phosphor-icons/react';
 import { Router, navigate } from '../router';
 import { getSessionToken, setSessionToken, type SessionInfo } from '../api';
 import { useApi, useRealm } from '../surface';
@@ -16,6 +16,7 @@ import LanguageSwitcher from '../components/LanguageSwitcher';
 import ThemeToggle from '../components/ThemeToggle';
 import brandLogo from '../assets/brand/logo.svg';
 import { Avatar, ErrorBoundary } from '../components';
+import { CommandPalette } from '../components/CommandPalette';
 import { useAvatar, useProfile } from '../profile';
 import { USER_NAV_CATEGORIES, categoryForPath } from './nav';
 
@@ -38,10 +39,58 @@ export function UserShell({ children }: { children: ReactNode }) {
   const { profile } = useProfile();
   const [switching, setSwitching] = useState(false);
   const [switchNotice, setSwitchNotice] = useState('');
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  // Pending join requests for this account, shown as a count on "My
+  // Requests" so a member does not have to open the page to discover that
+  // an administrator is waiting to decide. A failed poll leaves the last
+  // known count in place instead of showing a false zero.
+  const [pendingRequests, setPendingRequests] = useState(0);
+  const activeCategory = categoryForPath(USER_NAV_CATEGORIES, path);
 
   useEffect(() => {
     return Router.subscribe(() => setPath(window.location.pathname));
   }, []);
+
+  // Cmd/Ctrl+K opens the destination palette from anywhere in the shell,
+  // the same keyboard affordance the admin console offers.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      // The shell can mount before the session guard redirects an
+      // unauthenticated visitor; skip the poll then instead of firing a
+      // request that can only come back unauthorized.
+      if (!getSessionToken(realm)) return;
+      try {
+        const data = await api.get<{ requests?: { status: string }[] }>(
+          '/api/v1/tenancy/join-requests',
+          '',
+        );
+        if (!cancelled) {
+          const pending = (data.requests || []).filter((r) => r.status === 'pending').length;
+          setPendingRequests(pending);
+        }
+      } catch {
+        // Ignore poll errors; keep the last known count.
+      }
+    };
+    void load();
+    const timer = setInterval(() => void load(), 60000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [api, path]);
 
   useEffect(() => {
     const token = getSessionToken(realm);
@@ -118,7 +167,7 @@ export function UserShell({ children }: { children: ReactNode }) {
         <nav className="topbar-nav" aria-label={t('nav.userCategoriesAria')}>
           {USER_NAV_CATEGORIES.map((cat) => {
             const IconComp = cat.icon;
-            const active = categoryForPath(USER_NAV_CATEGORIES, path).id === cat.id;
+            const active = activeCategory.id === cat.id;
             return (
               <a
                 key={cat.id}
@@ -137,6 +186,17 @@ export function UserShell({ children }: { children: ReactNode }) {
           })}
         </nav>
         <div className="topbar-actions">
+          <button
+            type="button"
+            className="topbar-command-button"
+            aria-label={t('command.open')}
+            title={t('command.open')}
+            data-testid="user-command-open"
+            onClick={() => setPaletteOpen(true)}
+          >
+            <MagnifyingGlass size={15} aria-hidden="true" />
+            <kbd>⌘K</kbd>
+          </button>
           <ThemeToggle testId="user-theme-toggle" />
           <NotificationBell path="/api/v1/notifications" testId="user-bell-badge" />
           <LanguageSwitcher testId="user-lang-switcher" />
@@ -148,25 +208,45 @@ export function UserShell({ children }: { children: ReactNode }) {
             or drag it up and down as categories change. */}
         <div className="sidebar-scroll">
           <div className="sidebar-category-label">
-            {t(categoryForPath(USER_NAV_CATEGORIES, path).shortLabelKey)}
+            {t(activeCategory.shortLabelKey)}
           </div>
           <nav>
-            {categoryForPath(USER_NAV_CATEGORIES, path).items.map((item) => {
+            {activeCategory.items.map((item, index) => {
               const IconComp = item.icon;
+              const showGroup =
+                item.groupKey && activeCategory.items[index - 1]?.groupKey !== item.groupKey;
               return (
-                <a
-                  key={item.path}
-                  href={item.path}
-                  className={isActive(item.path, path) ? 'nav-item active' : 'nav-item'}
-                  data-testid={item.testid}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate(item.path);
-                  }}
-                >
-                  <IconComp size={18} weight="duotone" aria-hidden="true" />
-                  <span>{t(item.labelKey)}</span>
-                </a>
+                <Fragment key={item.path}>
+                  {showGroup && (
+                    <div
+                      className="sidebar-group-label"
+                      data-testid={`user-nav-group-${item.groupKey}`}
+                    >
+                      {t(item.groupKey!)}
+                    </div>
+                  )}
+                  <a
+                    href={item.path}
+                    className={isActive(item.path, path) ? 'nav-item active' : 'nav-item'}
+                    data-testid={item.testid}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigate(item.path);
+                    }}
+                  >
+                    <IconComp size={18} weight="duotone" aria-hidden="true" />
+                    <span>{t(item.labelKey)}</span>
+                    {item.path === '/my-requests' && pendingRequests > 0 && (
+                      <span
+                        className="nav-badge"
+                        data-testid="user-nav-my-requests-badge"
+                        title={t('nav.badgeJoinRequests', { count: pendingRequests })}
+                      >
+                        {pendingRequests}
+                      </span>
+                    )}
+                  </a>
+                </Fragment>
               );
             })}
           </nav>
@@ -228,6 +308,9 @@ export function UserShell({ children }: { children: ReactNode }) {
       <main className="main">
         <ErrorBoundary title={t('common.pageError')}>{children}</ErrorBoundary>
       </main>
+      {paletteOpen && (
+        <CommandPalette categories={USER_NAV_CATEGORIES} onClose={() => setPaletteOpen(false)} />
+      )}
     </div>
   );
 }

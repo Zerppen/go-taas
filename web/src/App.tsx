@@ -17,6 +17,7 @@ import UserLoginPage from './pages/user/UserLoginPage';
 import RegisterPage from './pages/RegisterPage';
 import UserCustomLoginPage from './pages/user/UserCustomLoginPage';
 import UserQuickstartPage from './pages/user/QuickstartPage';
+import UserHomePage from './pages/user/UserHomePage';
 import ApiDocsPage from './pages/ApiDocsPage';
 import UserUsagePage from './pages/user/UsagePage';
 import UserApiKeysPage from './pages/user/ApiKeysPage';
@@ -185,6 +186,7 @@ function UserSurface({ path }: { path: string }) {
         ) : (
           <UserShell>
             <Routes>
+              <Route path="/home" element={<UserHomePage />} />
               <Route path="/quickstart" element={<UserQuickstartPage />} />
               <Route path="/docs" element={<ApiDocsPage />} />
               <Route path="/usage" element={<UserUsagePage />} />
@@ -223,7 +225,7 @@ function UserSurface({ path }: { path: string }) {
               <Route path="/evaluations" element={<UserEvaluationsPage />} />
               <Route path="/prompts/:promptId" element={<UserPromptDetailPage />} />
               <Route path="/account/export" element={<DataExportPage />} />
-              <Route path="*" element={<NotFoundPage homePath="/usage" homeLabel="Usage" />} />
+              <Route path="*" element={<NotFoundPage homePath="/home" homeLabel="Home" />} />
             </Routes>
           </UserShell>
         )}
