@@ -274,6 +274,6 @@ func TestPlaygroundKeyIsVerifiedBeforeForwarding(t *testing.T) {
 // rejectingKeyVerifier is a key verifier that always fails.
 type rejectingKeyVerifier struct{ err error }
 
-func (r rejectingKeyVerifier) VerifyPlaygroundKey(context.Context, string, string, string) error {
-	return r.err
+func (r rejectingKeyVerifier) VerifyPlaygroundKey(context.Context, string, string, string) (string, error) {
+	return "", r.err
 }

@@ -61,6 +61,14 @@ type providerFvtEnv struct {
 	unavailServer *httptest.Server
 }
 
+// providerFvtKeyVerifier stands in for the auth module's playground key
+// check and returns a stable key identity for metering assertions.
+type providerFvtKeyVerifier struct{}
+
+func (providerFvtKeyVerifier) VerifyPlaygroundKey(context.Context, string, string, string) (string, error) {
+	return "key-fvt", nil
+}
+
 func newProviderFvtEnv(t *testing.T) *providerFvtEnv {
 	t.Helper()
 
@@ -123,6 +131,7 @@ func newProviderFvtEnv(t *testing.T) *providerFvtEnv {
 	inferSvc.SetSessionUserResolver(fvtSessionUserResolver{user: "user-fvt"})
 	inferSvc.SetOrgGuard(tenancy.NewOrgGuard(db))
 	inferSvc.SetExternalModelProxy(svc)
+	inferSvc.SetPlaygroundKeyVerifier(providerFvtKeyVerifier{})
 
 	providerv1.RegisterProviderServiceServer(grpcSrv, svc)
 	modelv1.RegisterModelServiceServer(grpcSrv, modelSvc)
@@ -352,7 +361,9 @@ func TestProviderFVTCurationAndPublish(t *testing.T) {
 	assert.Nil(t, findModel(t, body["models"], catalogID), "an unpublished model must be hidden from the tenant catalog")
 
 	// AC7: the resolved proxy fails closed with 13015.
-	_, err := env.inferSvc.PlaygroundModel(context.Background(), &inferv1.PlaygroundModelRequest{ModelId: catalogID, Prompt: "hi"})
+	_, err := env.inferSvc.PlaygroundModel(context.Background(), &inferv1.PlaygroundModelRequest{
+		ModelId: catalogID, ApiKey: "sk-fvt", Prompt: "hi",
+	})
 	require.Error(t, err)
 	assert.Equal(t, apierrors.CodeProviderNotPublished, apierrors.CodeOf(err))
 
@@ -393,10 +404,24 @@ func TestProviderFVTTenantMarker(t *testing.T) {
 func TestProviderFVTExternalConsumptionAndMetering(t *testing.T) {
 	env := newProviderFvtEnv(t)
 
+	// AC19: an external trial without the caller's key is refused before any
+	// upstream call or metering event: an event without api_key_id is dropped
+	// by metering and billing (10401), so a completion must not be returned.
+	missingKeyID := env.createProvider(t, "missingkeyprov", env.okServer.URL, true)
+	_, missingKeyCatalog := env.addAndPublish(t, missingKeyID, "gpt-4o", "missing-key-gpt-4o")
+	_, err := env.inferSvc.PlaygroundModel(context.Background(), &inferv1.PlaygroundModelRequest{
+		ModelId: missingKeyCatalog, Prompt: "hi",
+	})
+	require.Error(t, err)
+	assert.Equal(t, apierrors.CodePlaygroundKeyMissing, apierrors.CodeOf(err))
+	assert.Empty(t, env.bus.meter)
+
 	// AC9: successful external consumption with metering.
 	okID := env.createProvider(t, "okprov", env.okServer.URL, true)
 	_, okCatalog := env.addAndPublish(t, okID, "gpt-4o", "ok-gpt-4o")
-	resp, err := env.inferSvc.PlaygroundModel(context.Background(), &inferv1.PlaygroundModelRequest{ModelId: okCatalog, Prompt: "answer?"})
+	resp, err := env.inferSvc.PlaygroundModel(context.Background(), &inferv1.PlaygroundModelRequest{
+		ModelId: okCatalog, ApiKey: "sk-fvt", Prompt: "answer?",
+	})
 	require.NoError(t, err)
 	assert.Contains(t, resp.GetCompletion(), "42")
 	assert.EqualValues(t, 11, resp.GetPromptTokens())
@@ -408,26 +433,34 @@ func TestProviderFVTExternalConsumptionAndMetering(t *testing.T) {
 	require.NoError(t, json.Unmarshal(env.bus.meter[0].Body, &event))
 	assert.Equal(t, okCatalog, event["model_id"])
 	assert.Equal(t, "org-fvt", event["organization_id"])
+	assert.Equal(t, "key-fvt", event["api_key_id"],
+		"the metered event must name the verified caller key")
 	assert.Equal(t, "success", event["status"])
 
 	// AC10: a disabled provider fails closed with 13011.
 	disabledID := env.createProvider(t, "disabledprov", env.okServer.URL, false)
 	_, disabledCatalog := env.addAndPublish(t, disabledID, "gpt-4o", "disabled-gpt-4o")
-	_, err = env.inferSvc.PlaygroundModel(context.Background(), &inferv1.PlaygroundModelRequest{ModelId: disabledCatalog, Prompt: "hi"})
+	_, err = env.inferSvc.PlaygroundModel(context.Background(), &inferv1.PlaygroundModelRequest{
+		ModelId: disabledCatalog, ApiKey: "sk-fvt", Prompt: "hi",
+	})
 	require.Error(t, err)
 	assert.Equal(t, apierrors.CodeProviderDisabled, apierrors.CodeOf(err))
 
 	// AC10: an upstream 401 maps to 13012.
 	unauthID := env.createProvider(t, "upstreamauth", env.unauthServer.URL, true)
 	_, unauthCatalog := env.addAndPublish(t, unauthID, "gpt-4o", "unauth-gpt-4o")
-	_, err = env.inferSvc.PlaygroundModel(context.Background(), &inferv1.PlaygroundModelRequest{ModelId: unauthCatalog, Prompt: "hi"})
+	_, err = env.inferSvc.PlaygroundModel(context.Background(), &inferv1.PlaygroundModelRequest{
+		ModelId: unauthCatalog, ApiKey: "sk-fvt", Prompt: "hi",
+	})
 	require.Error(t, err)
 	assert.Equal(t, apierrors.CodeProviderUpstreamUnauthorized, apierrors.CodeOf(err))
 
 	// AC10: an upstream 503 maps to 13013.
 	unavailID := env.createProvider(t, "upstreamdown", env.unavailServer.URL, true)
 	_, unavailCatalog := env.addAndPublish(t, unavailID, "gpt-4o", "unavail-gpt-4o")
-	_, err = env.inferSvc.PlaygroundModel(context.Background(), &inferv1.PlaygroundModelRequest{ModelId: unavailCatalog, Prompt: "hi"})
+	_, err = env.inferSvc.PlaygroundModel(context.Background(), &inferv1.PlaygroundModelRequest{
+		ModelId: unavailCatalog, ApiKey: "sk-fvt", Prompt: "hi",
+	})
 	require.Error(t, err)
 	assert.Equal(t, apierrors.CodeProviderUpstreamUnavailable, apierrors.CodeOf(err))
 

@@ -83,7 +83,7 @@ func (s *Service) playSelfHostedModel(ctx context.Context, req *inferv1.Playgrou
 	// service, which has no plugin in front of it: without this check a
 	// bogus key would return a completion and would never be metered.
 	if s.playgroundKeyVerifier != nil {
-		if err := s.playgroundKeyVerifier.VerifyPlaygroundKey(ctx, apiKey, m.Name, orgID); err != nil {
+		if _, err := s.playgroundKeyVerifier.VerifyPlaygroundKey(ctx, apiKey, m.Name, orgID); err != nil {
 			return nil, err
 		}
 	}

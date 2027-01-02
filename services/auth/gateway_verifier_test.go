@@ -177,21 +177,23 @@ func TestVerifyPlaygroundKey(t *testing.T) {
 	ctx := context.Background()
 
 	// The caller's own key passes.
-	require.NoError(t, svc.VerifyPlaygroundKey(ctx, plaintext, "", "org-a"))
+	keyID, err := svc.VerifyPlaygroundKey(ctx, plaintext, "", "org-a")
+	require.NoError(t, err)
+	assert.Equal(t, created.GetKeyId(), keyID)
 
 	// An unknown key is rejected with the same code the gateway uses.
-	err = svc.VerifyPlaygroundKey(ctx, "sk-not-a-real-key", "", "")
+	_, err = svc.VerifyPlaygroundKey(ctx, "sk-not-a-real-key", "", "")
 	require.Error(t, err)
 	assert.Equal(t, apierrors.CodeAPIKeyNotFound, apierrors.CodeOf(err))
 
 	// A key that belongs to another organization is rejected: the playground
 	// tests the caller's own traffic.
-	err = svc.VerifyPlaygroundKey(ctx, plaintext, "", "other-org")
+	_, err = svc.VerifyPlaygroundKey(ctx, plaintext, "", "other-org")
 	require.Error(t, err)
 	assert.Equal(t, apierrors.CodeAPIKeyInvalid, apierrors.CodeOf(err))
 
 	// An empty key is rejected without touching the store.
-	err = svc.VerifyPlaygroundKey(ctx, "  ", "", "")
+	_, err = svc.VerifyPlaygroundKey(ctx, "  ", "", "")
 	require.Error(t, err)
 	assert.Equal(t, apierrors.CodeAPIKeyInvalid, apierrors.CodeOf(err))
 }

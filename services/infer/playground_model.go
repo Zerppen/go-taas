@@ -67,7 +67,7 @@ func (s *Service) PlaygroundModel(ctx context.Context, req *inferv1.PlaygroundMo
 	// the injected ExternalModelProxy. The resolver fails closed with
 	// 13011/13015/13007 and maps upstream failures to 13012/13013.
 	if m.External {
-		return s.playExternalModel(ctx, req, orgID, m.ID)
+		return s.playExternalModel(ctx, req, m, orgID)
 	}
 
 	repo, err := s.repository()
@@ -100,18 +100,41 @@ func (s *Service) PlaygroundModel(ctx context.Context, req *inferv1.PlaygroundMo
 // the metered path (feature #48, AD14). The proxy resolves the provider,
 // injects the upstream model id, performs the OpenAI-compatible call,
 // emits a metering event and returns the parsed completion.
-func (s *Service) playExternalModel(ctx context.Context, req *inferv1.PlaygroundModelRequest, orgID, modelID string) (*inferv1.PlaygroundModelResponse, error) {
+//
+// The upstream call authenticates with the provider's own key, but the
+// caller still has to present and pass its own API key. A metering event
+// must name the key that authorized the call: without one the metering and
+// billing consumers reject the event (10401), so the trial would return a
+// completion while leaving no request log, usage or cost behind. Verifying
+// the key here also enforces revocation, expiry, model scope and tenant
+// ownership exactly like a self-hosted trial.
+func (s *Service) playExternalModel(ctx context.Context, req *inferv1.PlaygroundModelRequest, m *model.Model, orgID string) (*inferv1.PlaygroundModelResponse, error) {
 	if s.externalProxy == nil {
 		// No proxy wired: fail closed (no self-hosted service exists for an
 		// external model).
 		return nil, apierrors.New(apierrors.CodeInferServiceNotFound)
+	}
+	apiKey := strings.TrimSpace(req.GetApiKey())
+	if apiKey == "" {
+		return nil, apierrors.Newf(apierrors.CodePlaygroundKeyMissing,
+			"playground: send the API key with the request; keys are stored hashed and cannot be read back")
+	}
+	if s.playgroundKeyVerifier == nil {
+		// Without a verifier the call has no trusted key identity to meter
+		// under, so fail closed rather than emit an unattributable event.
+		return nil, apierrors.Newf(apierrors.CodePlaygroundKeyMissing,
+			"playground: API key verification is not configured")
+	}
+	keyID, err := s.playgroundKeyVerifier.VerifyPlaygroundKey(ctx, apiKey, m.Name, orgID)
+	if err != nil {
+		return nil, err
 	}
 	body, err := buildExternalChatBody(req.GetPrompt(), req.GetTemperature(), req.GetMaxTokens())
 	if err != nil {
 		return nil, apierrors.New(apierrors.CodeInferServiceNotFound)
 	}
 	start := time.Now()
-	respBody, err := s.externalProxy.ProxyExternalChat(ctx, modelID, orgID, req.GetApiKeyId(), body)
+	respBody, err := s.externalProxy.ProxyExternalChat(ctx, m.ID, orgID, keyID, body)
 	latency := time.Since(start).Milliseconds()
 	if err != nil {
 		return nil, err
@@ -190,7 +213,7 @@ func (s *Service) playCandidate(ctx context.Context, req *inferv1.PlaygroundMode
 		return nil, err
 	}
 	if m.External {
-		return s.playExternalModel(ctx, req, orgID, m.ID)
+		return s.playExternalModel(ctx, req, m, orgID)
 	}
 	repo, err := s.repository()
 	if err != nil {

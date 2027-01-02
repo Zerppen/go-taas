@@ -334,11 +334,12 @@ type RoutingResolver interface {
 // model scope, so there is exactly one implementation of those rules.
 type PlaygroundKeyVerifier interface {
 	// VerifyPlaygroundKey checks the plaintext key for the model and returns
-	// the key's organization. An invalid, revoked or expired key returns a
-	// business error (10028/10029/10030); a key scoped to other models
-	// returns 10039; a key whose organization cannot use the model returns
-	// 10105.
-	VerifyPlaygroundKey(ctx context.Context, plaintext, model, orgID string) error
+	// the verified key's identity so a proxied playground call can be
+	// metered under the key that authorized it. An invalid, revoked or
+	// expired key returns a business error (10028/10029/10030); a key
+	// scoped to other models returns 10039; a key whose organization cannot
+	// use the model returns 10105.
+	VerifyPlaygroundKey(ctx context.Context, plaintext, model, orgID string) (string, error)
 }
 
 // AuditRecorder is the best-effort, non-fatal audit recorder seam
