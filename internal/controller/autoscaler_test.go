@@ -104,6 +104,11 @@ func TestDesiredEnginePodCountForTopologies(t *testing.T) {
 			want:  16,
 		},
 		{
+			name:  "distributed replicas include every rank pod",
+			event: changeEvent{Replicas: 2, Topology: "distributed", TensorParallelSize: 8, PipelineParallelSize: 2, GPUPerPod: 2},
+			want:  16,
+		},
+		{
 			name:  "multinode defaults gpu per pod to one",
 			event: changeEvent{Replicas: 2, Topology: "multinode", TensorParallelSize: 4, PipelineParallelSize: 1},
 			want:  8,
@@ -340,6 +345,7 @@ func TestRuntimeAutoscalerPreservesPendingPrefillWhenDecodeScalesInSameCycle(t *
 	evt.DecodeReplicas = 3
 	evt.Autoscaling = &autoscalingPolicy{
 		Enabled: true, MinReplicas: 1, MaxReplicas: 8, TargetConcurrency: 10,
+		PrefillEnabled: true,
 	}
 	a.remember(evt)
 
@@ -390,6 +396,7 @@ func TestRuntimeAutoscalerPublishesSGLangPrefillTargetWithoutMutatingOtherReplic
 	evt.Replicas = 7
 	evt.Autoscaling = &autoscalingPolicy{
 		Enabled: true, MinReplicas: 1, MaxReplicas: 8, TargetConcurrency: 10,
+		PrefillEnabled: true,
 	}
 	a.remember(evt)
 
@@ -664,5 +671,52 @@ func TestRuntimeAutoscalerScaleDownSupersedesUnreconciledScaleUp(t *testing.T) {
 	}
 	if got := a.pending[evt.ServiceID]; got != 1 {
 		t.Fatalf("latest pending target = %d, want 1", got)
+	}
+}
+
+
+func TestRuntimeAutoscalerRejectsSGLangPrefillReportWhenOptedOut(t *testing.T) {
+	client := mq.NewFake()
+	r := &k8sReconciler{statusPublisher: client}
+	a := newRuntimeAutoscaler(r)
+
+	evt := sglangPDEvent()
+	evt.ServiceID = "sglang-pd-prefill-opt-out"
+	evt.PrefillReplicas = 2
+	evt.DecodeReplicas = 3
+	evt.Autoscaling = &autoscalingPolicy{
+		Enabled: true, MinReplicas: 1, MaxReplicas: 8, TargetConcurrency: 10,
+		PrefillEnabled: false,
+	}
+	a.remember(evt)
+
+	published := 0
+	if err := client.Subscribe(context.Background(), mq.DefaultSubjects().InferServiceChanges, func(mq.Message) error {
+		published++
+		return nil
+	}); err != nil {
+		t.Fatalf("subscribe to desired-state events: %v", err)
+	}
+
+	body, err := json.Marshal(concurrencyReport{
+		ServiceID: evt.ServiceID, InFlight: 100, Role: serveRolePrefill,
+	})
+	if err != nil {
+		t.Fatalf("marshal Prefill concurrency report: %v", err)
+	}
+	if err := a.applyConcurrency(context.Background(), mq.Message{Body: body}); err != nil {
+		t.Fatalf("apply opted-out Prefill report: %v", err)
+	}
+	if published != 0 {
+		t.Fatalf("published desired-state events = %d, want 0 when Prefill autoscaling is disabled", published)
+	}
+	if got := a.events[evt.ServiceID].PrefillReplicas; got != 2 {
+		t.Fatalf("Prefill replicas changed to %d, want 2", got)
+	}
+	if _, ok := a.pendingPrefill[evt.ServiceID]; ok {
+		t.Fatal("opted-out Prefill report must not reserve a pending target")
+	}
+	if got := a.inFlight[evt.ServiceID]; got != 0 {
+		t.Fatalf("ignored Prefill report changed cached concurrency to %d, want 0", got)
 	}
 }

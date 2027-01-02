@@ -222,9 +222,6 @@ func (a *runtimeAutoscaler) applyConcurrency(ctx context.Context, msg mq.Message
 		a.mu.Unlock()
 		return nil
 	}
-	// Keep the latest role sample for status reporting only after rejecting
-	// legacy service-wide Gateway reports.
-	a.inFlight[report.ServiceID] = report.InFlight
 	// A Prefill and Decode sample can be published in the same collection
 	// cycle before the reconciler feeds either desired state back into events.
 	// Carry the first role's pending target into the second role's event so
@@ -243,6 +240,15 @@ func (a *runtimeAutoscaler) applyConcurrency(ctx context.Context, msg mq.Message
 		logger.S().Warnw("controller: unsupported autoscaling report role; skipping", "service_id", report.ServiceID, "role", report.Role)
 		return nil
 	}
+	// Prefill autoscaling is explicitly opt-in. The Prometheus collector
+	// filters this role, but reports may also arrive through the durable
+	// concurrency subject from an older or external producer.
+	if isSGLangNativePD(evt) && role == serveRolePrefill && !policy.PrefillEnabled {
+		a.mu.Unlock()
+		return nil
+	}
+	// Keep only accepted role samples for status reporting.
+	a.inFlight[report.ServiceID] = report.InFlight
 	current, desired := autoscalingTargetReplicasForRole(evt, report.InFlight, policy, role)
 	now := time.Now().UTC()
 	if desired < current && policy.CooldownSeconds > 0 {
@@ -455,7 +461,7 @@ func desiredEnginePodCount(evt changeEvent) int {
 		replicas = 0
 	}
 	podsPerReplica := 1
-	if strings.EqualFold(strings.TrimSpace(evt.Topology), "multinode") {
+	if isMultiNode(strings.ToLower(strings.TrimSpace(evt.Topology))) {
 		tp, pp := evt.TensorParallelSize, evt.PipelineParallelSize
 		if tp < 1 {
 			tp = 1
