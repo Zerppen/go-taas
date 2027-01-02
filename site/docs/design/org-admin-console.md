@@ -5,7 +5,7 @@
 | Feature point | Organization administrator console: an organization-scoped landing workspace, task navigation with pending-work counts, pinned organization audit, persistent role context, path-preserving scope switching, budget attention and organization-shared API keys |
 | Document scope | Organization scope landing page, navigation and pending-work badges, scope context role/capability copy, audit scoping, scope switch return path, project budget attention states and shared API key management in the user console |
 | Owning modules | `web` admin console (`OrgHomePage`, `AdminShell`, `ScopeContextBar`, navigation model, `AuditLogsPage`, `OrganizationBudgetsPage`) and `web` user console (`ApiKeysPage`); existing tenancy, auth, billing and audit APIs |
-| Related documents | [Admin Agent Usability](./admin-agent-usability.md) · [Console Surface Separation](./console-surface-separation.md) · [Balance and Quota](./balance-quota.md) · [Multi-tenancy](./multi-tenancy.md) |
+| Related documents | [Admin Agent Usability](./admin-agent-usability.md) · [Console Surface Separation](./console-surface-separation.md) · [Project Administrator Console](./project-admin-console.md) · [Balance and Quota](./balance-quota.md) · [Multi-tenancy](./multi-tenancy.md) |
 | Status | Implemented; deployed and verified from the console |
 
 ## 1. Background

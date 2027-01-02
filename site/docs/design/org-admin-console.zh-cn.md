@@ -5,7 +5,7 @@
 | 特性点 | 组织管理员控制台：组织范围落地工作台、带待办计数的任务导航、固定组织的审计、常驻角色说明、保留路径的范围切换、预算关注项与组织共享 API Key |
 | 文档范围 | 组织范围落地页、导航与待办徽标、范围上下文角色与能力文案、审计范围、范围切换返回路径、项目预算关注态，以及用户控制台中的共享 API Key 管理 |
 | 归属模块 | `web` 管理控制台（`OrgHomePage`、`AdminShell`、`ScopeContextBar`、导航模型、`AuditLogsPage`、`OrganizationBudgetsPage`）与 `web` 用户控制台（`ApiKeysPage`）；既有 tenancy、auth、billing 与 audit 接口 |
-| 相关文档 | [管理端智能体可用性](./admin-agent-usability.zh-cn.md) · [控制台面分离](./console-surface-separation.zh-cn.md) · [余额与配额](./balance-quota.zh-cn.md) · [多租户](./multi-tenancy.zh-cn.md) |
+| 相关文档 | [管理端智能体可用性](./admin-agent-usability.zh-cn.md) · [控制台面分离](./console-surface-separation.zh-cn.md) · [项目管理员控制台](./project-admin-console.zh-cn.md) · [余额与配额](./balance-quota.zh-cn.md) · [多租户](./multi-tenancy.zh-cn.md) |
 | 状态 | 已实现；已部署并从控制台完成验证 |
 
 ## 1. 背景
