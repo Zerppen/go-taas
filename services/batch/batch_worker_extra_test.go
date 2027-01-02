@@ -80,6 +80,30 @@ func TestHTTPInferenceClientError(t *testing.T) {
 	assert.Contains(t, err.Error(), "Internal Server Error")
 }
 
+// TestHTTPInferenceClientResolvesEndpointPerCall covers the dynamic
+// endpoint used by the batch worker: the platform's in-cluster gateway
+// can change without rebuilding the client.
+func TestHTTPInferenceClientResolvesEndpointPerCall(t *testing.T) {
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		_, _ = w.Write([]byte(`{"id":"x"}`))
+	}))
+	defer srv.Close()
+
+	endpoint := srv.URL
+	client := NewHTTPInferenceClientWithEndpointResolver(func() string { return endpoint }, "")
+	_, _, _, err := client.Complete(context.Background(), "gpt-4o", "/v1/chat/completions", []byte(`{}`))
+	require.NoError(t, err)
+	assert.Equal(t, "/v1/chat/completions", gotPath)
+
+	// An empty resolution falls back to the static endpoint (empty here),
+	// so the call fails instead of silently reaching the wrong host.
+	endpoint = ""
+	_, _, _, err = client.Complete(context.Background(), "gpt-4o", "/v1/chat/completions", []byte(`{}`))
+	require.Error(t, err)
+}
+
 // TestInferenceError covers the inferenceError type.
 func TestInferenceError(t *testing.T) {
 	e := &inferenceError{status: http.StatusBadGateway, body: "bad"}

@@ -132,6 +132,8 @@ func TestGetInferenceEndpointUsesPlatformSettings(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "http://api.example.com/v1", resp.GetBaseUrl())
 	assert.Equal(t, "http://gateway.internal:8080", svc.servingGatewayBaseURL(context.Background()))
+	assert.Equal(t, "http://gateway.internal:8080", svc.InternalGatewayBaseURL(context.Background()),
+		"the batch worker must use the same in-cluster origin as the platform's own calls")
 
 	// With no internal URL and no discovery, forwarding falls back to the
 	// public hostname rather than failing.

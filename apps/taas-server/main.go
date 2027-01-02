@@ -1057,8 +1057,17 @@ func main() {
 				batchStore := batch.NewLocalFileStore(cfg.Batch.StoreDir)
 				var inferClient batch.InferenceClient
 				var meterer batch.Meterer
-				if cfg.Infer.EndpointBaseURL != "" {
-					inferClient = batch.NewHTTPInferenceClient(cfg.Infer.EndpointBaseURL, "")
+				// Use the platform's resolved in-cluster inference gateway
+				// (console setting, then discovery, then static config), not
+				// only the static endpointBaseURL: the settings the operator
+				// saved in the console are where a cluster normally tells the
+				// platform where its own gateway lives. Without this the
+				// worker is never registered and jobs stay validating.
+				resolveEndpoint := func() string {
+					return inferSvc.InternalGatewayBaseURL(context.Background())
+				}
+				if resolveEndpoint() != "" {
+					inferClient = batch.NewHTTPInferenceClientWithEndpointResolver(resolveEndpoint, "")
 				}
 				if inferClient != nil {
 					srv.AddRunner(batch.NewBatchWorker(

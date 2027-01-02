@@ -26,9 +26,10 @@ type InferenceClient interface {
 // HTTPInferenceClient is the production InferenceClient backed by an HTTP
 // client and the system credential.
 type HTTPInferenceClient struct {
-	client     *http.Client
-	endpoint   string
-	credential string
+	client          *http.Client
+	endpoint        string
+	resolveEndpoint func() string
+	credential      string
 }
 
 // NewHTTPInferenceClient constructs an HTTPInferenceClient.
@@ -40,9 +41,33 @@ func NewHTTPInferenceClient(endpoint, credential string) *HTTPInferenceClient {
 	}
 }
 
+// NewHTTPInferenceClientWithEndpointResolver constructs an
+// HTTPInferenceClient whose endpoint is resolved per call. The batch
+// worker uses this to follow the platform's in-cluster inference gateway
+// (resolved from the console settings and gateway discovery) instead of
+// requiring a static, deployment-time endpoint.
+func NewHTTPInferenceClientWithEndpointResolver(resolve func() string, credential string) *HTTPInferenceClient {
+	return &HTTPInferenceClient{
+		client:          &http.Client{Timeout: 5 * time.Minute},
+		resolveEndpoint: resolve,
+		credential:      credential,
+	}
+}
+
+// currentEndpoint returns the endpoint for this call, preferring the
+// resolver when it yields a non-empty URL.
+func (c *HTTPInferenceClient) currentEndpoint() string {
+	if c.resolveEndpoint != nil {
+		if ep := strings.TrimRight(strings.TrimSpace(c.resolveEndpoint()), "/"); ep != "" {
+			return ep
+		}
+	}
+	return c.endpoint
+}
+
 // Complete implements InferenceClient.
 func (c *HTTPInferenceClient) Complete(ctx context.Context, _ string, url string, body json.RawMessage) (json.RawMessage, int64, int64, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint+url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.currentEndpoint()+url, bytes.NewReader(body))
 	if err != nil {
 		return nil, 0, 0, err
 	}

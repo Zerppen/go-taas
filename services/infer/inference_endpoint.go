@@ -79,6 +79,15 @@ func (s *Service) resolveGatewaySettings(ctx context.Context) gatewaySettings {
 	return out
 }
 
+// InternalGatewayBaseURL returns the origin the platform's own calls use
+// to reach the serving gateway (no trailing slash, no "/v1"). It is the
+// same value the playground forwards through, exposed for background
+// workers such as batch inference that must not depend on the public
+// hostname being resolvable from a pod.
+func (s *Service) InternalGatewayBaseURL(ctx context.Context) string {
+	return s.servingGatewayBaseURL(ctx)
+}
+
 // GetInferenceEndpoint returns the tenant-facing inference base URL
 // ("<gateway>/v1"). It is never a client constant. The read requires no
 // organization context: it returns the configured base URL regardless of
