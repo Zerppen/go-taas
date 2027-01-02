@@ -10,6 +10,12 @@ import { useI18n } from '../i18n';
 import { Dialog, ErrorBanner, Pagination, RowActionsMenu, Toast } from '../components';
 import { useAdminScope } from '../admin-scope';
 import { candidateLabel } from '../candidates';
+import {
+  QUOTA_BOUNDS,
+  QUOTA_FIELDS,
+  parseQuotaValue,
+  type QuotaFieldKey,
+} from '../quota';
 
 interface ProjectMember {
   userId: string;
@@ -20,6 +26,16 @@ interface ProjectMember {
 
 const ASSIGNABLE_ROLES = ['admin', 'member', 'viewer'];
 const PAGE_SIZE = 20;
+
+// The project-console labels for the shared quota dimensions.
+const MEMBER_QUOTA_FIELDS: Array<{ key: QuotaFieldKey; labelKey: string; testId: string }> = [
+  { key: 'maxConcurrentRequests', labelKey: 'memberQuota.concurrent', testId: 'member-quota-concurrent' },
+  { key: 'maxBatchJobsPerDay', labelKey: 'memberQuota.batch', testId: 'member-quota-batch' },
+  { key: 'maxOutputTokensPerRequest', labelKey: 'memberQuota.tokens', testId: 'member-quota-tokens' },
+  { key: 'maxTokensPerMinute', labelKey: 'memberQuota.tpm', testId: 'member-quota-tpm' },
+  { key: 'maxInputTokens', labelKey: 'memberQuota.input', testId: 'member-quota-input' },
+  { key: 'monthlySpendLimitCents', labelKey: 'memberQuota.spend', testId: 'member-quota-spend' },
+];
 
 export default function ProjectMembersPage() {
   const { scope } = useAdminScope();
@@ -47,6 +63,11 @@ export default function ProjectMembersPage() {
   // The quota dialog edits one member's budget inside this project: the
   // member tier of the ladder.
   const [quotaTarget, setQuotaTarget] = useState<ProjectMember | null>(null);
+  // Removing a member is destructive, so the action opens a confirmation
+  // dialog instead of deleting on the first click.
+  const [removeTarget, setRemoveTarget] = useState<ProjectMember | null>(null);
+  const [removeError, setRemoveError] = useState('');
+  const [removeSaving, setRemoveSaving] = useState(false);
 
   const load = useCallback(async () => {
     if (!projectId) {
@@ -141,20 +162,33 @@ export default function ProjectMembersPage() {
       );
       await load();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : t('projectMembers.roleFailed'));
+      if (e instanceof ApiError && e.code === 10049) {
+        setError(t('projectMembers.lastAdmin'));
+      } else {
+        setError(e instanceof ApiError ? e.message : t('projectMembers.roleFailed'));
+      }
     }
   };
 
   const remove = async (memberId: string) => {
-    setError('');
+    if (!removeTarget || removeTarget.userId !== memberId) return;
+    setRemoveError('');
+    setRemoveSaving(true);
     const name =
       members.find((m) => m.userId === memberId)?.displayName || memberId;
     try {
       await api.del(`/api/v1/admin/tenancy/projects/${projectId}/members/${memberId}`, '');
+      setRemoveTarget(null);
       setNotice(t('projectMembers.removeSuccess', { name }));
       await load();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : t('projectMembers.removeFailed'));
+      if (e instanceof ApiError && e.code === 10049) {
+        setRemoveError(t('projectMembers.lastAdmin'));
+      } else {
+        setRemoveError(e instanceof ApiError ? e.message : t('projectMembers.removeFailed'));
+      }
+    } finally {
+      setRemoveSaving(false);
     }
   };
 
@@ -232,7 +266,10 @@ export default function ProjectMembersPage() {
                           key: `project-member-remove-${m.userId}`,
                           label: t('common.remove'),
                           danger: true,
-                          onClick: () => void remove(m.userId),
+                          onClick: () => {
+                            setRemoveError('');
+                            setRemoveTarget(m);
+                          },
                         },
                       ]}
                     />
@@ -257,6 +294,49 @@ export default function ProjectMembersPage() {
             void load();
           }}
         />
+      )}
+
+      {removeTarget && (
+        <Dialog
+          title={t('projectMembers.removeTitle')}
+          onClose={() => {
+            setRemoveError('');
+            setRemoveTarget(null);
+          }}
+          testId="project-member-remove-dialog"
+        >
+          {removeError && (
+            <div className="field-error" role="alert" data-testid="project-member-remove-error">
+              {removeError}
+            </div>
+          )}
+          <p>
+            {t('projectMembers.removeBody', {
+              name: removeTarget.displayName || removeTarget.userId,
+              project: projectName || projectId,
+            })}
+          </p>
+          <div className="dialog-actions">
+            <button
+              className="secondary"
+              data-testid="project-member-remove-cancel"
+              onClick={() => {
+                setRemoveError('');
+                setRemoveTarget(null);
+              }}
+            >
+              {t('common.cancel')}
+            </button>
+            <button
+              className="danger"
+              data-testid="project-member-remove-confirm"
+              disabled={removeSaving}
+              onClick={() => removeTarget && void remove(removeTarget.userId)}
+            >
+              {t('common.remove')}
+            </button>
+          </div>
+        </Dialog>
       )}
 
       {addOpen && (
@@ -354,6 +434,7 @@ export function MemberQuotaDialog({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<QuotaFieldKey, string>>>({});
 
   useEffect(() => {
     let active = true;
@@ -385,21 +466,74 @@ export function MemberQuotaDialog({
     };
   }, [api, projectId, member.userId, t]);
 
+  const values: Record<QuotaFieldKey, string> = {
+    maxConcurrentRequests: maxConcurrent,
+    maxBatchJobsPerDay: maxBatch,
+    maxOutputTokensPerRequest: maxTokens,
+    maxTokensPerMinute: maxTpm,
+    maxInputTokens: maxInput,
+    monthlySpendLimitCents: maxSpend,
+  };
+
+  const clearFieldError = (key: QuotaFieldKey) => {
+    setFieldErrors((previous) => {
+      if (!previous[key]) return previous;
+      const next = { ...previous };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const setValue = (key: QuotaFieldKey, value: string) => {
+    const setters: Record<QuotaFieldKey, (next: string) => void> = {
+      maxConcurrentRequests: setMaxConcurrent,
+      maxBatchJobsPerDay: setMaxBatch,
+      maxOutputTokensPerRequest: setMaxTokens,
+      maxTokensPerMinute: setMaxTpm,
+      maxInputTokens: setMaxInput,
+      monthlySpendLimitCents: setMaxSpend,
+    };
+    setters[key](value);
+    clearFieldError(key);
+  };
+
+  // Match the server's ValidateQuota ranges. Rejecting bad input here keeps
+  // Number() from turning "abc" into NaN (serialized as null) and keeps an
+  // empty field from silently becoming 0 = unlimited.
+  const validate = (): Record<QuotaFieldKey, number> | null => {
+    const nextErrors: Partial<Record<QuotaFieldKey, string>> = {};
+    const parsed: Partial<Record<QuotaFieldKey, number>> = {};
+    for (const key of QUOTA_FIELDS) {
+      const result = parseQuotaValue(key, values[key]);
+      if (!result.ok) {
+        if (result.kind === 'range') {
+          const bounds = QUOTA_BOUNDS[key];
+          nextErrors[key] = t('quota.rangeError', {
+            lo: bounds.min,
+            hi: bounds.max ?? 0,
+          });
+        } else {
+          nextErrors[key] = t('quota.nonNegativeInteger');
+        }
+        continue;
+      }
+      parsed[key] = result.value;
+    }
+    setFieldErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) return null;
+    return parsed as Record<QuotaFieldKey, number>;
+  };
+
   const save = async () => {
-    setSaving(true);
     setError('');
+    const payload = validate();
+    if (!payload) return;
+    setSaving(true);
     try {
       const res = await api.patch<{ quota?: { effective?: Record<string, string> } }>(
         `/api/v1/admin/tenancy/projects/${projectId}/member-quotas/${member.userId}`,
         '',
-        {
-          maxConcurrentRequests: Number(maxConcurrent || 0),
-          maxBatchJobsPerDay: Number(maxBatch || 0),
-          maxOutputTokensPerRequest: Number(maxTokens || 0),
-          maxTokensPerMinute: Number(maxTpm || 0),
-          maxInputTokens: Number(maxInput || 0),
-          monthlySpendLimitCents: Number(maxSpend || 0),
-        },
+        payload,
       );
       if (res.quota?.effective) setEffective(res.quota.effective);
       onSaved?.(member.displayName || member.userId);
@@ -424,37 +558,30 @@ export function MemberQuotaDialog({
     >
       {error && <ErrorBanner message={error} />}
       <div className="form">
-        <label>
-          {t('memberQuota.concurrent')}
-          <input data-testid="member-quota-concurrent" value={maxConcurrent}
-            disabled={loading} onChange={(e) => setMaxConcurrent(e.target.value)} />
-        </label>
-        <label>
-          {t('memberQuota.batch')}
-          <input data-testid="member-quota-batch" value={maxBatch}
-            disabled={loading} onChange={(e) => setMaxBatch(e.target.value)} />
-        </label>
-        <label>
-          {t('memberQuota.tokens')}
-          <input data-testid="member-quota-tokens" value={maxTokens}
-            disabled={loading} onChange={(e) => setMaxTokens(e.target.value)} />
-        </label>
-        <label>
-          {t('memberQuota.tpm')}
-          <input data-testid="member-quota-tpm" value={maxTpm}
-            disabled={loading} onChange={(e) => setMaxTpm(e.target.value)} />
-        </label>
-        <label>
-          {t('memberQuota.input')}
-          <input data-testid="member-quota-input" value={maxInput}
-            disabled={loading} onChange={(e) => setMaxInput(e.target.value)} />
-        </label>
-        <label>
-          {t('memberQuota.spend')}
-          <input data-testid="member-quota-spend" value={maxSpend}
-            disabled={loading} onChange={(e) => setMaxSpend(e.target.value)} />
-          <span className="field-hint">{t('memberQuota.spendHint')}</span>
-        </label>
+        {MEMBER_QUOTA_FIELDS.map((field) => (
+          <label key={field.key}>
+            {t(field.labelKey)}
+            <input
+              data-testid={field.testId}
+              value={values[field.key]}
+              disabled={loading}
+              aria-invalid={fieldErrors[field.key] ? true : undefined}
+              onChange={(e) => setValue(field.key, e.target.value)}
+            />
+            {fieldErrors[field.key] && (
+              <span
+                className="error-text"
+                role="alert"
+                data-testid={`${field.testId}-error`}
+              >
+                {fieldErrors[field.key]}
+              </span>
+            )}
+            {field.key === 'monthlySpendLimitCents' && (
+              <span className="field-hint">{t('memberQuota.spendHint')}</span>
+            )}
+          </label>
+        ))}
         <p className="muted" data-testid="member-quota-spent">
           {t('memberQuota.spent', {
             spent: formatMoney(spent),

@@ -106,6 +106,11 @@ const (
 	// role from the bootstrap admin. Without the role it is no longer the
 	// recovery account, which would strand an installation.
 	CodeUserRoleProtected Code = 10048 // USER_ROLE_PROTECTED
+	// CodeProjectAdminProtected refuses demoting or removing the last
+	// project administrator. Without an administrator the project console
+	// is unusable even though organization and platform admins could
+	// repair it out of band.
+	CodeProjectAdminProtected Code = 10049 // PROJECT_ADMIN_PROTECTED
 )
 
 // model module error codes.

@@ -10,9 +10,6 @@ import (
 	"github.com/go-taas/go-taas/services/audit"
 )
 
-// quotaMax bounds a single quota value (the documented ranges).
-const quotaMax = 1_000_000
-
 // GetProjectQuota returns a project's quotas. Requires project admin or
 // org admin/owner.
 func (s *Service) GetProjectQuota(ctx context.Context, req *tenancyv1.GetProjectQuotaRequest) (*tenancyv1.GetProjectQuotaResponse, error) {
@@ -54,26 +51,35 @@ func (s *Service) UpdateProjectQuota(ctx context.Context, req *tenancyv1.UpdateP
 	if err != nil {
 		return nil, err
 	}
-	if v, ok := optionalQuota(req.MaxConcurrentRequests); ok {
+	if v, ok, err := validateOptionalQuota("max_concurrent_requests", req.MaxConcurrentRequests); err != nil {
+		return nil, err
+	} else if ok {
 		p.MaxConcurrentRequests = v
 	}
-	if v, ok := optionalQuota(req.MaxBatchJobsPerDay); ok {
+	if v, ok, err := validateOptionalQuota("max_batch_jobs_per_day", req.MaxBatchJobsPerDay); err != nil {
+		return nil, err
+	} else if ok {
 		p.MaxBatchJobsPerDay = v
 	}
-	if v, ok := optionalQuota(req.MaxOutputTokensPerRequest); ok {
+	if v, ok, err := validateOptionalQuota("max_output_tokens_per_request", req.MaxOutputTokensPerRequest); err != nil {
+		return nil, err
+	} else if ok {
 		p.MaxOutputTokensPerRequest = v
 	}
-	if v, ok := optionalQuota(req.MaxTokensPerMinute); ok {
+	if v, ok, err := validateOptionalQuota("max_tokens_per_minute", req.MaxTokensPerMinute); err != nil {
+		return nil, err
+	} else if ok {
 		p.MaxTokensPerMinute = v
 	}
-	if v, ok := optionalQuota(req.MaxInputTokens); ok {
+	if v, ok, err := validateOptionalQuota("max_input_tokens", req.MaxInputTokens); err != nil {
+		return nil, err
+	} else if ok {
 		p.MaxInputTokens = v
 	}
-	if v := req.MonthlySpendLimitCents; v != nil {
-		if err := ValidateQuota("monthly_spend_limit_cents", *v); err != nil {
-			return nil, err
-		}
-		p.MonthlySpendLimitCents = *v
+	if v, ok, err := validateOptionalQuota("monthly_spend_limit_cents", req.MonthlySpendLimitCents); err != nil {
+		return nil, err
+	} else if ok {
+		p.MonthlySpendLimitCents = v
 	}
 	actor, err := s.sessionUserID(ctx)
 	if err != nil {
@@ -97,21 +103,6 @@ func (s *Service) UpdateProjectQuota(ctx context.Context, req *tenancyv1.UpdateP
 		Response: okResponse(),
 		Quota:    s.projectQuotaWithSpend(ctx, p, s.userLabel(ctx, p.QuotaUpdatedBy)),
 	}, nil
-}
-
-// optionalQuota validates and unwraps an optional quota value.
-func optionalQuota(v *int64) (int64, bool) {
-	if v == nil {
-		return 0, false
-	}
-	val := *v
-	if val < 0 {
-		val = 0
-	}
-	if val > quotaMax {
-		val = quotaMax
-	}
-	return val, true
 }
 
 // summarizeProjectQuota maps a project row to the quota message.

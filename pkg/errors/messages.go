@@ -59,6 +59,7 @@ var messages = map[Code]string{
 	CodeUserProtected:         "the platform administrator account cannot be deleted",
 	CodeUserDisableProtected:  "the bootstrap and platform administrator accounts cannot be disabled",
 	CodeUserRoleProtected:     "the bootstrap administrator's platform administrator role cannot be revoked",
+	CodeProjectAdminProtected: "a project must keep at least one administrator",
 
 	// model
 	CodeModelNotFound:        "model not found",

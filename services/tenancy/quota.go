@@ -97,3 +97,17 @@ func ValidateQuota(dimension string, value int64) error {
 	}
 	return nil
 }
+
+// validateOptionalQuota validates an optional quota value. A nil pointer
+// means "leave the stored value unchanged"; a non-nil value must satisfy
+// ValidateQuota so invalid numbers are rejected instead of being silently
+// clamped to 0 (unlimited).
+func validateOptionalQuota(dimension string, value *int64) (int64, bool, error) {
+	if value == nil {
+		return 0, false, nil
+	}
+	if err := ValidateQuota(dimension, *value); err != nil {
+		return 0, false, err
+	}
+	return *value, true, nil
+}

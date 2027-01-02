@@ -165,6 +165,18 @@ func (s *Service) SetProjectMemberRole(ctx context.Context, req *tenancyv1.SetPr
 	if m == nil {
 		return nil, apierrors.New(apierrors.CodeMemberNotFound)
 	}
+	// A project must keep at least one administrator: demoting the last one
+	// would lock the project console even though organization and platform
+	// administrators could repair it out of band.
+	if m.Role == RoleAdmin && role != RoleAdmin {
+		admins, err := repo.CountProjectAdmins(ctx, projectID)
+		if err != nil {
+			return nil, err
+		}
+		if admins <= 1 {
+			return nil, apierrors.New(apierrors.CodeProjectAdminProtected)
+		}
+	}
 	if err := repo.SetProjectMemberRole(ctx, projectID, userID, role); err != nil {
 		return nil, err
 	}
@@ -200,6 +212,16 @@ func (s *Service) RemoveProjectMember(ctx context.Context, req *tenancyv1.Remove
 	}
 	if m == nil {
 		return nil, apierrors.New(apierrors.CodeMemberNotFound)
+	}
+	// Removing the last administrator is the same lockout as demoting it.
+	if m.Role == RoleAdmin {
+		admins, err := repo.CountProjectAdmins(ctx, projectID)
+		if err != nil {
+			return nil, err
+		}
+		if admins <= 1 {
+			return nil, apierrors.New(apierrors.CodeProjectAdminProtected)
+		}
 	}
 	if err := repo.RemoveProjectMember(ctx, projectID, userID); err != nil {
 		return nil, err

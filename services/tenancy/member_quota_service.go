@@ -107,22 +107,34 @@ func (s *Service) UpdateProjectMemberQuota(ctx context.Context, req *tenancyv1.U
 		// the project would create a phantom roster entry.
 		return nil, apierrors.New(apierrors.CodeUserNotFound)
 	}
-	if v, ok := optionalQuota(req.MaxConcurrentRequests); ok {
+	if v, ok, err := validateOptionalQuota("max_concurrent_requests", req.MaxConcurrentRequests); err != nil {
+		return nil, err
+	} else if ok {
 		member.MaxConcurrentRequests = v
 	}
-	if v, ok := optionalQuota(req.MaxBatchJobsPerDay); ok {
+	if v, ok, err := validateOptionalQuota("max_batch_jobs_per_day", req.MaxBatchJobsPerDay); err != nil {
+		return nil, err
+	} else if ok {
 		member.MaxBatchJobsPerDay = v
 	}
-	if v, ok := optionalQuota(req.MaxOutputTokensPerRequest); ok {
+	if v, ok, err := validateOptionalQuota("max_output_tokens_per_request", req.MaxOutputTokensPerRequest); err != nil {
+		return nil, err
+	} else if ok {
 		member.MaxOutputTokensPerRequest = v
 	}
-	if v, ok := optionalQuota(req.MaxTokensPerMinute); ok {
+	if v, ok, err := validateOptionalQuota("max_tokens_per_minute", req.MaxTokensPerMinute); err != nil {
+		return nil, err
+	} else if ok {
 		member.MaxTokensPerMinute = v
 	}
-	if v, ok := optionalQuota(req.MaxInputTokens); ok {
+	if v, ok, err := validateOptionalQuota("max_input_tokens", req.MaxInputTokens); err != nil {
+		return nil, err
+	} else if ok {
 		member.MaxInputTokens = v
 	}
-	if v, ok := optionalQuota(req.MonthlySpendLimitCents); ok {
+	if v, ok, err := validateOptionalQuota("monthly_spend_limit_cents", req.MonthlySpendLimitCents); err != nil {
+		return nil, err
+	} else if ok {
 		member.MonthlySpendLimitCents = v
 	}
 	actor, err := s.sessionUserID(ctx)

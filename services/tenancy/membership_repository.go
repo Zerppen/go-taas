@@ -133,6 +133,17 @@ func (r *MembershipRepository) ListAllProjectMembers(ctx context.Context, projec
 	return rows, err
 }
 
+// CountProjectAdmins returns the number of administrator rows for the
+// project. It backs the last-admin guard: a project must always keep at
+// least one administrator so its console stays usable.
+func (r *MembershipRepository) CountProjectAdmins(ctx context.Context, projectID string) (int64, error) {
+	var count int64
+	err := r.db.DB(ctx).Model(&ProjectMember{}).
+		Where("project_id = ? AND role = ?", projectID, RoleAdmin).
+		Count(&count).Error
+	return count, err
+}
+
 // UpdateProjectMemberQuota writes one member's quota fields and the
 // editor/time stamp.
 func (r *MembershipRepository) UpdateProjectMemberQuota(ctx context.Context, projectID, userID string, quota *ProjectMember) error {

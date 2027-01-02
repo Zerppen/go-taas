@@ -135,6 +135,45 @@ func TestServiceProjectMemberForbidden(t *testing.T) {
 	assert.EqualValues(t, apierrors.CodeForbidden, apierrors.CodeOf(err))
 }
 
+// TestProjectMembershipKeepsLastAdmin verifies a project cannot be left
+// without an administrator by demoting or removing its last one. The caller
+// here is an organization administrator, so authorization passes and only
+// the last-admin guard can reject the operation.
+func TestProjectMembershipKeepsLastAdmin(t *testing.T) {
+	svc := newMembershipService(t)
+	ctx := context.Background()
+
+	seedMember(t, svc, "org-a", "u-admin", RoleAdmin)
+	seedProject(t, svc, "proj-a", "org-a")
+	seedProjectMember(t, svc, "proj-a", "u-admin", RoleAdmin)
+
+	_, err := svc.SetProjectMemberRole(ctx, &tenancyv1.SetProjectMemberRoleRequest{
+		ProjectId: "proj-a", UserId: "u-admin", Role: RoleMember,
+	})
+	require.Error(t, err)
+	assert.EqualValues(t, apierrors.CodeProjectAdminProtected, apierrors.CodeOf(err))
+
+	_, err = svc.RemoveProjectMember(ctx, &tenancyv1.RemoveProjectMemberRequest{
+		ProjectId: "proj-a", UserId: "u-admin",
+	})
+	require.Error(t, err)
+	assert.EqualValues(t, apierrors.CodeProjectAdminProtected, apierrors.CodeOf(err))
+
+	// With a second administrator the first may still step down, but the
+	// remaining administrator is then protected in turn.
+	seedProjectMember(t, svc, "proj-a", "u-second", RoleAdmin)
+	_, err = svc.SetProjectMemberRole(ctx, &tenancyv1.SetProjectMemberRoleRequest{
+		ProjectId: "proj-a", UserId: "u-admin", Role: RoleMember,
+	})
+	require.NoError(t, err)
+
+	_, err = svc.RemoveProjectMember(ctx, &tenancyv1.RemoveProjectMemberRequest{
+		ProjectId: "proj-a", UserId: "u-second",
+	})
+	require.Error(t, err)
+	assert.EqualValues(t, apierrors.CodeProjectAdminProtected, apierrors.CodeOf(err))
+}
+
 // fakeUserResolver resolves a username to a canonical id.
 type fakeUserResolver struct{}
 
