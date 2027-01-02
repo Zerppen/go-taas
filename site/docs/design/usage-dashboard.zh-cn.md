@@ -5,7 +5,7 @@
 | 特性点 | 用量仪表盘与单请求成本归因 |
 | 文档范围 | 统一「用量 × 成本」视图的需求分析与 UI/UX 设计：`GetUsageDashboard` API（汇总卡片 + 按日分桶 × 分组维度）、凭证上的单请求预估成本、控制台 `/admin/usage` 仪表盘升级（图表、指标切换、分组维度、CSV 导出、余额/配额挂件），以及验收标准 |
 | 归属模块 | `metering`（仪表盘聚合、凭证成本归因），只读消费 `billing` 计费记录与 `GetBalance`；控制台 Web 应用；不改动结算、计费或账户管道 |
-| 相关文档 | [架构设计](./architecture.zh-cn.md) — 第 2.5 节 `metering`、第 2.6 节 `billing` · [Token 计量凭证与异步结算](./metering.zh-cn.md) — 被扩展的用量数据与凭证面 · [模型 × 卡型价格矩阵与阶梯定价](./pricing.zh-cn.md) — 每个成本数字背后的 D2 计费公式与生效日期价格 · [余额（预付费）与配额（后付费）账户模式](./balance-quota.zh-cn.md) — 挂件展示的 `GetBalance` 快照 · [多租户隔离](./multi-tenancy.zh-cn.md) — 组织范围 |
+| 相关文档 | [架构设计](./architecture.zh-cn.md) — 第 2.5 节 `metering`、第 2.6 节 `billing` · [Token 计量凭证与异步结算](./metering.zh-cn.md) — 被扩展的用量数据与凭证面 · [模型 × 卡型价格矩阵与阶梯定价](./pricing.zh-cn.md) — 每个成本数字背后的 D2 计费公式与生效日期价格 · [余额（预付费）与配额（后付费）账户模式](./balance-quota.zh-cn.md) — 挂件展示的 `GetBalance` 快照 · [多租户隔离](./multi-tenancy.zh-cn.md) — 组织范围 · [普通用户控制台工作台](./user-console-workspace.zh-cn.md) — 链接到本报表的工作台落地页 |
 | 状态 | 已实现 |
  
 > **2026-12 更新：** 平台管理导航的 `/admin/usage` 入口更名为**用量统计**，页面改为全平台 `GetUsageOverview` 报表（时间范围旁的组织/项目/用户/模型维度选择、成本/Token/请求胶囊切换、每页 20 条的明细表）。下文描述的旧按 Key 管理看板不再是 `/admin/usage` 页面；用户控制台仍保留租户看板。详见 [控制台用量/计费整理](./console-billing-usage-consolidation.zh-cn.md)。
