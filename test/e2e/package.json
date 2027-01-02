@@ -55,7 +55,8 @@
     "test:fault-diagnosis-auto-recovery": "nightwatch --tag fault-diagnosis-auto-recovery",
     "test:ops-workspace": "nightwatch --tag ops-workspace",
     "test:org-admin-console": "nightwatch --tag org-admin-console",
-    "test:project-admin-console": "nightwatch --tag project-admin-console"
+    "test:project-admin-console": "nightwatch --tag project-admin-console",
+    "test:user-workspace": "nightwatch --tag user-workspace"
   },
   "license": "Apache-2.0",
   "devDependencies": {

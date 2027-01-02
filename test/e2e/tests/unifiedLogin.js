@@ -80,7 +80,7 @@ module.exports = {
     browser.setValue('[data-testid="custom-login-password"]', 'alice-password');
     browser.click('[data-testid="custom-login-submit"]');
     browser.waitForElementPresent('[data-testid="user-shell"]', 20000, 'AC4: user shell');
-    browser.assert.urlContains('/usage', 'AC4: landed on /usage');
+    browser.assert.urlContains('/home', 'AC4: landed on /home');
     browser.execute(function () {
       return localStorage.getItem('go-taas.user.session-token');
     }, [], (result) => {
@@ -143,7 +143,7 @@ module.exports = {
     browser.waitForElementPresent('[data-testid="switch-to-user"]', 15000, 'AC9: switch-to-user button');
     browser.click('[data-testid="switch-to-user"]');
     browser.waitForElementPresent('[data-testid="user-shell"]', 20000, 'AC9: user shell after switch');
-    browser.assert.urlContains('/usage', 'AC9: navigated to /usage');
+    browser.assert.urlContains('/home', 'AC9: navigated to /home');
     browser.execute(function () {
       return localStorage.getItem('go-taas.user.session-token');
     }, [], (result) => {
@@ -162,15 +162,15 @@ module.exports = {
     browser.assert.urlContains('/admin/models', 'AC10: landed on /admin/models');
   },
 
-  // AC11: a non-admin who signs in at /login lands on /usage.
-  'AC11: non-admin at /login lands on /usage': function (browser) {
+  // AC11: a non-admin who signs in at /login lands on /home.
+  'AC11: non-admin at /login lands on /home': function (browser) {
     browser.url(browser.globals.baseUrl + '/login/keycloak');
     browser.waitForElementPresent('[data-testid="custom-login-username"]', 15000, 'AC11: username field');
     browser.setValue('[data-testid="custom-login-username"]', 'alice');
     browser.setValue('[data-testid="custom-login-password"]', 'alice-password');
     browser.click('[data-testid="custom-login-submit"]');
     browser.waitForElementPresent('[data-testid="user-shell"]', 20000, 'AC11: user shell');
-    browser.assert.urlContains('/usage', 'AC11: landed on /usage');
+    browser.assert.urlContains('/home', 'AC11: landed on /home');
   },
 
   // AC12: the user token is stored under go-taas.user.session-token and

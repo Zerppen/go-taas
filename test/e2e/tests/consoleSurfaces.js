@@ -39,11 +39,11 @@ module.exports = {
     browser.end();
   },
 
-  'AC1: / redirects to the user home (/usage)': function (browser) {
+  'AC1: / redirects to the user home (/home)': function (browser) {
     browser.execute(`localStorage.setItem('go-taas.org-id', '${browser.globals.orgA}')`);
     browser.url(browser.globals.baseUrl + '/');
     browser.pause(2000);
-    browser.assert.urlContains('/usage', 'AC1: / redirects to /usage');
+    browser.assert.urlContains('/home', 'AC1: / redirects to /home');
   },
 
   'AC2/AC3: user console has the tenant nav categories, no admin links': function (browser) {

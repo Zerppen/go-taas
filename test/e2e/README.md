@@ -48,6 +48,7 @@ against the local docker compose stack.
 | Fault diagnosis & auto-recovery | feature-53 `fault-diagnosis-auto-recovery` | `tests/faultDiagnosis.js` |
 | Organization administrator console | `org-admin-console` | `tests/orgAdminConsole.js` |
 | Project administrator console | `project-admin-console` | `tests/projectAdminConsole.js` |
+| End-user console workspace | `user-workspace` | `tests/userWorkspace.js` |
 
 Cases are derived from the acceptance criteria in
 `docs/design/api-key-management.md`,
@@ -117,6 +118,7 @@ npm run test:cost-optimization-recommendations # feature-50 only
 npm run test:service-quota-management    # feature-51 only
 npm run test:org-admin-console           # organization administrator console only
 npm run test:project-admin-console       # project administrator console only
+npm run test:user-workspace              # end-user console workspace only
 ```
 
 Environment overrides:
