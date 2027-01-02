@@ -1,3 +1,19 @@
+## [1.161.1](https://github.com/go-taas/go-taas/compare/v1.161.0...v1.161.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **account:** derive exports from the deployed schema ([4d41880](https://github.com/go-taas/go-taas/commit/4d41880b643581cfde4604b5560d7fc42f4d5479))
+* **batch:** resolve the worker gateway from platform settings ([1dea8d9](https://github.com/go-taas/go-taas/commit/1dea8d960289acc76e51bbd95274f806edffa9a6))
+* **console:** require a caller key on every playground trial ([9246746](https://github.com/go-taas/go-taas/commit/92467467b6bf46e1ec04611613c6ea5e82adf0fc))
+* **console:** require caller keys for compare and docs try-it ([63ea811](https://github.com/go-taas/go-taas/commit/63ea811737a4711627833eeb67f9af80d0a12b0e))
+* **console:** show readable request-log status ([1ecd429](https://github.com/go-taas/go-taas/commit/1ecd4297088b207e25c28e95567b773d03173a55))
+* **helm:** leave controller-managed sglang flags unset ([d9eee7e](https://github.com/go-taas/go-taas/commit/d9eee7e5e4215cca78fc618bc3772eec8d7a06ad))
+* **helm:** mount a writable batch store ([010eaa1](https://github.com/go-taas/go-taas/commit/010eaa1f09e7ab76d9fffbc3caeb1994cfac4ecb))
+* **infer:** meter external playground trials with the caller's key ([aadaea2](https://github.com/go-taas/go-taas/commit/aadaea245466de027ae371ff986a192f8ba8dbdf))
+* **infer:** run comparison through the metered playground ([5171bc8](https://github.com/go-taas/go-taas/commit/5171bc86709f116d1a9b9a129bccda60e0a2d539))
+* **metering:** normalize formatted error codes in analysis ([7a07c35](https://github.com/go-taas/go-taas/commit/7a07c35f9752671d36b68a03afacd228ad209fde))
+
 # [1.161.0](https://github.com/go-taas/go-taas/compare/v1.160.0...v1.161.0) (2027-01-02)
 
 
