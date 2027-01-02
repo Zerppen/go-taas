@@ -199,6 +199,95 @@ func TestApplyUpsertScaleToZeroSkipsEngineReadiness(t *testing.T) {
 	assert.Equal(t, 0, reports[len(reports)-1].Autoscaling.DesiredReplicas)
 }
 
+// TestApplyUpsertRestoresFromScaleToZero covers the full vLLM cold-start
+// path after an idle scale-to-zero period. The zero-replica event must not
+// probe a missing engine; the next non-zero event must recreate the workload,
+// wait for the engine to answer, and report the service as steady.
+func TestApplyUpsertRestoresFromScaleToZero(t *testing.T) {
+	r := testReconciler()
+	client := mq.NewFake()
+	r.statusPublisher = client
+
+	var reports []statusReport
+	require.NoError(t, client.Subscribe(context.Background(), mq.DefaultSubjects().InferServiceStatus, func(msg mq.Message) error {
+		var report statusReport
+		if err := json.Unmarshal(msg.Body, &report); err != nil {
+			return err
+		}
+		reports = append(reports, report)
+		return nil
+	}))
+
+	probes := 0
+	r.engineProber = func(context.Context, string, int) bool {
+		probes++
+		return false
+	}
+	evt := testChangeEvent("upsert", "scale-zero-recovery")
+	evt.Autoscaling = &autoscalingPolicy{Enabled: true, MinReplicas: 0, MaxReplicas: 2, ScaleToZero: true}
+	evt.Replicas = 0
+
+	require.NoError(t, r.applyUpsert(context.Background(), evt))
+	require.Zero(t, probes, "scale-to-zero must not probe an engine that has no Pods")
+	require.NotEmpty(t, reports)
+	require.NotNil(t, reports[len(reports)-1].Autoscaling)
+	assert.Equal(t, "scaled-to-zero", reports[len(reports)-1].Autoscaling.State)
+
+	// Simulate the Kubernetes workload controller scheduling the replacement
+	// Pod after the autoscaler publishes the first non-zero desired target.
+	readyPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "scale-zero-recovery-engine",
+			Namespace: reconcileNamespace,
+			Labels:    map[string]string{serviceLabelKey: evt.ServiceID},
+		},
+		Spec: corev1.PodSpec{NodeName: "gpu-node-1"},
+		Status: corev1.PodStatus{
+			PodIP: "10.0.0.10",
+			Conditions: []corev1.PodCondition{{
+				Type: corev1.PodReady, Status: corev1.ConditionTrue,
+			}},
+		},
+	}
+	_, err := r.clientset.CoreV1().Pods(r.namespace).Create(context.Background(), readyPod, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	r.engineProber = func(_ context.Context, host string, port int) bool {
+		probes++
+		assert.Equal(t, "10.0.0.10", host)
+		assert.Equal(t, enginePort, port)
+		return true
+	}
+	evt.Replicas = 1
+	require.NoError(t, r.applyUpsert(context.Background(), evt))
+
+	deployment, err := r.clientset.AppsV1().Deployments(r.namespace).Get(
+		context.Background(), evt.Name, metav1.GetOptions{},
+	)
+	require.NoError(t, err)
+	require.NotNil(t, deployment.Spec.Replicas)
+	assert.Equal(t, int32(1), *deployment.Spec.Replicas,
+		"the first non-zero target must restore the workload replica")
+
+	assert.Equal(t, 1, probes, "the restored engine must pass the readiness probe")
+	require.NotEmpty(t, reports)
+	final := reports[len(reports)-1]
+	assert.Equal(t, "running", final.State)
+	require.NotNil(t, final.Autoscaling)
+	assert.Equal(t, "steady", final.Autoscaling.State)
+	assert.Equal(t, 1, final.Autoscaling.CurrentReplicas)
+	assert.Equal(t, 1, final.Autoscaling.DesiredReplicas)
+
+	sawStarting := false
+	for _, report := range reports {
+		if report.State == "starting" {
+			sawStarting = true
+			break
+		}
+	}
+	assert.True(t, sawStarting, "restoring from zero must report starting before running")
+}
+
 func TestAutoscalingResyncEventRestoresWorkingSetWithoutKubernetesReconcile(t *testing.T) {
 	r := testReconciler()
 	r.autoscaler = newRuntimeAutoscaler(r)
