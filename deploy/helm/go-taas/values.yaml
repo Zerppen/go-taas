@@ -1276,7 +1276,6 @@ warmup:
 configOverrides: 
   controller:
   # -- Extra sgl-router flags, e.g. --cache-prefix-provider indexer and --kv-indexer-endpoint.
-    sglangRouterArgs:
-      - "--cache-aware"
-      - "--host"
-      - "0.0.0.0"
+    # The controller passes --host, --port and the discovery flags itself and
+    # rejects them here; keep the default empty so it cannot override them.
+    sglangRouterArgs: []
