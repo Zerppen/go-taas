@@ -60,7 +60,14 @@ func TestFVTProjectMemberCRUD(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, "body: %v", body)
 	assert.Equal(t, "admin", body["member"].(map[string]any)["role"])
 
-	// Remove.
+	// Remove is refused while u-2 is the only project administrator.
+	_, body = env.call(t, http.MethodDelete, "/api/v1/admin/tenancy/projects/proj-a/members/u-2", nil)
+	assert.Equal(t, float64(10049), body["code"])
+
+	// With another administrator present the removal succeeds.
+	code, body = env.call(t, http.MethodPost, "/api/v1/admin/tenancy/projects/proj-a/members",
+		map[string]any{"userId": "u-3", "role": "admin"})
+	require.Equal(t, http.StatusOK, code, "body: %v", body)
 	code, body = env.call(t, http.MethodDelete, "/api/v1/admin/tenancy/projects/proj-a/members/u-2", nil)
 	require.Equal(t, http.StatusOK, code, "body: %v", body)
 
