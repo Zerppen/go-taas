@@ -474,6 +474,9 @@ func (r *InferenceServiceRepository) ApplyStatus(ctx context.Context, serviceID,
 		fields["autoscaling_current_concurrency"] = autoscaling.CurrentConcurrency
 		fields["autoscaling_target_concurrency"] = autoscaling.TargetConcurrency
 		fields["autoscaling_error_reason"] = autoscaling.ErrorReason
+		roleStatus, err := json.Marshal(autoscaling.RoleStatus)
+		if err != nil { return fmt.Errorf("encode autoscaling role status: %w", err) }
+		fields["autoscaling_role_status"] = string(roleStatus)
 		if ts, err := time.Parse(time.RFC3339, autoscaling.LastScalingEventAt); err == nil {
 			fields["autoscaling_last_scaling_event_at"] = ts
 		}

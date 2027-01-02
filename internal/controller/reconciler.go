@@ -189,6 +189,7 @@ type roleAutoscalingStatus struct {
 	DesiredPods   int32 `json:"desired_pods"`
 	ReadyPods     int32 `json:"ready_pods"`
 	UpdatedPods   int32 `json:"updated_pods"`
+	CurrentConcurrency int32 `json:"current_concurrency"`
 }
 
 // k8sReconciler is the default Reconciler backed by the Kubernetes

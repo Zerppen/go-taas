@@ -551,6 +551,7 @@ export interface InferenceServiceSummary {
   updatedAt: string;
   // Feature #16 autoscaling summary fields.
   autoscalingEnabled?: boolean;
+  prefillEnabled?: boolean;
   currentReplicas?: number;
   minReplicas?: number;
   maxReplicas?: number;
@@ -651,6 +652,16 @@ export interface AutoscalingPolicy {
   targetConcurrency: number;
   scaleToZero: boolean;
   cooldownSeconds: number;
+  prefillEnabled?: boolean;
+}
+
+export interface AutoscalingRoleStatus {
+  currentConcurrency: number;
+  desiredGroups: number;
+  readyGroups: number;
+  desiredPods: number;
+  readyPods: number;
+  updatedPods: number;
 }
 
 export interface AutoscalingStatus {
@@ -661,6 +672,7 @@ export interface AutoscalingStatus {
   targetConcurrency: number;
   lastScalingEventAt: string;
   errorReason?: string;
+  roleStatus?: Record<string, AutoscalingRoleStatus>;
 }
 
 export interface GetAutoscalingPolicyResponse {

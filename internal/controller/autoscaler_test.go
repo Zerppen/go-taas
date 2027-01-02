@@ -249,7 +249,7 @@ func TestRuntimeAutoscalerRememberAndForgetTransitions(t *testing.T) {
 		t.Fatalf("remember did not add enabled service: event=%+v present=%v", got, ok)
 	}
 
-	a.inFlight[evt.ServiceID] = 7
+	a.inFlight[evt.ServiceID] = map[string]int{serveRoleWorker: 7}
 	a.lastScale[evt.ServiceID] = time.Now().UTC()
 	a.pending[evt.ServiceID] = 3
 
@@ -270,7 +270,7 @@ func TestRuntimeAutoscalerRememberAndForgetTransitions(t *testing.T) {
 	}
 
 	a.remember(evt)
-	a.inFlight[evt.ServiceID] = 4
+	a.inFlight[evt.ServiceID] = map[string]int{serveRoleWorker: 4}
 	a.pending[evt.ServiceID] = 5
 	a.forget(evt.ServiceID)
 	if _, ok := a.events[evt.ServiceID]; ok {
@@ -716,7 +716,36 @@ func TestRuntimeAutoscalerRejectsSGLangPrefillReportWhenOptedOut(t *testing.T) {
 	if _, ok := a.pendingPrefill[evt.ServiceID]; ok {
 		t.Fatal("opted-out Prefill report must not reserve a pending target")
 	}
-	if got := a.inFlight[evt.ServiceID]; got != 0 {
+	if got := a.inFlight[evt.ServiceID][serveRolePrefill]; got != 0 {
 		t.Fatalf("ignored Prefill report changed cached concurrency to %d, want 0", got)
 	}
 }
+
+func TestRuntimeAutoscalerTracksConcurrencyBySGLangRole(t *testing.T) {
+	client := mq.NewFake()
+	a := newRuntimeAutoscaler(&k8sReconciler{statusPublisher: client})
+	evt := sglangPDEvent()
+	evt.ServiceID = "sglang-pd-role-concurrency"
+	evt.PrefillReplicas = 1
+	evt.DecodeReplicas = 1
+	evt.Autoscaling = &autoscalingPolicy{
+		Enabled: true, MinReplicas: 1, MaxReplicas: 8, TargetConcurrency: 10,
+		PrefillEnabled: true,
+	}
+	a.remember(evt)
+
+	for role, inFlight := range map[string]int{serveRolePrefill: 3, serveRoleDecode: 7} {
+		body, err := json.Marshal(concurrencyReport{ServiceID: evt.ServiceID, InFlight: inFlight, Role: role})
+		if err != nil { t.Fatalf("marshal %s report: %v", role, err) }
+		if err := a.applyConcurrency(context.Background(), mq.Message{Body: body}); err != nil {
+			t.Fatalf("apply %s report: %v", role, err)
+		}
+	}
+	if got := a.inFlight[evt.ServiceID][serveRolePrefill]; got != 3 {
+		t.Fatalf("Prefill concurrency = %d, want 3", got)
+	}
+	if got := a.inFlight[evt.ServiceID][serveRoleDecode]; got != 7 {
+		t.Fatalf("Decode concurrency = %d, want 7", got)
+	}
+}
+

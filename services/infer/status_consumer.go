@@ -55,6 +55,16 @@ type autoscalingStatusReport struct {
 	TargetConcurrency  int    `json:"target_concurrency"`
 	LastScalingEventAt string `json:"last_scaling_event_at"`
 	ErrorReason        string `json:"error_reason"`
+	RoleStatus         map[string]autoscalingRoleStatusReport `json:"role_status,omitempty"`
+}
+
+type autoscalingRoleStatusReport struct {
+	CurrentConcurrency int32 `json:"current_concurrency"`
+	DesiredGroups int32 `json:"desired_groups"`
+	ReadyGroups int32 `json:"ready_groups"`
+	DesiredPods int32 `json:"desired_pods"`
+	ReadyPods int32 `json:"ready_pods"`
+	UpdatedPods int32 `json:"updated_pods"`
 }
 
 // StatusConsumer subscribes to the status subject and applies each

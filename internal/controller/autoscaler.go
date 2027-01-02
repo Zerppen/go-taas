@@ -32,7 +32,7 @@ type runtimeAutoscaler struct {
 	reconciler     *k8sReconciler
 	mu             sync.RWMutex
 	events         map[string]changeEvent
-	inFlight       map[string]int
+	inFlight       map[string]map[string]int
 	lastScale      map[string]time.Time
 	lastScaleRole  map[string]time.Time
 	pending        map[string]int
@@ -43,7 +43,7 @@ func newRuntimeAutoscaler(r *k8sReconciler) *runtimeAutoscaler {
 	return &runtimeAutoscaler{
 		reconciler:     r,
 		events:         make(map[string]changeEvent),
-		inFlight:       make(map[string]int),
+		inFlight:       make(map[string]map[string]int),
 		lastScale:      make(map[string]time.Time),
 		lastScaleRole:  make(map[string]time.Time),
 		pending:        make(map[string]int),
@@ -248,7 +248,10 @@ func (a *runtimeAutoscaler) applyConcurrency(ctx context.Context, msg mq.Message
 		return nil
 	}
 	// Keep only accepted role samples for status reporting.
-	a.inFlight[report.ServiceID] = report.InFlight
+	if a.inFlight[report.ServiceID] == nil {
+		a.inFlight[report.ServiceID] = make(map[string]int, 2)
+	}
+	a.inFlight[report.ServiceID][role] = report.InFlight
 	current, desired := autoscalingTargetReplicasForRole(evt, report.InFlight, policy, role)
 	now := time.Now().UTC()
 	if desired < current && policy.CooldownSeconds > 0 {
@@ -500,11 +503,13 @@ func autoscalingReplicaState(current, desired int) string {
 func (a *runtimeAutoscaler) publishStatuses(ctx context.Context) {
 	a.mu.RLock()
 	events := make([]changeEvent, 0, len(a.events))
-	concurrency := make(map[string]int, len(a.inFlight))
+	concurrency := make(map[string]map[string]int, len(a.inFlight))
 	lastScale := make(map[string]time.Time, len(a.lastScale))
 	for id, evt := range a.events {
 		events = append(events, evt)
-		concurrency[id] = a.inFlight[id]
+		roleLoads := make(map[string]int, len(a.inFlight[id]))
+		for role, load := range a.inFlight[id] { roleLoads[role] = load }
+		concurrency[id] = roleLoads
 		lastScale[id] = a.lastScale[id]
 	}
 	a.mu.RUnlock()
@@ -522,12 +527,18 @@ func (a *runtimeAutoscaler) publishStatuses(ctx context.Context) {
 				logger.S().Warnw("controller: observe SGLang Engine Groups failed", "service_id", evt.ServiceID, "err", observeErr)
 				continue
 			}
+			for role, roleState := range observedRoles {
+				roleState.CurrentConcurrency = int32(concurrency[evt.ServiceID][role])
+				observedRoles[role] = roleState
+			}
 			roleStatus = observedRoles
 		}
+		currentConcurrency := concurrency[evt.ServiceID][serveRoleWorker]
+		if isSGLangNativePD(evt) { currentConcurrency = concurrency[evt.ServiceID][serveRoleDecode] }
 		status := &autoscalingStatus{
 			CurrentReplicas:     current,
 			DesiredReplicas:    desiredReplicas,
-			CurrentConcurrency: concurrency[evt.ServiceID],
+			CurrentConcurrency: currentConcurrency,
 			TargetConcurrency:  evt.Autoscaling.TargetConcurrency,
 			State:              autoscalingReplicaState(current, desiredReplicas),
 			RoleStatus:         roleStatus,

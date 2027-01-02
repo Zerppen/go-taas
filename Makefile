@@ -76,23 +76,28 @@ pbgen:
 	buf generate
 
 # Generated protobuf code is required by every Go target. It is not
-# committed, so ensure it exists (regenerate only when missing).
-proto/taas/auth/v1/auth.pb.go:
-	buf generate
+# committed, so ensure all local outputs exist (regenerate only when missing).
+# Run `make pbgen` explicitly after changing a .proto file.
+PROTO_SOURCES := $(shell find proto/taas -name '*.proto')
+PROTO_GENERATED := $(patsubst %.proto,%.pb.go,$(PROTO_SOURCES))
+PROTO_SERVICE_SOURCES := $(shell grep -l '^[[:space:]]*service[[:space:]]' $(PROTO_SOURCES))
+PROTO_SERVICE_GENERATED := $(patsubst %.proto,%_grpc.pb.go,$(PROTO_SERVICE_SOURCES)) $(patsubst %.proto,%.pb.gw.go,$(PROTO_SERVICE_SOURCES))
+MISSING_PROTO_GENERATED := $(filter-out $(wildcard $(PROTO_GENERATED) $(PROTO_SERVICE_GENERATED)),$(PROTO_GENERATED) $(PROTO_SERVICE_GENERATED))
 
 .PHONY: pbgen-ensure
-pbgen-ensure: proto/taas/auth/v1/auth.pb.go
+pbgen-ensure:
+	@if [ -n "$(MISSING_PROTO_GENERATED)" ]; then $(MAKE) pbgen; fi
 
 ## deps: download go module dependencies
 deps:
 	$(GO) mod download
 
 ## lint: run golangci-lint over the repository
-lint: pbgen
+lint: pbgen-ensure
 	golangci-lint run
 
 ## ut: run unit tests
-ut: pbgen
+ut: pbgen-ensure
 	$(GO) test -count=1 ./...
 
 ## wasm: build the data-plane gateway plugin (TinyGo, separate module)
@@ -104,15 +109,15 @@ wasm-test:
 	$(MAKE) -C wasm/gateway test
 
 ## fvt: run full-verification tests (in-process full stack)
-fvt: pbgen
+fvt: pbgen-ensure
 	$(GO) test -count=1 ./test/fvt/...
 
 ## build: compile all binaries
-build: pbgen
+build: pbgen-ensure
 	$(GO) build ./...
 
 ## test: run unit tests with race detector
-test: pbgen
+test: pbgen-ensure
 	$(GO) test -race -count=1 ./...
 
 ## clean: remove build artifacts

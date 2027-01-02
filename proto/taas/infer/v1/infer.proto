@@ -769,6 +769,7 @@ message InferenceServiceSummary {
   // exists or no resolver is wired.
   string pool_id = 27;
   string pool_name = 28;
+  bool prefill_enabled = 29;
 }
 
 
@@ -1095,6 +1096,16 @@ message AutoscalingStatus {
   int64 last_scaling_event_at = 6;
   // error_reason is populated when state = ERROR (FR3.4).
   string error_reason = 7;
+  map<string, AutoscalingRoleStatus> role_status = 8;
+}
+
+message AutoscalingRoleStatus {
+  int32 current_concurrency = 1;
+  int32 desired_groups = 2;
+  int32 ready_groups = 3;
+  int32 desired_pods = 4;
+  int32 ready_pods = 5;
+  int32 updated_pods = 6;
 }
 
 message GetAutoscalingPolicyRequest {}

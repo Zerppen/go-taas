@@ -1398,9 +1398,20 @@ func autoscalingStatusFromRow(row *InferenceService) *inferv1.AutoscalingStatus 
 		TargetConcurrency:  clampToInt32(row.AutoscalingTargetConcurrency),
 		ErrorReason:        row.AutoscalingErrorReason,
 	}
-	if row.AutoscalingLastScalingEventAt != nil {
-		status.LastScalingEventAt = row.AutoscalingLastScalingEventAt.Unix()
+	if len(row.AutoscalingRoleStatus) > 0 {
+		var roles map[string]autoscalingRoleStatusReport
+		if err := json.Unmarshal(row.AutoscalingRoleStatus, &roles); err == nil && len(roles) > 0 {
+			status.RoleStatus = make(map[string]*inferv1.AutoscalingRoleStatus, len(roles))
+			for role, observed := range roles {
+				status.RoleStatus[role] = &inferv1.AutoscalingRoleStatus{
+					CurrentConcurrency: observed.CurrentConcurrency,
+					DesiredGroups: observed.DesiredGroups, ReadyGroups: observed.ReadyGroups,
+					DesiredPods: observed.DesiredPods, ReadyPods: observed.ReadyPods, UpdatedPods: observed.UpdatedPods,
+				}
+			}
+		}
 	}
+	if row.AutoscalingLastScalingEventAt != nil { status.LastScalingEventAt = row.AutoscalingLastScalingEventAt.Unix() }
 	return status
 }
 
@@ -2689,6 +2700,7 @@ func summarizeService(row *InferenceService, effective *AutoscalingPolicy) *infe
 		State:              row.State,
 		UpdatedAt:          row.UpdatedAt.Unix(),
 		AutoscalingEnabled: enabled,
+		PrefillEnabled:     effective != nil && effective.PrefillEnabled,
 		CurrentReplicas:    clampToInt32(row.AutoscalingCurrentReplicas),
 		MinReplicas:        clampToInt32(min),
 		MaxReplicas:        clampToInt32(max),

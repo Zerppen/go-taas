@@ -17,7 +17,7 @@
 Controller 内的 `runtimeAutoscaler` 消费负载观测，根据服务已有策略计算逻辑副本目标，并发布普通推理服务变更事件。原有 Reconciler 再将目标应用到对应引擎工作负载；副本决策不由 KServe autoscaler 或 Kubernetes HPA 管理。
 
 - **vLLM / KServe：**将 `changeEvent.Replicas` 应用到 `LLMInferenceService.spec.replicas`。多机副本仍是逻辑 Engine Group，每组包含 `TP × PP / gpu_per_pod` 个 rank Pod；扩缩容只改变组数，不改变组内 rank 数。
-- **SGLang 原生 PD：**Prefill 与 Decode 使用独立 StatefulSet。角色逻辑副本数就是 Engine Group 数；物理 StatefulSet 副本数等于 `Engine Group 数 × PodGroupSize`。每组有一个 rank-0 discovery Service。默认自动扩缩 Decode；Prefill 通过服务级 `prefill_enabled` 显式开启。
+- **SGLang 原生 PD：**Prefill 与 Decode 使用独立 StatefulSet。角色逻辑副本数就是 Engine Group 数；物理 StatefulSet 副本数等于 `Engine Group 数 × PodGroupSize`。每组有一个 rank-0 discovery Service。默认自动扩缩 Decode；可在服务的自动扩缩容对话框中通过 `prefill_enabled` 显式开启 Prefill（该开关仅在 PD 拓扑下显示）。角色状态分别展示 Prefill/Decode 并发、就绪/目标 Engine Group 数以及就绪/目标 Pod 数。
 - **SGLang 指标：**配置 Prometheus 后，Controller 按角色汇总就绪 rank-0 Pod 上新鲜的 `sglang:num_queue_reqs` 与 `sglang:num_running_reqs`。未配置角色级指标源时，兼容旧行为的服务级并发报告映射到 Decode。角色指标缺失或过期时不会贸然扩缩容。
 - **目标安全性：**只有匹配的 reconcile 成功后才提交 pending 目标；新需求覆盖旧目标，旧事件迟到的确认不能覆盖新需求。reconcile 失败时释放对应 pending 标记，以便下一次观测重试。缩容冷却由 Controller 执行。
 - **缩容到零：**普通 vLLM 服务可按策略缩容到零。SGLang 原生 PD 每个角色至少保留一个 Engine Group；整服务暂停与恢复尚未统一协调，因此不支持缩容到零。
