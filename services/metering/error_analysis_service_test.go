@@ -55,6 +55,34 @@ func TestGetErrorAnalysisOverview(t *testing.T) {
 	assert.Equal(t, "rate_limit_exceeded", resp.Causes[0].ErrorCode)
 }
 
+// TestGetErrorAnalysisNormalizesFormattedError verifies the tenant-facing
+// overview returns the numeric code plus a separate message, and the
+// detail endpoint accepts that code.
+func TestGetErrorAnalysisNormalizesFormattedError(t *testing.T) {
+	svc := newErrorAnalysisService(t)
+	db := svc.repo.db.DB(context.Background())
+	now := time.Now().UTC()
+	seedErrorLog(t, db, "org-a", "k1", "m1", "error", "[10301] inference service not found", now)
+
+	resp, err := svc.GetErrorAnalysisOverview(errorAdminCtx(), &meteringv1.GetErrorAnalysisOverviewRequest{
+		Since: now.Add(-time.Hour).Unix(),
+		Until: now.Add(time.Hour).Unix(),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "10301", resp.Cards.TopCause)
+	require.Len(t, resp.Causes, 1)
+	assert.Equal(t, "10301", resp.Causes[0].ErrorCode)
+	assert.Equal(t, "inference service not found", resp.Causes[0].ErrorMessage)
+
+	detail, err := svc.GetErrorAnalysis(errorAdminCtx(), &meteringv1.GetErrorAnalysisRequest{
+		ErrorCode: "10301",
+		Since:     now.Add(-time.Hour).Unix(),
+		Until:     now.Add(time.Hour).Unix(),
+	})
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, detail.Cards.ErrorCount)
+}
+
 func TestGetErrorAnalysisAdmin(t *testing.T) {
 	svc := newErrorAnalysisService(t)
 	db := svc.repo.db.DB(context.Background())

@@ -3,6 +3,7 @@ package metering
 import (
 	"context"
 	"sort"
+	"strings"
 
 	"gorm.io/gorm"
 
@@ -20,6 +21,7 @@ type ErrorBucketRow struct {
 // ErrorCauseAggRow is one error code's aggregate in the top-causes table.
 type ErrorCauseAggRow struct {
 	ErrorCode    string
+	ErrorMessage string
 	ErrorCount   int64
 	RequestCount int64
 }
@@ -57,9 +59,11 @@ func (r *ErrorAnalysisRepository) AggregateError(ctx context.Context, orgID, err
 	if err != nil {
 		return nil, err
 	}
+	wantedCode, _ := splitErrorCode(errorCode)
 	var filtered []RequestLog
 	for _, row := range rows {
-		if row.Status == "error" && row.Error == errorCode {
+		rowCode, _ := splitErrorCode(row.Error)
+		if row.Status == "error" && rowCode == wantedCode {
 			filtered = append(filtered, row)
 		}
 	}
@@ -134,10 +138,13 @@ func aggregateErrorCauses(rows []RequestLog) []ErrorCauseAggRow {
 		if row.Status != "error" {
 			continue
 		}
-		acc := byCause[row.Error]
+		code, message := splitErrorCode(row.Error)
+		acc := byCause[code]
 		if acc == nil {
-			acc = &errorCauseAccum{errorCode: row.Error}
-			byCause[row.Error] = acc
+			acc = &errorCauseAccum{errorCode: code, errorMessage: message}
+			byCause[code] = acc
+		} else if acc.errorMessage == "" && message != "" {
+			acc.errorMessage = message
 		}
 		acc.add()
 	}
@@ -179,12 +186,36 @@ func (a *errorBucketAccum) row(bucketSize int64) ErrorBucketRow {
 
 // errorCauseAccum accumulates one error code's aggregate.
 type errorCauseAccum struct {
-	errorCode  string
-	errorCount int64
+	errorCode    string
+	errorMessage string
+	errorCount   int64
 }
 
 func (a *errorCauseAccum) add() { a.errorCount++ }
 
 func (a *errorCauseAccum) row() ErrorCauseAggRow {
-	return ErrorCauseAggRow{ErrorCode: a.errorCode, ErrorCount: a.errorCount}
+	return ErrorCauseAggRow{ErrorCode: a.errorCode, ErrorMessage: a.errorMessage, ErrorCount: a.errorCount}
+}
+
+// splitErrorCode turns a request_logs.error value into a stable cause key
+// and its human-readable remainder. Producers write either a bare code
+// ("rate_limit_exceeded") or a formatted business error
+// ("[10301] inference service not found"); grouping on the code keeps the
+// top-causes table and the /errors/:errorCode drill-down stable instead of
+// treating an entire sentence as a code.
+func splitErrorCode(raw string) (code, message string) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "unknown", ""
+	}
+	if strings.HasPrefix(trimmed, "[") {
+		if end := strings.Index(trimmed, "]"); end > 1 {
+			code = strings.TrimSpace(trimmed[1:end])
+			message = strings.TrimSpace(trimmed[end+1:])
+			if code != "" {
+				return code, message
+			}
+		}
+	}
+	return trimmed, ""
 }

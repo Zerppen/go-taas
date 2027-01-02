@@ -69,6 +69,36 @@ func TestAggregateError(t *testing.T) {
 	assert.Equal(t, int64(1), buckets[0].ErrorCount)
 }
 
+// TestAggregateErrorsNormalizesFormattedError verifies a formatted
+// business error ("[10301] message") is grouped by its code and its
+// message is surfaced separately, while the detail lookup accepts either
+// the code or the legacy full string.
+func TestAggregateErrorsNormalizesFormattedError(t *testing.T) {
+	db := newErrorAnalysisTestDB(t)
+	now := time.Now().UTC()
+	seedErrorLog(t, db, "org-a", "k1", "m1", "error", "[10301] inference service not found", now)
+	seedErrorLog(t, db, "org-a", "k1", "m1", "error", "[10301] inference service not found", now)
+	seedErrorLog(t, db, "org-a", "k1", "m1", "error", "rate_limit_exceeded", now)
+
+	repo := NewErrorAnalysisRepository(db)
+	_, causes, err := repo.AggregateErrors(context.Background(), "org-a", "", now.Add(-time.Hour).Unix(), now.Add(time.Hour).Unix(), 3600)
+	require.NoError(t, err)
+	require.Len(t, causes, 2)
+	assert.Equal(t, "10301", causes[0].ErrorCode)
+	assert.Equal(t, "inference service not found", causes[0].ErrorMessage)
+	assert.EqualValues(t, 2, causes[0].ErrorCount)
+	assert.Equal(t, "rate_limit_exceeded", causes[1].ErrorCode)
+
+	// The new numeric code and the legacy full error string both resolve
+	// to the same rows.
+	for _, code := range []string{"10301", "[10301] inference service not found"} {
+		buckets, err := repo.AggregateError(context.Background(), "org-a", code, now.Add(-time.Hour).Unix(), now.Add(time.Hour).Unix(), 3600)
+		require.NoError(t, err)
+		require.Len(t, buckets, 1)
+		assert.EqualValues(t, 2, buckets[0].ErrorCount, "detail lookup for %q", code)
+	}
+}
+
 func TestErrorAnalysisDataThrough(t *testing.T) {
 	db := newErrorAnalysisTestDB(t)
 	now := time.Now().UTC()
