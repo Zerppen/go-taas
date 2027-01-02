@@ -1015,9 +1015,14 @@ message PlaygroundModelResponse {
 message CompareModelsRequest {
   // model_ids is 2-5 models to compare.
   repeated string model_ids = 1;
-  // api_key_id is the selected org API key identity.
+  // api_key_id is the selected org API key identity. When present it must
+  // match api_key.
   string api_key_id = 2;
   string prompt = 3;
+  // api_key is the caller's own plaintext API key. Keys are stored hashed,
+  // so every comparison call must present the key it wants to spend; the
+  // comparison resolves, verifies and meters each model with it.
+  string api_key = 4;
 }
 
 message CompareModelResult {

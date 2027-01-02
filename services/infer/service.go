@@ -213,6 +213,10 @@ type Service struct {
 	// before it is forwarded, so an invalid key never returns a completion.
 	playgroundKeyVerifier PlaygroundKeyVerifier
 
+	// compareCost prices a comparison result. Production wires the billing
+	// module; nil leaves cost at zero rather than inventing a rate.
+	compareCost CompareCostEstimator
+
 	// routingResolver resolves a routing group name to an ordered
 	// attempt list (feature #49, AD14). It is implemented by the routing
 	// module and injected at wiring time. Nil until wired: a virtual
@@ -480,6 +484,11 @@ func (s *Service) SetExternalModelProxy(p ExternalModelProxy) { s.externalProxy 
 // leaves the playground unauthenticated at the control plane, which only a
 // unit test should do.
 func (s *Service) SetPlaygroundKeyVerifier(v PlaygroundKeyVerifier) { s.playgroundKeyVerifier = v }
+
+// SetCompareCostEstimator installs the pricing seam for model comparison
+// results. Production wires the billing module; without it the cost column
+// stays zero.
+func (s *Service) SetCompareCostEstimator(e CompareCostEstimator) { s.compareCost = e }
 
 // SetRoutingResolver installs the routing-group resolver seam (feature
 // #49, AD14). Production wires the routing module; unit tests may inject

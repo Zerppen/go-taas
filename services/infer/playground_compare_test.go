@@ -2,6 +2,8 @@ package infer
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -13,9 +15,45 @@ import (
 	apierrors "github.com/go-taas/go-taas/pkg/errors"
 )
 
-// TestCompareModels verifies the happy path: 2-5 models with ready
-// services return per-model completion/latency/tokens/cost (feature #35,
-// AC1).
+// fakeCompareCost returns a fixed cost for a comparison pane.
+type fakeCompareCost struct {
+	cents int64
+	err   error
+}
+
+func (f fakeCompareCost) EstimatePromptCost(context.Context, string, int64, int64) (int64, error) {
+	return f.cents, f.err
+}
+
+// compareGateway is a stand-in for the data-plane inference gateway: it
+// answers one OpenAI-compatible chat completion and records the bearer key.
+type compareGateway struct {
+	server *httptest.Server
+	auth   string
+}
+
+func newCompareGateway(t *testing.T) *compareGateway {
+	t.Helper()
+	g := &compareGateway{}
+	g.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			http.NotFound(w, r)
+			return
+		}
+		g.auth = r.Header.Get("Authorization")
+		// Keep the response slow enough that latency_ms is non-zero.
+		time.Sleep(2 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"hello from gateway"}}],"usage":{"prompt_tokens":11,"completion_tokens":7}}`))
+	}))
+	t.Cleanup(g.server.Close)
+	return g
+}
+
+// TestCompareModels verifies the happy path: each model is inferred through
+// the real PlaygroundModel path (the same path a single trial uses) with the
+// caller's key, and the response carries the real completion, tokens,
+// latency and the priced cost (feature #35, AC1/AC3).
 func TestCompareModels(t *testing.T) {
 	seedImageRegistry(t)
 	svc, _, db := newInferTestService(t)
@@ -38,9 +76,15 @@ func TestCompareModels(t *testing.T) {
 		}))
 	}
 
+	gateway := newCompareGateway(t)
+	svc.SetGatewayResolver(fakeGatewayResolver{url: gateway.server.URL})
+	svc.SetPlaygroundKeyVerifier(&acceptingKeyVerifier{keyID: "key-1"})
+	svc.SetCompareCostEstimator(fakeCompareCost{cents: 9})
+
 	resp, err := svc.CompareModels(orgContext("org-a"), &inferv1.CompareModelsRequest{
 		ModelIds: []string{modelA, modelB},
 		ApiKeyId: "key-1",
+		ApiKey:   "sk-caller",
 		Prompt:   "hello world",
 	})
 	require.NoError(t, err)
@@ -48,17 +92,21 @@ func TestCompareModels(t *testing.T) {
 	for _, r := range resp.GetResults() {
 		assert.NotEmpty(t, r.GetModelId())
 		assert.NotEmpty(t, r.GetModelName())
-		assert.NotEmpty(t, r.GetCompletion())
+		assert.Equal(t, "hello from gateway", r.GetCompletion())
 		assert.Greater(t, r.GetLatencyMs(), int64(0))
-		assert.Greater(t, r.GetInputTokens(), int64(0))
-		assert.Greater(t, r.GetOutputTokens(), int64(0))
-		assert.Greater(t, r.GetCost(), int64(0))
+		assert.EqualValues(t, 11, r.GetInputTokens())
+		assert.EqualValues(t, 7, r.GetOutputTokens())
+		assert.EqualValues(t, 9, r.GetCost())
 		assert.Empty(t, r.GetError())
 	}
+	assert.Equal(t, "Bearer sk-caller", gateway.auth,
+		"the comparison must authenticate with the caller's key, not the provider's")
 }
 
 // TestCompareModelsValidation verifies the validation matrix (feature
-// #35, AC2): model count, unknown model, unknown key, empty prompt.
+// #35, AC2): model count, unknown model, missing/mismatched key, empty
+// prompt. Model validation runs before key validation so an unknown model
+// keeps its specific 10101 code.
 func TestCompareModelsValidation(t *testing.T) {
 	seedImageRegistry(t)
 	svc, _, db := newInferTestService(t)
@@ -86,16 +134,26 @@ func TestCompareModelsValidation(t *testing.T) {
 	require.Error(t, err)
 	assert.EqualValues(t, apierrors.CodeModelNotFound, apierrors.CodeOf(err))
 
-	// Empty key → 10007.
+	// The key is stored hashed: without the caller's plaintext key there
+	// is nothing to verify or meter, so the request fails closed.
 	_, err = svc.CompareModels(orgContext("org-a"), &inferv1.CompareModelsRequest{
-		ModelIds: []string{modelA, modelB}, ApiKeyId: "", Prompt: "hi",
+		ModelIds: []string{modelA, modelB}, ApiKeyId: "key-1", Prompt: "hi",
+	})
+	require.Error(t, err)
+	assert.EqualValues(t, apierrors.CodePlaygroundKeyMissing, apierrors.CodeOf(err))
+
+	// A plaintext key that does not match the selected key identity is
+	// refused instead of silently spending a different key.
+	svc.SetPlaygroundKeyVerifier(&acceptingKeyVerifier{keyID: "key-1"})
+	_, err = svc.CompareModels(orgContext("org-a"), &inferv1.CompareModelsRequest{
+		ModelIds: []string{modelA, modelB}, ApiKeyId: "key-other", ApiKey: "sk-caller", Prompt: "hi",
 	})
 	require.Error(t, err)
 	assert.EqualValues(t, apierrors.CodeAPIKeyNotFound, apierrors.CodeOf(err))
 
 	// Empty prompt → error.
 	_, err = svc.CompareModels(orgContext("org-a"), &inferv1.CompareModelsRequest{
-		ModelIds: []string{modelA, modelB}, ApiKeyId: "key-1", Prompt: "",
+		ModelIds: []string{modelA, modelB}, ApiKeyId: "key-1", ApiKey: "sk-caller", Prompt: "",
 	})
 	require.Error(t, err)
 }
@@ -123,38 +181,19 @@ func TestCompareModelsNoReadyService(t *testing.T) {
 		UpdatedAt:      time.Now(),
 	}))
 
+	gateway := newCompareGateway(t)
+	svc.SetGatewayResolver(fakeGatewayResolver{url: gateway.server.URL})
+	svc.SetPlaygroundKeyVerifier(&acceptingKeyVerifier{keyID: "key-1"})
+
 	resp, err := svc.CompareModels(orgContext("org-a"), &inferv1.CompareModelsRequest{
-		ModelIds: []string{modelA, modelB}, ApiKeyId: "key-1", Prompt: "hi",
+		ModelIds: []string{modelA, modelB}, ApiKeyId: "key-1", ApiKey: "sk-caller", Prompt: "hi",
 	})
 	require.NoError(t, err)
 	require.Len(t, resp.GetResults(), 2)
-	// modelA has a result, modelB carries an error marker.
 	byID := map[string]*inferv1.CompareModelResult{}
 	for _, r := range resp.GetResults() {
 		byID[r.GetModelId()] = r
 	}
 	assert.Empty(t, byID[modelA].GetError())
-	assert.NotEmpty(t, byID[modelB].GetError())
-}
-
-// TestSimulateInferenceDeterministic verifies the simulated inference is
-// deterministic for the same prompt+model.
-func TestSimulateInferenceDeterministic(t *testing.T) {
-	c1, i1, o1, l1 := simulateInference("hello", "model-a")
-	c2, i2, o2, l2 := simulateInference("hello", "model-a")
-	assert.Equal(t, c1, c2)
-	assert.Equal(t, i1, i2)
-	assert.Equal(t, o1, o2)
-	assert.Equal(t, l1, l2)
-	assert.Greater(t, i1, int64(0))
-	assert.Greater(t, o1, int64(0))
-	assert.Greater(t, l1, int64(0))
-}
-
-// TestEstimateCompareCost verifies the cost is a positive integer cent.
-func TestEstimateCompareCost(t *testing.T) {
-	cost := estimateCompareCost(100, 50)
-	assert.GreaterOrEqual(t, cost, int64(1))
-	cost = estimateCompareCost(0, 0)
-	assert.GreaterOrEqual(t, cost, int64(1))
+	assert.Contains(t, byID[modelB].GetError(), "no ready inference service")
 }

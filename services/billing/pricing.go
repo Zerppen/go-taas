@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -273,6 +274,39 @@ func EstimateAccrualMicros(entry *PriceEntry, promptTokens, completionTokens, re
 		float64(reasoningTokens)*outputRate/1_000_000 +
 		float64(cached)*effectiveCachedRate(inputRate, entry.CachedPricePerMillion)/1_000_000
 	return AmountMicros(amount)
+}
+
+// EstimatePromptCost prices one completed prompt at the model's current
+// default-card rate and returns integer cents. The model comparison uses
+// it to show the cost of each pane; the final charge is settled from the
+// metered usage lines and may differ by card type or tier.
+func (s *Service) EstimatePromptCost(ctx context.Context, modelID string, promptTokens, completionTokens int64) (int64, error) {
+	if strings.TrimSpace(modelID) == "" {
+		return 0, nil
+	}
+	repo, err := s.repository()
+	if err != nil {
+		return 0, err
+	}
+	at := time.Now().Unix()
+	entry, err := repo.ApplicablePrice(ctx, modelID, defaultCardType, at)
+	if err != nil {
+		return 0, err
+	}
+	if entry == nil {
+		// A model priced only on specific cards still has a meaningful
+		// upper-bound rate; no price at all yields zero rather than a
+		// made-up number.
+		entry, err = repo.WorstCasePrice(ctx, modelID, at)
+		if err != nil {
+			return 0, err
+		}
+	}
+	if entry == nil {
+		return 0, nil
+	}
+	micros := EstimateAccrualMicros(entry, promptTokens, completionTokens, 0, 0)
+	return (micros + MicrosPerCent/2) / MicrosPerCent, nil
 }
 
 // selectTier picks the volume tier for the month-to-date volume: the

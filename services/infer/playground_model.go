@@ -129,6 +129,10 @@ func (s *Service) playExternalModel(ctx context.Context, req *inferv1.Playground
 	if err != nil {
 		return nil, err
 	}
+	if req.GetApiKeyId() != "" && req.GetApiKeyId() != keyID {
+		return nil, apierrors.Newf(apierrors.CodeAPIKeyNotFound,
+			"playground: the pasted API key does not match the selected key")
+	}
 	body, err := buildExternalChatBody(req.GetPrompt(), req.GetTemperature(), req.GetMaxTokens())
 	if err != nil {
 		return nil, apierrors.New(apierrors.CodeInferServiceNotFound)

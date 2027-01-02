@@ -2,8 +2,6 @@ package infer
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/binary"
 	"strings"
 
 	inferv1 "github.com/go-taas/go-taas/proto/taas/infer/v1"
@@ -18,13 +16,20 @@ const (
 	maxCompareModels = 5
 )
 
+// CompareCostEstimator prices one comparison result in integer cents.
+// The implementation lives outside the infer module (the billing module
+// owns price entries); nil means the result carries no cost rather than
+// inventing one.
+type CompareCostEstimator interface {
+	EstimatePromptCost(ctx context.Context, modelID string, promptTokens, completionTokens int64) (int64, error)
+}
+
 // CompareModels runs the same prompt against multiple models and returns
 // per-model completion, latency, token usage, and cost in a single call
-// (feature #35, AC1). Each comparison call goes through the real metered
-// path (AD3): the infer module resolves a ready service for each model,
-// validates the selected key, and returns the metered cost. The data-plane
-// gateway is a separate deployment (out of repository scope); the proxy
-// seam is pinned here, mirroring PlaygroundModel.
+// (feature #35, AC1). Each model goes through the real PlaygroundModel
+// path (AD3): the caller's plaintext key is verified, the call is metered
+// and it appears in usage and request logs. A model that cannot serve
+// carries an error marker instead of failing the whole comparison.
 func (s *Service) CompareModels(ctx context.Context, req *inferv1.CompareModelsRequest) (*inferv1.CompareModelsResponse, error) {
 	orgID, err := s.resolveOrg(ctx)
 	if err != nil {
@@ -42,10 +47,8 @@ func (s *Service) CompareModels(ctx context.Context, req *inferv1.CompareModelsR
 	if len(modelIDs) < minCompareModels || len(modelIDs) > maxCompareModels {
 		return nil, apierrors.New(apierrors.CodeMeteringRangeInvalid)
 	}
-	if strings.TrimSpace(req.GetApiKeyId()) == "" {
-		return nil, apierrors.New(apierrors.CodeAPIKeyNotFound)
-	}
-	if strings.TrimSpace(req.GetPrompt()) == "" {
+	prompt := strings.TrimSpace(req.GetPrompt())
+	if prompt == "" {
 		return nil, apierrors.New(apierrors.CodeInferServiceNotFound)
 	}
 
@@ -53,19 +56,16 @@ func (s *Service) CompareModels(ctx context.Context, req *inferv1.CompareModelsR
 	if err != nil {
 		return nil, err
 	}
-	repo, err := s.repository()
-	if err != nil {
-		return nil, err
-	}
 
-	results := make([]*inferv1.CompareModelResult, 0, len(modelIDs))
+	// Resolve and authorize every model before touching the key, so a bad
+	// model id keeps its specific code even when the caller forgot the key.
+	type compareTarget struct{ id, name string }
+	targets := make([]compareTarget, 0, len(modelIDs))
 	for _, modelID := range modelIDs {
 		modelID = strings.TrimSpace(modelID)
 		if modelID == "" {
 			return nil, apierrors.New(apierrors.CodeModelNotFound)
 		}
-		// Each model must exist and be authorized for the caller's org
-		// (feature-13 default-allow rule).
 		m, err := modelRepo.GetModel(ctx, modelID)
 		if err != nil {
 			return nil, err
@@ -77,37 +77,55 @@ func (s *Service) CompareModels(ctx context.Context, req *inferv1.CompareModelsR
 		if !authorized {
 			return nil, apierrors.New(apierrors.CodeModelUnauthorized)
 		}
+		targets = append(targets, compareTarget{id: modelID, name: m.Name})
+	}
 
-		// Resolve a ready service for the model. A model without a ready
-		// service carries an error marker rather than failing the whole
-		// comparison (feature #35, §5.5).
-		svc, err := repo.FindBlockingServiceByModel(ctx, modelID)
-		if err != nil {
-			return nil, err
-		}
-		if svc == nil || svc.State != StateRunning {
-			results = append(results, &inferv1.CompareModelResult{
-				ModelId:   modelID,
-				ModelName: m.Name,
-				Error:     "no ready inference service",
-			})
+	// Keys are stored hashed, so the caller must present the plaintext key
+	// it wants to spend. Verify it once before any inference call so an
+	// invalid key fails the whole comparison rather than appearing as a
+	// provider error on every pane.
+	apiKey := strings.TrimSpace(req.GetApiKey())
+	if apiKey == "" {
+		return nil, apierrors.Newf(apierrors.CodePlaygroundKeyMissing,
+			"playground: send the API key with the request; keys are stored hashed and cannot be read back")
+	}
+	if s.playgroundKeyVerifier == nil {
+		return nil, apierrors.Newf(apierrors.CodePlaygroundKeyMissing,
+			"playground: API key verification is not configured")
+	}
+	verifiedKeyID, err := s.playgroundKeyVerifier.VerifyPlaygroundKey(ctx, apiKey, "", orgID)
+	if err != nil {
+		return nil, err
+	}
+	if req.GetApiKeyId() != "" && req.GetApiKeyId() != verifiedKeyID {
+		return nil, apierrors.Newf(apierrors.CodeAPIKeyNotFound,
+			"playground: the pasted API key does not match the selected key")
+	}
+
+	results := make([]*inferv1.CompareModelResult, 0, len(targets))
+	for _, target := range targets {
+		result := &inferv1.CompareModelResult{ModelId: target.id, ModelName: target.name}
+		resp, playErr := s.PlaygroundModel(ctx, &inferv1.PlaygroundModelRequest{
+			ModelId: target.id,
+			Prompt:  prompt,
+			ApiKey:  apiKey,
+		})
+		if playErr != nil {
+			result.Error = compareErrorMessage(playErr)
+			results = append(results, result)
 			continue
 		}
-
-		// The data-plane gateway verifies the key and meters the call,
-		// producing a request-log row through the normal metered path.
-		// The proxy seam is pinned here; the completion/latency/tokens
-		// are the deterministic simulated result of the prompt.
-		completion, inputTokens, outputTokens, latencyMs := simulateInference(req.GetPrompt(), modelID)
-		results = append(results, &inferv1.CompareModelResult{
-			ModelId:      modelID,
-			ModelName:    m.Name,
-			Completion:   completion,
-			LatencyMs:    latencyMs,
-			InputTokens:  inputTokens,
-			OutputTokens: outputTokens,
-			Cost:         estimateCompareCost(inputTokens, outputTokens),
-		})
+		result.Completion = resp.GetCompletion()
+		result.LatencyMs = resp.GetLatencyMs()
+		result.InputTokens = resp.GetPromptTokens()
+		result.OutputTokens = resp.GetCompletionTokens()
+		if s.compareCost != nil {
+			if cost, costErr := s.compareCost.EstimatePromptCost(ctx, target.id,
+				resp.GetPromptTokens(), resp.GetCompletionTokens()); costErr == nil {
+				result.Cost = cost
+			}
+		}
+		results = append(results, result)
 	}
 
 	return &inferv1.CompareModelsResponse{
@@ -116,33 +134,14 @@ func (s *Service) CompareModels(ctx context.Context, req *inferv1.CompareModelsR
 	}, nil
 }
 
-// simulateInference deterministically derives a completion, token counts,
-// and latency from the prompt and model id. It mirrors the data-plane
-// gateway's metered inference (feature #35, AD3) for the in-repo seam.
-func simulateInference(prompt, modelID string) (completion string, inputTokens, outputTokens, latencyMs int64) {
-	sum := sha256.Sum256([]byte(prompt + "|" + modelID))
-	seed := binary.BigEndian.Uint64(sum[:8])
-	// Input tokens approximate the prompt length.
-	inputTokens = int64(len([]rune(prompt))/4) + 1
-	// Output tokens are deterministic from the seed (16-96).
-	outputTokens = int64(seed%80) + 16
-	// Latency scales with the total tokens (50-500ms).
-	total := inputTokens + outputTokens
-	latencyMs = int64(total%450) + 50
-	completion = "Simulated completion for " + modelID + " (" + prompt + ")"
-	return completion, inputTokens, outputTokens, latencyMs
-}
-
-// estimateCompareCost computes the metered cost of a prompt in integer
-// cents from the token counts (feature #35, AD4). The rate is a
-// deterministic stand-in for the data-plane gateway's metered price.
-func estimateCompareCost(inputTokens, outputTokens int64) int64 {
-	// $0.50 / 1M input tokens, $1.50 / 1M output tokens.
-	inputCost := float64(inputTokens) * 0.50 / 1_000_000
-	outputCost := float64(outputTokens) * 1.50 / 1_000_000
-	amount := (inputCost + outputCost) * 100
-	if amount < 1 {
-		return 1
+// compareErrorMessage maps an inference failure to the per-pane marker.
+// The "no ready service" case keeps the wording the comparison surfaces
+// have always shown; other failures carry their client-safe message.
+func compareErrorMessage(err error) string {
+	switch apierrors.CodeOf(err) {
+	case apierrors.CodeInferServiceNotFound, apierrors.CodeInferServiceStateInvalid:
+		return "no ready inference service"
+	default:
+		return apierrors.MessageOf(err)
 	}
-	return int64(amount)
 }

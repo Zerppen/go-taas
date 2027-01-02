@@ -1,18 +1,55 @@
 package fvt
 
 import (
+	"context"
 	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// compareFvtKeyVerifier accepts the caller's plaintext key and returns the
+// identity it must be metered under.
+type compareFvtKeyVerifier struct{}
+
+func (compareFvtKeyVerifier) VerifyPlaygroundKey(context.Context, string, string, string) (string, error) {
+	return "key-1", nil
+}
+
+// compareFvtGateway stands in for the in-cluster inference gateway.
+type compareFvtGateway struct{ url string }
+
+func (g compareFvtGateway) InferenceGatewayURL(context.Context) string { return g.url }
+
+// compareFvtCost prices each pane.
+type compareFvtCost struct{}
+
+func (compareFvtCost) EstimatePromptCost(context.Context, string, int64, int64) (int64, error) {
+	return 5, nil
+}
 
 // TestFVTPlaygroundCompare walks the acceptance criteria of the model
 // playground comparison architecture doc (feature #35): AC1
 // (CompareModels happy path), AC2 (validation), AC3 (metered path).
 func TestFVTPlaygroundCompare(t *testing.T) {
 	env := newModelInferEnv(t)
+
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			http.NotFound(w, r)
+			return
+		}
+		time.Sleep(2 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"hello from gateway"}}],"usage":{"prompt_tokens":11,"completion_tokens":7}}`))
+	}))
+	defer gateway.Close()
+	env.inferSvc.SetGatewayResolver(compareFvtGateway{url: gateway.URL})
+	env.inferSvc.SetPlaygroundKeyVerifier(compareFvtKeyVerifier{})
+	env.inferSvc.SetCompareCostEstimator(compareFvtCost{})
 
 	// Register two models.
 	code, body := env.call(t, http.MethodPost, "/api/v1/admin/models", map[string]any{
@@ -48,6 +85,7 @@ func TestFVTPlaygroundCompare(t *testing.T) {
 	code, body = env.call(t, http.MethodPost, "/api/v1/playground/compare", map[string]any{
 		"modelIds": []string{modelA, modelB},
 		"apiKeyId": "key-1",
+		"apiKey":   "sk-caller",
 		"prompt":   "hello world",
 	}, "org-fvt")
 	require.Equal(t, http.StatusOK, code, "body: %v", body)

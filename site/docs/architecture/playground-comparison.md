@@ -38,8 +38,8 @@ Section 2 records the architecture decisions (AD1–AD6, mirroring the design's 
 | --- | --- | --- |
 | AD1 | **The playground comparison lives on the end-user surface only**: `/playground/compare` + `/api/v1/playground/compare`. There is **no admin surface** — model selection is a tenant task (which model should my Agent use), not an operator task | Design D1. The tenant picks models for its Agents; the operator manages the catalog and deployment (admin surface). Consistent with the end-user playground (feature #12, D14) being model-based |
 | AD2 | **A new `CompareModels` RPC** runs the same prompt against multiple models and returns per-model completion, latency, token usage, and cost in a single call | Design D2. The comparison needs several models' results at once; a dedicated RPC keeps the multi-model concern out of the single-model `PlaygroundInfer` surface and gives it one home |
-| AD3 | **Each comparison call goes through the real metered path** — `CompareModels` resolves a ready service for each model, infers with the selected key, and returns the metered cost; the calls are visible in usage and request logs | Design D3. The comparison must exercise the real inference path so the cost column is real and the calls are auditable (feature #12 D5/D14 pattern) |
-| AD4 | **The cost column is the actual metered cost** of each prompt, not a static per-M-token price | Design D4. The tenant needs the real economics of the prompt (pattern 2); a static price would be misleading (pitfall) |
+| AD3 | **Each comparison call goes through the real metered path** — `CompareModels` verifies the caller's plaintext key, runs each model through the same path as the single-model playground (external provider proxy or self-hosted inference gateway), and returns a cost priced from the billing price entries; the calls are visible in usage and request logs | Design D3. The comparison must exercise the real inference path so the cost column is meaningful and the calls are auditable (feature #12 D5/D14 pattern) |
+| AD4 | **The cost column is priced from the billing price entries**, not a hardcoded static rate: it uses the model's current default-card price (falling back to a card price when no default exists) | Design D4. The tenant needs the economics of the prompt from the same price data the billing pipeline uses; a hardcoded rate would be misleading (pitfall) |
 | AD5 | **The page is a side-by-side pane layout plus a comparison table** — each selected model gets a completion pane with latency/tokens/cost, and a summary table aggregates the metrics for quick scanning | Design D5. Side-by-side panes are the core interaction (pattern 1); the table complements them for scanning (pattern 3) |
 | AD6 | **The model selector draws from the masked user-realm catalog** (`GET /api/v1/models`) and the key selector from the tenant's active API keys (`GET /api/v1/auth/api-keys?active_only=true`), exactly as the existing playground does | Design D6. The tenant picks models and keys from the same masked sources as the existing playground (feature #17 D15); no operator internals leak |
 
@@ -52,7 +52,7 @@ Section 2 records the architecture decisions (AD1–AD6, mirroring the design's 
 | Layer / component | Owns | Changes in this feature |
 | --- | --- | --- |
 | **Control Gateway (`grpc-gateway`)** | HTTP/JSON facade for the `CompareModels` RPC; realm guard (feature #17) already rejects a wrong-realm session with 10038; passes `X-Organization-Id` through as gRPC metadata | New binding for `CompareModels` (Section 5); no change to the realm guard |
-| **`infer` module (`services/infer`)** | The `CompareModels` RPC: resolves a ready service for each model, infers with the selected key, returns per-model completion/latency/tokens/cost | New RPC on the existing `InferServiceService` (AD2, AD3) |
+| **`infer` module (`services/infer`)** | The `CompareModels` RPC: verifies the caller's plaintext key, runs each model through the playground path, returns per-model completion/latency/tokens/cost | New RPC on the existing `InferServiceService` (AD2, AD3) |
 | **`model` module** | The masked user-realm catalog | Read-only: the compare page's model selector draws from `GET /api/v1/models` (AD6) |
 | **`auth` module** | API key identity, session realm, session active org | Read-only: the compare page's key selector draws from `GET /api/v1/auth/api-keys?active_only=true` (AD6) |
 | **PostgreSQL** | `inference_services`, `usage_records`, `charge_records` (existing) | No new tables |
@@ -97,7 +97,7 @@ The compare RPC is **end-user surface** (AD1). The chain is:
 
 1. `RealmGuard` (HTTP, `pkg/server/realm.go`) — path prefix `/api/v1/playground/*` decides the expected realm `user`. With no `Authorization` header: pass through (transitional, feature-17 AD4). With a header: resolve the session realm from Redis; mismatch → 10038, unknown/expired/realm-less → 10027.
 2. grpc-gateway mux — routes by the annotated path and forwards `authorization` and `x-organization-id`.
-3. Service handler — the `infer` module resolves the caller's organization via `SessionActiveOrg` (the session's active org is authoritative; `X-Organization-Id` is ignored when a session is present). It resolves a ready service for each model, infers with the selected key, and returns the metered cost.
+3. Service handler — the `infer` module resolves the caller's organization via `SessionActiveOrg` (the session's active org is authoritative; `X-Organization-Id` is ignored when a session is present). It verifies the caller's plaintext key, runs each model through the playground path, and returns the cost priced from the billing price entries.
 4. `tenancy.RoleGuard` — gates the compare RPC by the caller's role (10036). The permission-denied state (design FR5.1, AC8) is produced by the role check.
 
 ---
@@ -144,6 +144,9 @@ message CompareModelsRequest {
   // api_key_id is the selected org API key identity.
   string api_key_id = 2;
   string prompt = 3;
+  // api_key is the caller's own plaintext key, required for authentication
+  // and metering because keys are stored hashed.
+  string api_key = 4;
 }
 
 message CompareModelResult {
@@ -182,7 +185,7 @@ message CompareModelsResponse {
 
 ### 5.5 Metered Path
 
-`CompareModels` resolves a ready inference service for each model (a non-terminated service in `running` state), infers with the selected key through the data-plane gateway (the real metered path, AD3), and returns the metered cost. The calls appear in usage and request logs for the same organization and key (FR2.1). If a model has no ready service, the per-model result carries an error marker rather than failing the whole comparison (the Developer agent must decide the exact marker shape; the design's AC1/AC2 cover the happy path and the validation errors).
+`CompareModels` verifies the caller's plaintext key once (and that it matches `api_key_id` when supplied), then runs each model through `PlaygroundModel` — the same path as a single trial (external provider proxy or self-hosted inference gateway) — so each call is authenticated and metered. The calls appear in usage and request logs for the same organization and key (FR2.1). The per-model cost is priced from the billing price entries; the final settled charge may differ by card type or tier. If a model has no ready service or the key is not allowed for it, the per-model result carries an error marker rather than failing the whole comparison.
 
 ---
 
@@ -279,6 +282,7 @@ sequenceDiagram
 | --- | --- | --- | --- |
 | Unknown `model_id` | 10101 | `CodeModelNotFound` | `CompareModels` (FR1.3) |
 | Unknown `api_key_id` | 10007 | `CodeAPIKeyNotFound` | `CompareModels` (FR1.3) |
+| Missing plaintext key | 10314 | `CodePlaygroundKeyMissing` | `CompareModels` (FR1.3) |
 | Inference blocked by funds/quota | 10502 | `CodeInsufficientFunds` | `CompareModels` (FR1.3) |
 | Fewer than 2 or more than 5 models | 10404 | `CodeMeteringRangeInvalid` | Reused for the model-count validation (FR1.3) |
 | Wrong-realm session | 10038 | `CodeRealmMismatch` | gateway realm guard |
@@ -299,7 +303,7 @@ No new configuration is required for this feature. The compare RPC reuses the ex
 
 - **End-user surface only** (AD1): model selection is a tenant task; the operator manages the catalog and deployment on the admin surface. The `RealmGuard` and `RoleGuard` enforce the surface and role.
 - **Masked sources** (AD6): the model selector draws from the masked user-realm catalog and the key selector from the tenant's own active API keys; no operator internals leak.
-- **Real metered path** (AD3): each comparison call goes through the real inference path with the selected key, so the cost column is real and the calls are auditable.
+- **Real metered path** (AD3): each comparison call goes through the real inference path with the caller's verified key, so the cost column is priced and the calls are auditable.
 - **Tenant-scoped** (AD3): the caller's organization is authoritative; a tenant cannot compare models or keys outside its own org.
 
 ---
@@ -333,7 +337,7 @@ No new configuration is required for this feature. The compare RPC reuses the ex
 
 | File | Function | Responsibility |
 | --- | --- | --- |
-| `service.go` | `CompareModels(ctx, req)` | Validate `model_ids` length (10404), each `model_id` (10101), `api_key_id` (10007), key not blocked (10502); resolve a ready service for each model; infer with the selected key through the data-plane gateway; return per-model completion/latency/tokens/cost |
+| `service.go` | `CompareModels(ctx, req)` | Validate `model_ids` length (10404) and each `model_id` (10101); verify the plaintext `api_key`, match `api_key_id` when given, and enforce the funds gate (10502); run each model through `PlaygroundModel`; return per-model completion/latency/tokens/cost |
 | `playground.go` | `resolveReadyService(ctx, modelID)` | Find a non-terminated `running` inference service for the model (reused from the existing playground) |
 | | `inferWithKey(ctx, service, keyID, prompt)` | Forward the prompt to the data-plane gateway with the selected key id (the real metered path, AD3); return completion/latency/tokens/cost |
 

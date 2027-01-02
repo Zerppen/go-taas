@@ -715,6 +715,9 @@ func main() {
 			// has no gateway plugin in front of it: the control plane verifies
 			// the API key itself, so an invalid key never returns a completion.
 			inferSvc.SetPlaygroundKeyVerifier(authSvc)
+			// Cost shown per comparison pane comes from the same price
+			// entries the billing pipeline settles against.
+			inferSvc.SetCompareCostEstimator(billingSvc)
 
 			// Feature #49: the routing service resolves the session's
 			// active org and caller, gates the admin routing RPCs by the

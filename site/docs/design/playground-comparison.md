@@ -51,7 +51,7 @@ Pitfalls to avoid:
 | --- | --- | --- |
 | D1 | **The playground comparison lives on the end-user surface only**: `/playground/compare` + `/api/v1/playground/compare`. There is **no admin surface** — model selection is a tenant task (which model should my Agent use), not an operator task | The tenant picks models for its Agents; the operator manages the catalog and deployment (admin surface). Consistent with the end-user playground (feature #12, D14) being model-based |
 | D2 | **A new `CompareModels` RPC** runs the same prompt against multiple models and returns per-model completion, latency, token usage, and cost in a single call | The comparison needs several models' results at once; a dedicated RPC keeps the multi-model concern out of the single-model `PlaygroundInfer` surface and gives it one home |
-| D3 | **Each comparison call goes through the real metered path** — `CompareModels` resolves a ready service for each model, infers with the selected key, and returns the metered cost; the calls are visible in usage and request logs | The comparison must exercise the real inference path so the cost column is real and the calls are auditable (feature #12 D5/D14 pattern) |
+| D3 | **Each comparison call goes through the real metered path** — `CompareModels` verifies the caller's own plaintext key, runs each model through the same path as the single-model playground (external provider proxy or self-hosted inference gateway), and returns a cost priced from the billing price entries; the calls are visible in usage and request logs | The comparison must exercise the real inference path so the cost column is meaningful and the calls are auditable (feature #12 D5/D14 pattern) |
 | D4 | **The cost column is the actual metered cost** of each prompt, not a static per-M-token price | The tenant needs the real economics of the prompt (pattern 2); a static price would be misleading (pitfall) |
 | D5 | **The page is a side-by-side pane layout plus a comparison table** — each selected model gets a completion pane with latency/tokens/cost, and a summary table aggregates the metrics for quick scanning | Side-by-side panes are the core interaction (pattern 1); the table complements them for scanning (pattern 3) |
 | D6 | **The model selector draws from the masked user-realm catalog** (`GET /api/v1/models`) and the key selector from the tenant's active API keys (`GET /api/v1/auth/api-keys?active_only=true`), exactly as the existing playground does | The tenant picks models and keys from the same masked sources as the existing playground (feature #17 D15); no operator internals leak |
@@ -93,17 +93,17 @@ Pitfalls to avoid:
 
 ### FR1 — Compare models
 
-- **FR1.1** `CompareModels` (`POST /api/v1/playground/compare`) runs the same prompt against multiple models and returns per-model results. The request carries `model_ids[]` (2–5 models), `api_key_id`, and `prompt`.
+- **FR1.1** `CompareModels` (`POST /api/v1/playground/compare`) runs the same prompt against multiple models and returns per-model results. The request carries `model_ids[]` (2–5 models), the caller's plaintext `api_key`, an optional `api_key_id` identifying the selected key, and `prompt`. Keys are stored hashed, so the plaintext is required for authentication and metering.
 - **FR1.2** The response carries `results[]`, one per model, each with `model_id`, `model_name`, `completion`, `latency_ms`, `input_tokens`, `output_tokens`, and `cost` (the metered cost of the prompt).
-- **FR1.3** An unknown `model_id` or `api_key_id` returns the existing not-found codes; a blocked key (funds/quota) returns 10502 `CodeInsufficientFunds`; fewer than 2 or more than 5 models returns a validation error.
+- **FR1.3** An unknown `model_id` returns 10101; a missing plaintext key returns 10314; an unknown, invalid, or mismatched `api_key_id`/`api_key` returns the existing key error codes; a blocked key (funds/quota) returns 10502 `CodeInsufficientFunds`; fewer than 2 or more than 5 models returns a validation error.
 
 ### FR2 — Metered and logged
 
-- **FR2.1** Each comparison call goes through the real metered path (D3): `CompareModels` resolves a ready service for each model, infers with the selected key, and returns the metered cost; the calls appear in usage and request logs.
+- **FR2.1** Each comparison call goes through the real metered path (D3): `CompareModels` verifies the caller's plaintext key, infers with it, and returns the cost priced from the billing price entries; the calls appear in usage and request logs.
 
 ### FR3 — Side-by-side panes and comparison table
 
-- **FR3.1** The page offers a **model selector** (multi-select, 2–5 models, from `GET /api/v1/models`), a **key selector** (from `GET /api/v1/auth/api-keys?active_only=true`), and a **prompt editor** (textarea).
+- **FR3.1** The page offers a **model selector** (multi-select, 2–5 models, from `GET /api/v1/models`), a **key selector** (from `GET /api/v1/auth/api-keys?active_only=true`), a **plaintext key input** (the key cannot be read back after creation), and a **prompt editor** (textarea).
 - **FR3.2** A **Compare** button runs the comparison; each selected model renders a completion pane with latency, input/output tokens, and cost, and a **comparison table** aggregates the metrics for scanning.
 
 ---
@@ -209,8 +209,8 @@ The compare RPC belongs to the **`infer` module** (D2), served as HTTP via the C
 
 **Contract notes for the Architect agent**:
 
-1. `CompareModels` takes `model_ids[]` (2–5), `api_key_id`, and `prompt`; it returns `results[]`, one per model, each with `model_id`, `model_name`, `completion`, `latency_ms`, `input_tokens`, `output_tokens`, and `cost` (FR1.1, FR1.2).
-2. Each comparison call goes through the real metered path (D3): `CompareModels` resolves a ready service for each model, infers with the selected key, and returns the metered cost; the calls appear in usage and request logs (FR2.1).
+1. `CompareModels` takes `model_ids[]` (2–5), plaintext `api_key`, optional `api_key_id`, and `prompt`; it returns `results[]`, one per model, each with `model_id`, `model_name`, `completion`, `latency_ms`, `input_tokens`, `output_tokens`, and `cost` (FR1.1, FR1.2).
+2. Each comparison call goes through the real metered path (D3): `CompareModels` verifies the caller's plaintext key, infers each model through the playground path, and returns a cost priced from the billing price entries; the calls appear in usage and request logs (FR2.1).
 3. The model selector draws from the masked user-realm catalog and the key selector from the tenant's active API keys, exactly as the existing playground does (D6).
 4. Wire conventions unchanged: HTTP 200 on success, business errors as `{"code": <int>, "message": "..."}`, int64 fields serialized as JSON strings.
 
@@ -220,6 +220,7 @@ Error codes (existing blocks, `pkg/errors/codes.go`):
 | --- | --- | --- | --- |
 | Unknown `model_id` | 10101 | `CodeModelNotFound` | `CompareModels` (FR1.3) |
 | Unknown `api_key_id` | 10007 | `CodeAPIKeyNotFound` | `CompareModels` (FR1.3) |
+| Missing plaintext key | 10314 | `CodePlaygroundKeyMissing` | `CompareModels` (FR1.3) |
 | Inference blocked by funds/quota | 10502 | `CodeInsufficientFunds` | `CompareModels` (FR1.3) |
 | Fewer than 2 or more than 5 models | 10404 | `CodeMeteringRangeInvalid` | Reused for the model-count validation (FR1.3) |
 

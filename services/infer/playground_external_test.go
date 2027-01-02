@@ -69,8 +69,7 @@ func TestPlaygroundModelExternal(t *testing.T) {
 	svc.SetPlaygroundKeyVerifier(verifier)
 
 	resp, err := svc.PlaygroundModel(orgContext("org-a"), &inferv1.PlaygroundModelRequest{
-		ModelId: id, ApiKeyId: "key-from-request-must-not-be-trusted",
-		ApiKey: "sk-caller", Prompt: "hello", Temperature: 0.5, MaxTokens: 32,
+		ModelId: id, ApiKey: "sk-caller", Prompt: "hello", Temperature: 0.5, MaxTokens: 32,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "hi there", resp.GetCompletion())
@@ -97,6 +96,31 @@ func TestPlaygroundModelExternal(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.Equal(t, apierrors.CodeProviderDisabled, apierrors.CodeOf(err))
+}
+
+// TestPlaygroundModelExternalRejectsKeyIDMismatch verifies that a caller
+// cannot select one key identity while presenting another key's plaintext:
+// the audit/metering trail must name the key that actually authorized the
+// call.
+func TestPlaygroundModelExternalRejectsKeyIDMismatch(t *testing.T) {
+	seedImageRegistry(t)
+	svc, _, db := newInferTestService(t)
+	id := uuid.NewString()
+	require.NoError(t, db.Create(&model.Model{
+		ID: id, Name: "ext-model", External: true, Published: true,
+		ProviderID: "prov-1", UpstreamModelID: "gpt-4o",
+	}).Error)
+
+	proxy := &fakeExternalProxy{resp: []byte(`{"choices":[{"message":{"content":"hi"}}]}`)}
+	svc.SetExternalModelProxy(proxy)
+	svc.SetPlaygroundKeyVerifier(&acceptingKeyVerifier{keyID: "key-verified"})
+
+	_, err := svc.PlaygroundModel(orgContext("org-a"), &inferv1.PlaygroundModelRequest{
+		ModelId: id, ApiKeyId: "key-selected", ApiKey: "sk-caller", Prompt: "hello",
+	})
+	require.Error(t, err)
+	assert.Equal(t, apierrors.CodeAPIKeyNotFound, apierrors.CodeOf(err))
+	assert.Zero(t, proxy.calls, "a mismatched key must not reach the provider")
 }
 
 // TestPlaygroundModelExternalRequiresCallerKey covers the AC19 gap: an

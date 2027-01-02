@@ -271,6 +271,37 @@ func TestPlaygroundKeyIsVerifiedBeforeForwarding(t *testing.T) {
 	assert.False(t, called, "a rejected key must never reach the engine")
 }
 
+// TestPlaygroundSelfHostedRejectsKeyIDMismatch keeps the selected key
+// identity consistent with the plaintext key that authorized the call.
+func TestPlaygroundSelfHostedRejectsKeyIDMismatch(t *testing.T) {
+	seedImageRegistry(t)
+	svc, _, db := newInferTestService(t)
+	modelID := seedModel(t, db, "qwen-3b", "v1")
+
+	repo, err := svc.repository()
+	require.NoError(t, err)
+	require.NoError(t, repo.Create(context.Background(), &InferenceService{
+		ID: NewServiceID(), OrganizationID: "org-a", Name: "svc",
+		ModelID: modelID, ModelVersion: "v1", State: StateRunning,
+		Endpoints: []string{"http://e"}, UpdatedAt: time.Now(),
+	}))
+
+	called := false
+	resolver, _ := playgroundGateway(t, func(w http.ResponseWriter, _ *http.Request) {
+		called = true
+		_, _ = w.Write(openAIChatResponse("should not happen"))
+	})
+	svc.SetGatewayResolver(resolver)
+	svc.SetPlaygroundKeyVerifier(&acceptingKeyVerifier{keyID: "key-verified"})
+
+	_, err = svc.PlaygroundModel(orgContext("org-a"), &inferv1.PlaygroundModelRequest{
+		ModelId: modelID, ApiKeyId: "key-selected", Prompt: "hello", MaxTokens: 16, ApiKey: "sk-caller",
+	})
+	require.Error(t, err)
+	assert.Equal(t, apierrors.CodeAPIKeyNotFound, apierrors.CodeOf(err))
+	assert.False(t, called, "a mismatched key must never reach the engine")
+}
+
 // rejectingKeyVerifier is a key verifier that always fails.
 type rejectingKeyVerifier struct{ err error }
 
