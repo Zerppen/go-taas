@@ -22,11 +22,11 @@ var catalogV1 = []*docsv1.ApiDocsCategory{
 		CategoryName: "Inference",
 		Endpoints: []*docsv1.ApiDocsEndpoint{
 			{
-				EndpointId:  "chat-completions",
-				Method:      "POST",
-				Path:        "/v1/chat/completions",
-				Summary:     "Create a chat completion",
-				Description: "Send a chat conversation to a model and receive a completion. This is the OpenAI-compatible inference endpoint Agents call.",
+				EndpointId:      "chat-completions",
+				Method:          "POST",
+				Path:            "/v1/chat/completions",
+				Summary:         "Create a chat completion",
+				Description:     "Send a chat conversation to a model and receive a completion. This is the OpenAI-compatible inference endpoint Agents call.",
 				Parameters: []*docsv1.ApiDocsParameter{
 					{Name: "model", In: "body", Required: true, Type: "string", Description: "The model id to call."},
 					{Name: "messages", In: "body", Required: true, Type: "array", Description: "The chat messages."},
@@ -42,11 +42,11 @@ var catalogV1 = []*docsv1.ApiDocsCategory{
 				Tryable: true,
 			},
 			{
-				EndpointId:  "embeddings",
-				Method:      "POST",
-				Path:        "/v1/embeddings",
-				Summary:     "Create an embedding",
-				Description: "Send text to a model and receive a vector embedding.",
+				EndpointId:      "embeddings",
+				Method:          "POST",
+				Path:            "/v1/embeddings",
+				Summary:         "Create an embedding",
+				Description:     "Send text to a model and receive a vector embedding.",
 				Parameters: []*docsv1.ApiDocsParameter{
 					{Name: "model", In: "body", Required: true, Type: "string", Description: "The model id to call."},
 					{Name: "input", In: "body", Required: true, Type: "string", Description: "The text to embed."},
@@ -106,11 +106,11 @@ var catalogV1 = []*docsv1.ApiDocsCategory{
 		CategoryName: "Usage",
 		Endpoints: []*docsv1.ApiDocsEndpoint{
 			{
-				EndpointId:  "get-usage",
-				Method:      "GET",
-				Path:        "/api/v1/usage",
-				Summary:     "Get usage",
-				Description: "Get your organization's token usage over a time range.",
+				EndpointId:      "get-usage",
+				Method:          "GET",
+				Path:            "/api/v1/usage",
+				Summary:         "Get usage",
+				Description:     "Get your organization's token usage over a time range.",
 				Parameters: []*docsv1.ApiDocsParameter{
 					{Name: "since", In: "query", Required: false, Type: "integer", Description: "Start of the range, unix seconds."},
 					{Name: "until", In: "query", Required: false, Type: "integer", Description: "End of the range, unix seconds."},

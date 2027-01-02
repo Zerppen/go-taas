@@ -166,7 +166,7 @@ export function AutoscalingDialog({
           />
           {fieldErrors.targetConcurrency && <div className="field-error">{fieldErrors.targetConcurrency}</div>}
         </div>
-        {service.topology === 'pd' && (
+        {service.prefillAutoscalingSupported && (
           <div className="form-field">
             <label htmlFor="asd-prefill-enabled">{t('services.fieldPrefillAutoscaling')}</label>
             <input id="asd-prefill-enabled" data-testid="asd-prefill-enabled" type="checkbox"

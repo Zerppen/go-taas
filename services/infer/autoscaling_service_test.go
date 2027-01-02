@@ -320,3 +320,25 @@ func TestAutoscalingPolicyPrefillEnabledRoundTrip(t *testing.T) {
 	require.NotNil(t, got)
 	assert.True(t, got.GetPrefillEnabled())
 }
+
+
+func TestPrefillAutoscalingSupportIsNativeSGLangPDOnly(t *testing.T) {
+	tests := []struct {
+		name     string
+		topology string
+		engine   string
+		want     bool
+	}{
+		{name: "native SGLang PD", topology: TopologyPD, engine: "sglang", want: true},
+		{name: "vLLM PD", topology: TopologyPD, engine: "vllm", want: false},
+		{name: "SGLang single", topology: TopologySingle, engine: "sglang", want: false},
+		{name: "SGLang multinode", topology: TopologyMultiNode, engine: "sglang", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := supportsPrefillAutoscaling(tt.topology, tt.engine); got != tt.want {
+				t.Fatalf("supportsPrefillAutoscaling(%q, %q) = %v, want %v", tt.topology, tt.engine, got, tt.want)
+			}
+		})
+	}
+}

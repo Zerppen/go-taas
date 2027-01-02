@@ -204,7 +204,6 @@ func TestRoleGuardNoop(t *testing.T) {
 	_, err = svc.ListDeploymentEvents(adminCtx(), &inferv1.ListDeploymentEventsRequest{ServiceId: svcRow.ID})
 	require.NoError(t, err)
 }
-
 // fakePlatformGuard answers the platform-administrator gate.
 type fakePlatformGuard struct {
 	platform bool

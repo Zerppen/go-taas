@@ -22,7 +22,7 @@ func (c *recordingClient) Publish(_ context.Context, subject string, body []byte
 }
 
 func (c *recordingClient) Subscribe(_ context.Context, _ string, _ mq.Handler) error { return nil }
-func (c *recordingClient) Close() error                                              { return nil }
+func (c *recordingClient) Close() error                                             { return nil }
 
 func TestRecoveryRunnerRun(t *testing.T) {
 	db := newTestDB(t)

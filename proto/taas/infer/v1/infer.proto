@@ -770,6 +770,8 @@ message InferenceServiceSummary {
   string pool_id = 27;
   string pool_name = 28;
   bool prefill_enabled = 29;
+  // prefill_autoscaling_supported is true only for native SGLang PD services.
+  bool prefill_autoscaling_supported = 30;
 }
 
 

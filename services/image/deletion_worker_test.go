@@ -17,9 +17,9 @@ import (
 
 // fakeDeleter records registry deletions and can fail on demand.
 type fakeDeleter struct {
-	refs  []string
+	refs []string
 	creds []*registry.Credentials
-	err   error
+	err  error
 }
 
 func (f *fakeDeleter) Delete(_ context.Context, ref string, creds *registry.Credentials) error {

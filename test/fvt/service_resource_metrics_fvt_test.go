@@ -167,7 +167,6 @@ func TestFVTServiceResourceMetrics(t *testing.T) {
 	require.True(t, ok, "data_through must be present: %v", cards)
 	assert.NotEmpty(t, dt)
 }
-
 // fakeMetricsPodLister is the Prometheus read path's pod source.
 type fakeMetricsPodLister struct{ pods []resourcemetrics.ServicePod }
 

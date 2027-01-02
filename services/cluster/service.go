@@ -10,8 +10,8 @@ import (
 	"google.golang.org/grpc/metadata"
 	"gorm.io/gorm"
 
-	clusterv1 "github.com/go-taas/go-taas/proto/taas/cluster/v1"
 	commonv1 "github.com/go-taas/go-taas/proto/taas/common/v1"
+	clusterv1 "github.com/go-taas/go-taas/proto/taas/cluster/v1"
 
 	"github.com/go-taas/go-taas/pkg/authctx"
 	apierrors "github.com/go-taas/go-taas/pkg/errors"

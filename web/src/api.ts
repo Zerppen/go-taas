@@ -552,6 +552,7 @@ export interface InferenceServiceSummary {
   // Feature #16 autoscaling summary fields.
   autoscalingEnabled?: boolean;
   prefillEnabled?: boolean;
+  prefillAutoscalingSupported?: boolean;
   currentReplicas?: number;
   minReplicas?: number;
   maxReplicas?: number;

@@ -39,9 +39,9 @@ const ServiceName = "billing"
 
 // Pagination and range bounds (architecture Sections 4.2/4.3).
 const (
-	listDefaultLimit = 20
-	listMaxLimit     = 100
-	maxRangeSeconds  = 366 * 24 * 3600 // 366 days
+	listDefaultLimit  = 20
+	listMaxLimit      = 100
+	maxRangeSeconds   = 366 * 24 * 3600 // 366 days
 )
 
 // Field length limits (architecture Section 4.3 validation matrix).

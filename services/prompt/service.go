@@ -16,8 +16,8 @@ import (
 	commonv1 "github.com/go-taas/go-taas/proto/taas/common/v1"
 	promptv1 "github.com/go-taas/go-taas/proto/taas/prompt/v1"
 
-	"github.com/go-taas/go-taas/pkg/authctx"
 	"github.com/go-taas/go-taas/pkg/config"
+	"github.com/go-taas/go-taas/pkg/authctx"
 	apierrors "github.com/go-taas/go-taas/pkg/errors"
 	"github.com/go-taas/go-taas/pkg/server"
 	"github.com/go-taas/go-taas/services/audit"
@@ -915,7 +915,7 @@ func (s *Service) AdminDeleteTemplate(ctx context.Context, req *promptv1.AdminDe
 }
 
 // folderIDPtr returns a *string for a folder id, or nil when empty so
-// GORM inserts NULL into the uuid column (PostgreSQL rejects ”).
+// GORM inserts NULL into the uuid column (PostgreSQL rejects '').
 func folderIDPtr(id string) *string {
 	if id == "" {
 		return nil

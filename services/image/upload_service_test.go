@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	apierrors "github.com/go-taas/go-taas/pkg/errors"
 	"github.com/go-taas/go-taas/pkg/registry"
+	apierrors "github.com/go-taas/go-taas/pkg/errors"
 )
 
 // fakeArchiveImporter records the archive push and returns a configurable

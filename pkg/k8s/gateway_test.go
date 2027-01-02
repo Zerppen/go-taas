@@ -17,7 +17,7 @@ func TestGatewayURLFromServices(t *testing.T) {
 	svcs := []corev1.Service{
 		{
 			ObjectMeta: metav1.ObjectMeta{Name: "unrelated"},
-			Spec:       corev1.ServiceSpec{ClusterIP: "10.0.0.1", Ports: []corev1.ServicePort{{Port: 80}}},
+			Spec: corev1.ServiceSpec{ClusterIP: "10.0.0.1", Ports: []corev1.ServicePort{{Port: 80}}},
 		},
 		{
 			ObjectMeta: metav1.ObjectMeta{Name: "envoy-kserve-system-kserve-eg-903790dc"},

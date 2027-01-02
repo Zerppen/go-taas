@@ -9,6 +9,19 @@ import (
 	"github.com/go-taas/go-taas/pkg/mq"
 )
 
+func TestConcurrencyAsInt32ClampsToRepresentableRange(t *testing.T) {
+	const maxInt32 = int32(1<<31 - 1)
+	if got := concurrencyAsInt32(-1); got != 0 {
+		t.Fatalf("negative concurrency = %d, want 0", got)
+	}
+	if got := concurrencyAsInt32(int(maxInt32)); got != maxInt32 {
+		t.Fatalf("max int32 concurrency = %d, want %d", got, maxInt32)
+	}
+	if got := concurrencyAsInt32(int(^uint(0) >> 1)); got != maxInt32 {
+		t.Fatalf("maximum int concurrency = %d, want clamped %d", got, maxInt32)
+	}
+}
+
 func TestAutoscalingDesiredReplicas(t *testing.T) {
 	policy := &autoscalingPolicy{Enabled: true, MinReplicas: 1, MaxReplicas: 8, TargetConcurrency: 10}
 	cases := []struct {

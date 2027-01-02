@@ -318,6 +318,19 @@ func (a *runtimeAutoscaler) applyConcurrency(ctx context.Context, msg mq.Message
 	return nil
 }
 
+// concurrencyAsInt32 keeps the protobuf int32 field bounded when the
+// internal concurrency counter (an int) exceeds its representable range.
+func concurrencyAsInt32(value int) int32 {
+	if value <= 0 {
+		return 0
+	}
+	const maxInt32 = int64(1<<31 - 1)
+	if int64(value) > maxInt32 {
+		return int32(maxInt32)
+	}
+	return int32(value)
+}
+
 func autoscalingRoleKey(serviceID, role string) string {
 	return serviceID + "/" + role
 }
@@ -528,7 +541,7 @@ func (a *runtimeAutoscaler) publishStatuses(ctx context.Context) {
 				continue
 			}
 			for role, roleState := range observedRoles {
-				roleState.CurrentConcurrency = int32(concurrency[evt.ServiceID][role])
+				roleState.CurrentConcurrency = concurrencyAsInt32(concurrency[evt.ServiceID][role])
 				observedRoles[role] = roleState
 			}
 			roleStatus = observedRoles
