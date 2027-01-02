@@ -79,6 +79,8 @@ func main() {
 	pgPass := flag.String("pg-pass", "taas", "PostgreSQL password")
 	pgDB := flag.String("pg-db", "taas", "PostgreSQL database")
 	noMember := flag.Bool("no-member", false, "skip adding the user to org_members (for permission-denied cases)")
+	project := flag.String("project", "", "project id to add the user to (project console cases)")
+	projectRole := flag.String("project-role", "admin", "project membership role: admin, member or viewer")
 	flag.Parse()
 
 	if *realm != "user" && *realm != "admin" {
@@ -116,6 +118,26 @@ func main() {
 				*org, *userID, role)
 			if err != nil {
 				log.Printf("warn: add org member: %v", err)
+			}
+			_ = db.Close()
+		} else {
+			log.Printf("warn: open postgres: %v", err)
+		}
+	}
+
+	// A project administrator can run the project console even when their
+	// organization role is member, so project membership is seeded
+	// independently of the org roster. Idempotent.
+	if *project != "" {
+		pgDSN := fmt.Sprintf("postgres://%s:%s@%s/%s?sslmode=disable", *pgUser, *pgPass, *pgAddr, *pgDB)
+		if db, err := sql.Open("pgx", pgDSN); err == nil {
+			_, err = db.ExecContext(ctx,
+				`INSERT INTO project_members (project_id, user_id, role, joined_at)
+				 VALUES ($1, $2, $3, now())
+				 ON CONFLICT (project_id, user_id) DO UPDATE SET role = EXCLUDED.role`,
+				*project, *userID, *projectRole)
+			if err != nil {
+				log.Printf("warn: add project member: %v", err)
 			}
 			_ = db.Close()
 		} else {

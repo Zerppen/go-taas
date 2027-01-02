@@ -54,7 +54,8 @@
     "test:vgpu-slicing-pool": "nightwatch --tag vgpu-slicing-pool",
     "test:fault-diagnosis-auto-recovery": "nightwatch --tag fault-diagnosis-auto-recovery",
     "test:ops-workspace": "nightwatch --tag ops-workspace",
-    "test:org-admin-console": "nightwatch --tag org-admin-console"
+    "test:org-admin-console": "nightwatch --tag org-admin-console",
+    "test:project-admin-console": "nightwatch --tag project-admin-console"
   },
   "license": "Apache-2.0",
   "devDependencies": {
