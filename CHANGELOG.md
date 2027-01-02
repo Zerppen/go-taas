@@ -1,3 +1,15 @@
+# [1.161.0](https://github.com/go-taas/go-taas/compare/v1.160.0...v1.161.0) (2027-01-02)
+
+
+### Bug Fixes
+
+* **console:** validate project quotas and project member changes ([1320662](https://github.com/go-taas/go-taas/commit/13206629441cce5e283e1271a0fe1a4dbb2f1f71))
+
+
+### Features
+
+* **console:** add the end-user workspace and navigation aids ([fb1c2f9](https://github.com/go-taas/go-taas/commit/fb1c2f94584e921ddb1ff1176494eae9468a2822))
+
 # [1.160.0](https://github.com/go-taas/go-taas/compare/v1.159.0...v1.160.0) (2027-01-02)
 
 
