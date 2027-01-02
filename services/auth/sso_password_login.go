@@ -49,6 +49,21 @@ func (s *Service) isAdminRole(roles []string) bool {
 	return false
 }
 
+// canEnterAdminRealm reports whether the account may hold an admin-realm
+// session. Organization and platform administrator roles qualify directly;
+// a project administrator qualifies through a project membership row so the
+// project console is reachable even when their organization role is member.
+func (s *Service) canEnterAdminRealm(ctx context.Context, userID string, roles []string) bool {
+	if s.isAdminRole(roles) {
+		return true
+	}
+	if userID == "" || s.membershipResolver == nil {
+		return false
+	}
+	ok, err := s.membershipResolver.HasProjectAdminRole(ctx, userID)
+	return err == nil && ok
+}
+
 // SSOPasswordLogin authenticates a username/password against a selected
 // provider (the OIDC password grant or the LDAP bind) and mints a
 // session whose realm is derived from the authenticated role
@@ -120,7 +135,7 @@ func (s *Service) SSOPasswordLogin(ctx context.Context, req *authv1.SSOPasswordL
 
 	// Derive the realm from the authenticated role (feature-22 AD2).
 	realm := RealmUser
-	if s.isAdminRole(roles) {
+	if s.canEnterAdminRealm(ctx, user.ID, roles) {
 		realm = RealmAdmin
 	}
 

@@ -172,7 +172,7 @@ func (s *Service) issueSession(ctx context.Context, user *User) (string, int64, 
 		return "", 0, "", err
 	}
 	realm := RealmUser
-	if s.isAdminRole(roles) {
+	if s.canEnterAdminRealm(ctx, user.ID, roles) {
 		realm = RealmAdmin
 	}
 	if s.sessionStore == nil {

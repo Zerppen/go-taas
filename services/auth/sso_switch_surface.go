@@ -47,7 +47,7 @@ func (s *Service) mintSwitchSession(ctx context.Context, targetRealm string, req
 	if err != nil {
 		return nil, err
 	}
-	if requireAdmin && !s.isAdminRole(sess.Roles) {
+	if requireAdmin && !s.canEnterAdminRealm(ctx, sess.UserID, sess.Roles) {
 		return nil, apierrors.New(apierrors.CodeForbidden)
 	}
 	if s.sessionStore == nil {

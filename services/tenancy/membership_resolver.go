@@ -90,6 +90,19 @@ func (r *MembershipResolver) RemoveUserMemberships(ctx context.Context, userID s
 	})
 }
 
+// HasProjectAdminRole reports whether the user administers at least one
+// project. A project administrator may run the project console even when
+// their organization membership is only member; login uses this to mint an
+// admin-realm session for the project console.
+func (r *MembershipResolver) HasProjectAdminRole(ctx context.Context, userID string) (bool, error) {
+	var count int64
+	err := r.repo.db.DB(ctx).
+		Model(&ProjectMember{}).
+		Where("user_id = ? AND role = ?", userID, RoleAdmin).
+		Count(&count).Error
+	return count > 0, err
+}
+
 // AccessibleOrgsAndRoles returns the user's (org, role) memberships.
 func (r *MembershipResolver) AccessibleOrgsAndRoles(ctx context.Context, userID string) ([]MemberOrg, error) {
 	rows, err := r.repo.ListMemberOrgs(ctx, userID)

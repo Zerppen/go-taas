@@ -134,6 +134,39 @@ func TestServiceLoginDerivesAdminRealm(t *testing.T) {
 	assert.Equal(t, "org-a", sess.ActiveOrg)
 }
 
+// A project administrator whose organization role is only member still
+// gets an admin-realm session: otherwise the project console could never be
+// entered through the shared login page.
+func TestServiceLoginDerivesAdminRealmForProjectAdmin(t *testing.T) {
+	svc, db := newSSOService(t)
+	ctx := context.Background()
+
+	created, err := svc.CreateUser(ctx, &authv1.CreateUserRequest{
+		Username: "projadmin", Password: "Password123", Email: "projadmin@example.com",
+	})
+	require.NoError(t, err)
+	svc.SetMembershipResolver(tenancy.NewMembershipResolver(db))
+	require.NoError(t, db.Create(&tenancy.Organization{ID: "org-a", DisplayName: "A", State: tenancy.StateActive}).Error)
+	require.NoError(t, db.Create(&tenancy.OrgMember{OrganizationID: "org-a", UserID: created.UserId, Role: "member"}).Error)
+	require.NoError(t, db.Create(&tenancy.Project{ID: "proj-a", OrganizationID: "org-a", DisplayName: "P", State: tenancy.StateActive}).Error)
+	require.NoError(t, db.Create(&tenancy.ProjectMember{ProjectID: "proj-a", UserID: created.UserId, Role: "admin", JoinedAt: time.Now().UTC()}).Error)
+
+	resp, err := svc.Login(ctx, &authv1.LoginRequest{Username: "projadmin", Password: "Password123"})
+	require.NoError(t, err)
+	assert.Equal(t, RealmAdmin, resp.Realm)
+
+	// A member of the same project who is not its administrator stays in
+	// the user realm.
+	other, err := svc.CreateUser(ctx, &authv1.CreateUserRequest{
+		Username: "projmember", Password: "Password123", Email: "projmember@example.com",
+	})
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&tenancy.ProjectMember{ProjectID: "proj-a", UserID: other.UserId, Role: "member", JoinedAt: time.Now().UTC()}).Error)
+	otherResp, err := svc.Login(ctx, &authv1.LoginRequest{Username: "projmember", Password: "Password123"})
+	require.NoError(t, err)
+	assert.Equal(t, RealmUser, otherResp.Realm)
+}
+
 // A platform admin is exempt from login email verification so the
 // bootstrap admin can sign in with its initial password.
 func TestServiceLoginPlatformAdminSkipsEmailCode(t *testing.T) {
