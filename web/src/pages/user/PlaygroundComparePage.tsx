@@ -36,6 +36,7 @@ export default function PlaygroundComparePage() {
   const [keys, setKeys] = useState<ApiKeySummary[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   const [keyId, setKeyId] = useState('');
+  const [apiKey, setApiKey] = useState('');
   const [prompt, setPrompt] = useState('');
   const [results, setResults] = useState<CompareModelResult[]>([]);
   const [loading, setLoading] = useState(false);
@@ -63,7 +64,12 @@ export default function PlaygroundComparePage() {
     );
   };
 
-  const canCompare = selected.length >= 2 && selected.length <= 5 && !!keyId && prompt.trim().length > 0;
+  const canCompare =
+    selected.length >= 2 &&
+    selected.length <= 5 &&
+    !!keyId &&
+    apiKey.trim().length > 0 &&
+    prompt.trim().length > 0;
 
   const compare = async () => {
     setLoading(true);
@@ -73,7 +79,7 @@ export default function PlaygroundComparePage() {
       const data = await api.post<CompareModelsResponse>(
         '/api/v1/playground/compare',
         orgId,
-        { modelIds: selected, apiKeyId: keyId, prompt },
+        { modelIds: selected, apiKeyId: keyId, apiKey: apiKey.trim(), prompt },
       );
       setResults(data.results || []);
     } catch (e) {
@@ -135,6 +141,18 @@ export default function PlaygroundComparePage() {
               </option>
             ))}
           </select>
+        </label>
+        <label>
+          {t('ucompare.apiKeyLabel')}
+          <input
+            type="password"
+            autoComplete="off"
+            data-testid="playground-compare-api-key"
+            value={apiKey}
+            placeholder={t('ucompare.apiKeyPlaceholder')}
+            onChange={(e) => setApiKey(e.target.value)}
+          />
+          <div className="hint">{t('ucompare.apiKeyHint')}</div>
         </label>
         <label>
           {t('ucompare.prompt')}

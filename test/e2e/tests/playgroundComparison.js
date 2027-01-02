@@ -41,10 +41,10 @@
 
 const api = require('../page-objects/api.js');
 
-// Create an active API key for the org and return its keyId via the
-// callback. The compare page's key selector draws from
-// GET /api/v1/auth/api-keys?active_only=true, so a key must exist for
-// Compare to be enabled.
+// Create an active API key for the org and return its keyId and one-time
+// plaintext via the callback. The compare page's key selector draws from
+// GET /api/v1/auth/api-keys?active_only=true, and the trial must present
+// the caller's own plaintext key for authentication and metering.
 function createApiKey(browser, org, name, cb) {
   api.request(browser, {
     method: 'POST',
@@ -53,7 +53,7 @@ function createApiKey(browser, org, name, cb) {
     body: {name}
   }, (res) => {
     const body = api.assertOk(browser, res, `create key ${name}`);
-    cb(body.keyId);
+    cb(body.keyId, body.apiKey);
   });
 }
 
@@ -98,7 +98,7 @@ module.exports = {
         body: {name: nameB, version: 'v1', weightPath: `models/${nameB}/v1/`}
       }, (res2) => {
         const modelB = api.assertOk(browser, res2, 'AC1: register model B').modelId;
-        createApiKey(browser, org, `e2e-pc-key-${browser.globals.runId}-${browser.globals.testSeq}`, (keyId) => {
+        createApiKey(browser, org, `e2e-pc-key-${browser.globals.runId}-${browser.globals.testSeq}`, (keyId, plainKey) => {
           // Compare the two models. The compose stack has no controller, so
           // neither model has a ready running service; each result carries
           // an error marker rather than failing the whole comparison.
@@ -106,7 +106,7 @@ module.exports = {
             method: 'POST',
             path: '/api/v1/playground/compare',
             org,
-            body: {modelIds: [modelA, modelB], apiKeyId: keyId, prompt: 'hello world'}
+            body: {modelIds: [modelA, modelB], apiKeyId: keyId, apiKey: plainKey, prompt: 'hello world'}
           }, (res3) => {
             const body = api.assertOk(browser, res3, 'AC1: compare');
             browser.assert.ok(Array.isArray(body.results), 'AC1: results array');
@@ -205,6 +205,7 @@ module.exports = {
     browser.waitForElementPresent('[data-testid="playground-compare-controls"]', 10000, 'AC4: control bar');
     browser.waitForElementPresent('[data-testid="playground-compare-model-select"]', 10000, 'AC4: model select');
     browser.waitForElementPresent('[data-testid="playground-compare-key-select"]', 10000, 'AC4: key select');
+    browser.waitForElementPresent('[data-testid="playground-compare-api-key"]', 10000, 'AC4: key value input');
     browser.waitForElementPresent('[data-testid="playground-compare-prompt"]', 10000, 'AC4: prompt editor');
     browser.waitForElementPresent('[data-testid="playground-compare-button"]', 10000, 'AC4: compare button');
   },
@@ -268,7 +269,7 @@ module.exports = {
         body: {name: nameB, version: 'v1', weightPath: `models/${nameB}/v1/`}
       }, (res2) => {
         const modelB = api.assertOk(browser, res2, 'AC6: register model B').modelId;
-        createApiKey(browser, org, `e2e-pc-run-key-${browser.globals.runId}-${browser.globals.testSeq}`, (keyId) => {
+        createApiKey(browser, org, `e2e-pc-run-key-${browser.globals.runId}-${browser.globals.testSeq}`, (keyId, plainKey) => {
           browser.execute(`localStorage.setItem('go-taas.user.org-id', '${org}')`);
           browser.url(browser.globals.baseUrl + '/playground/compare');
           browser.waitForElementPresent('[data-testid="playground-compare-title"]', 15000, 'AC6: page renders');
@@ -279,6 +280,7 @@ module.exports = {
           browser.click(`[data-testid="playground-compare-model-${modelA}"]`);
           browser.click(`[data-testid="playground-compare-model-${modelB}"]`);
           browser.click(`[data-testid="playground-compare-key-select"] option[value="${keyId}"]`);
+          browser.setValue('[data-testid="playground-compare-api-key"]', plainKey);
           browser.setValue('[data-testid="playground-compare-prompt"]', 'hello world');
           browser.click('[data-testid="playground-compare-button"]');
 

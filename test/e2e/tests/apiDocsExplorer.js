@@ -162,6 +162,19 @@ module.exports = {
     browser.execute(`localStorage.setItem('go-taas.user.org-id', '${org}')`);
     browser.url(browser.globals.baseUrl + '/docs');
     browser.waitForElementPresent('[data-testid="docs-endpoint-list"]', 15000, 'AC4: endpoint list');
+    // The inference example must join the base URL and the path once
+    // (not https://host/v1/v1/...), which was a shipped bug.
+    browser.waitForElementPresent('[data-testid="docs-request-example"]', 10000, 'AC4: request example');
+    browser.assert.not.containsText(
+      '[data-testid="docs-request-example"]',
+      '/v1/v1',
+      'AC4: the inference example does not repeat /v1'
+    );
+    browser.assert.containsText(
+      '[data-testid="docs-request-example"]',
+      'http://mock-infer:8000/v1/chat/completions',
+      'AC4: the inference example targets the data-plane gateway'
+    );
     // The first endpoint is selected by default; switch the language tab
     // and assert the request example updates.
     browser.waitForElementPresent('[data-testid="docs-lang-python"]', 10000, 'AC4: python tab');
@@ -170,6 +183,21 @@ module.exports = {
     browser.click('[data-testid="docs-lang-node"]');
     browser.waitForElementPresent('[data-testid="docs-lang-node"]', 5000, 'AC4: node tab active');
     browser.waitForElementPresent('[data-testid="docs-copy"]', 5000, 'AC4: copy button');
+
+    // Control-plane endpoints live on the console origin, not on the
+    // inference gateway.
+    browser.click('[data-testid="docs-endpoint-list-models"]');
+    browser.waitForElementPresent('[data-testid="docs-endpoint-list-models"]', 5000, 'AC4: models endpoint');
+    browser.assert.containsText(
+      '[data-testid="docs-request-example"]',
+      browser.globals.baseUrl + '/api/v1/models',
+      'AC4: the control-plane example targets the console origin'
+    );
+    browser.assert.not.containsText(
+      '[data-testid="docs-request-example"]',
+      'mock-infer',
+      'AC4: the control-plane example is not sent to the inference gateway'
+    );
   },
 
   'AC5: try-it on an inference endpoint renders the model/key selectors and the send button': function (browser) {
@@ -182,6 +210,13 @@ module.exports = {
     browser.waitForElementPresent('[data-testid="docs-try-it"]', 15000, 'AC5: try-it panel');
     browser.waitForElementPresent('[data-testid="docs-try-model"]', 10000, 'AC5: model selector');
     browser.waitForElementPresent('[data-testid="docs-try-key"]', 10000, 'AC5: key selector');
+    browser.waitForElementPresent('[data-testid="docs-try-api-key"]', 10000, 'AC5: key value input');
+    browser.assert.attributeContains(
+      '[data-testid="docs-try-api-key"]',
+      'type',
+      'password',
+      'AC5: the try-it key is a plaintext input, never a stored secret'
+    );
     browser.waitForElementPresent('[data-testid="docs-try-prompt"]', 10000, 'AC5: prompt editor');
     browser.waitForElementPresent('[data-testid="docs-try-send"]', 10000, 'AC5: send button');
   },

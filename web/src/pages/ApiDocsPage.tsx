@@ -20,18 +20,33 @@ import {
 
 type Lang = 'python' | 'node' | 'curl';
 
+// exampleUrl composes the URL a caller should use for an endpoint. The
+// inference API lives on the data-plane gateway (whose base URL already
+// ends in /v1); control-plane APIs live on the console origin. Prepending
+// the inference base URL to a /api prefix, or appending /v1 twice, would
+// produce an example that cannot work.
+function exampleUrl(endpoint: ApiDocsEndpoint, baseUrl: string): string {
+  if (endpoint.path.startsWith('/v1/')) {
+    const base = baseUrl.replace(/\/+$/, '');
+    const path = endpoint.path.replace(/^\/v1/, '');
+    return (base || 'YOUR_INFERENCE_BASE_URL') + path;
+  }
+  const consoleBase = typeof window !== 'undefined' ? window.location.origin : '';
+  return consoleBase + endpoint.path;
+}
+
 // buildExample renders a language-specific example for an endpoint.
 function buildExample(endpoint: ApiDocsEndpoint, lang: Lang, baseUrl: string): string {
   const method = endpoint.method;
-  const path = endpoint.path;
+  const url = exampleUrl(endpoint, baseUrl);
   const req = endpoint.requestExample || '{}';
   switch (lang) {
     case 'python':
-      return `import requests\n\nresp = requests.${method.toLowerCase()}(\n    "${baseUrl}${path}",\n    json=${req},\n    headers={"Authorization": "Bearer YOUR_API_KEY"},\n)\nprint(resp.json())`;
+      return `import requests\n\nresp = requests.${method.toLowerCase()}(\n    "${url}",\n    json=${req},\n    headers={"Authorization": "Bearer YOUR_API_KEY"},\n)\nprint(resp.json())`;
     case 'node':
-      return `const res = await fetch("${baseUrl}${path}", {\n  method: "${method}",\n  headers: { "Authorization": "Bearer YOUR_API_KEY" },\n  body: JSON.stringify(${req}),\n});\nconsole.log(await res.json());`;
+      return `const res = await fetch("${url}", {\n  method: "${method}",\n  headers: { "Authorization": "Bearer YOUR_API_KEY" },\n  body: JSON.stringify(${req}),\n});\nconsole.log(await res.json());`;
     default:
-      return `curl -X ${method} "${baseUrl}${path}" \\\n  -H "Authorization: Bearer YOUR_API_KEY" \\\n  -d '${req}'`;
+      return `curl -X ${method} "${url}" \\\n  -H "Authorization: Bearer YOUR_API_KEY" \\\n  -d '${req}'`;
   }
 }
 
@@ -74,6 +89,7 @@ export default function ApiDocsPage() {
   const [keys, setKeys] = useState<ApiKeySummary[]>([]);
   const [modelId, setModelId] = useState('');
   const [keyId, setKeyId] = useState('');
+  const [apiKey, setApiKey] = useState('');
   const [prompt, setPrompt] = useState('');
   const [tryResponse, setTryResponse] = useState('');
   const [tryError, setTryError] = useState('');
@@ -115,8 +131,7 @@ export default function ApiDocsPage() {
     return null;
   }, [categories, selectedId]);
 
-  // Load models and keys for try-it when an inference endpoint is
-  // selected.
+  // Load models and keys for try-it when an inference endpoint is selected.
   useEffect(() => {
     if (!selected || !selected.tryable || !selected.path.startsWith('/v1/')) return;
     api
@@ -148,7 +163,7 @@ export default function ApiDocsPage() {
         const data = await api.post<PlaygroundInferResponse>(
           `/api/v1/models/${modelId}:playground`,
           orgId,
-          { modelId, prompt },
+          { modelId, prompt, apiKeyId: keyId, apiKey: apiKey.trim() },
         );
         setTryResponse(
           `${data.completion || ''}\n\n[prompt_tokens=${data.promptTokens} completion_tokens=${data.completionTokens} latency_ms=${data.latencyMs}]`,
@@ -327,6 +342,18 @@ export default function ApiDocsPage() {
                         </select>
                       </label>
                       <label>
+                        {t('apidocs.apiKeyValue')}
+                        <input
+                          type="password"
+                          autoComplete="off"
+                          data-testid="docs-try-api-key"
+                          value={apiKey}
+                          placeholder={t('apidocs.apiKeyPlaceholder')}
+                          onChange={(e) => setApiKey(e.target.value)}
+                        />
+                        <div className="hint">{t('apidocs.apiKeyHint')}</div>
+                      </label>
+                      <label>
                         {t('apidocs.prompt')}
                         <textarea
                           data-testid="docs-try-prompt"
@@ -343,7 +370,10 @@ export default function ApiDocsPage() {
                     className="primary"
                     data-testid="docs-try-send"
                     onClick={() => void send()}
-                    disabled={sending || (selected.path.startsWith('/v1/') && (!modelId || !prompt))}
+                    disabled={
+                      sending ||
+                      (selected.path.startsWith('/v1/') && (!modelId || !prompt || !apiKey.trim()))
+                    }
                   >
                     {t('apidocs.send')}
                   </button>

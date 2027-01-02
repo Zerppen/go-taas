@@ -103,7 +103,7 @@ Pitfalls to avoid: exposing the raw generated spec (Swagger UI) — the swagger.
 ### FR3 — Endpoint detail pane
 
 - **FR3.1** The detail pane shows the selected endpoint's method badge, path, summary, description, parameters (with name, location, required, type, description), request example, response example, and error codes.
-- **FR3.2** Code examples use language tabs **Python / Node / curl** (`docs-lang-python`, `docs-lang-node`, `docs-lang-curl`), each with a copy button (`docs-copy`). The active example is templated with the inference base URL (from `GET /api/v1/inference-endpoint`) and the tenant's selected key or `YOUR_API_KEY` placeholder (D6).
+- **FR3.2** Code examples use language tabs **Python / Node / curl** (`docs-lang-python`, `docs-lang-node`, `docs-lang-curl`), each with a copy button (`docs-copy`). Inference examples (`/v1/*`) join the inference base URL (from `GET /api/v1/inference-endpoint`, which already ends in `/v1`) with the path after `/v1`, so the gateway URL is not doubled; control-plane examples (`/api/*`) target the console origin. Examples use `YOUR_API_KEY` because keys are stored hashed. Try-it on an inference endpoint requires the caller to paste its own plaintext key; control-plane try-it uses the session.
 
 ### FR4 — Try-it-in-console
 
