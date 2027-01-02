@@ -1,3 +1,15 @@
+# [1.160.0](https://github.com/go-taas/go-taas/compare/v1.159.0...v1.160.0) (2027-01-02)
+
+
+### Bug Fixes
+
+* **auth:** admit project administrators to the admin realm ([fd7e193](https://github.com/go-taas/go-taas/commit/fd7e193b3fc807ccf769451762877fc75c496fe7))
+
+
+### Features
+
+* **console:** add the project administrator workspace and budget ([f0da2ed](https://github.com/go-taas/go-taas/commit/f0da2ed2f4ae2b2c8b7fcae40475632520edb433))
+
 # [1.159.0](https://github.com/go-taas/go-taas/compare/v1.158.4...v1.159.0) (2027-01-01)
 
 
