@@ -2145,8 +2145,11 @@ export const zh: Record<string, string> = {
   'umodeldetail.virtualNote': '平台管理的模型组——平台为每个请求选择服务模型',
   'uplayground.keyLabel': '调用密钥',
   'uplayground.keyPlaceholder': 'sk-…',
-  'uplayground.keyHint': '密钥创建后无法再次读取，请粘贴您自己的密钥。它会随请求发送给推理网关，仅在本次请求中使用，不会被保存，也不会出现在日志里',
+  'uplayground.keyHint': '密钥创建后无法再次读取，请粘贴您自己的密钥。它仅用于本次请求的鉴权与计量，不会被保存，也不会出现在日志里',
   'uplayground.keyRequired': '请先填写调用密钥',
+  'uplayground.errorModelUnauthorized': '当前组织无权使用该模型',
+  'uplayground.errorNoReadyService': '该模型目前没有可用的推理服务，请改用其他模型或稍后重试',
+  'uplayground.errorRateLimited': '该密钥已触发限流，请稍后再试',
   'uplayground.autoSuffix': '（自动）',
   'uplayground.servedBy': '由 {model} 服务',
 
@@ -3688,8 +3691,8 @@ export const zh: Record<string, string> = {
   'quickstart.testFailed': '测试请求失败',
   'quickstart.testKeyLabel': '测试用密钥',
   'quickstart.testKeyPlaceholder': 'sk-…',
-  'quickstart.testKeyHintCreated': '将使用上方刚创建的密钥。它会随请求发送给推理网关，仅在本次测试中使用，不会被保存，也不会出现在日志里',
-  'quickstart.testKeyHintPaste': '密钥创建后无法再次读取，请粘贴您自己的密钥。它会随请求发送给推理网关，仅在本次测试中使用，不会被保存，也不会出现在日志里',
+  'quickstart.testKeyHintCreated': '将使用上方刚创建的密钥。它仅用于本次测试的鉴权与计量，不会被保存，也不会出现在日志里',
+  'quickstart.testKeyHintPaste': '密钥创建后无法再次读取，请粘贴您自己的密钥。它仅用于本次测试的鉴权与计量，不会被保存，也不会出现在日志里',
   'quickstart.testKeyRequired': '请先填写测试用密钥',
 
   // ---- User: Models ----

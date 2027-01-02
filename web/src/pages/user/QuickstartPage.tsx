@@ -10,6 +10,7 @@ import { useApi } from '../../surface';
 import { useOrg } from '../../org';
 import { useI18n } from '../../i18n';
 import { ErrorBanner } from '../../components';
+import { playgroundErrorMessage } from '../../error-copy';
 import {
   type ApiKeySummary,
   type AvailableModel,
@@ -202,13 +203,13 @@ export default function QuickstartPage() {
     [lang, baseUrl, selectedModel, snippetKey],
   );
 
-  // The test call authenticates with the caller's own key, so a key's
-  // plaintext is required: the created one when it is still on screen,
-  // otherwise whatever the user pasted. An external model is proxied with
-  // its provider's key instead, so it needs none.
+  // The test call authenticates and is metered under the caller's own key,
+  // so a key's plaintext is required for every model: the created one when
+  // it is still on screen, otherwise whatever the user pasted. An external
+  // model proxies upstream with its provider's key, but the caller's key is
+  // still what attributes the metering event and request log.
   const testKey = createdSecret || pastedKey.trim();
-  const needsKey = !selectedModel?.external;
-  const canTest = selectedModelId !== '' && baseUrl !== '' && (!needsKey || testKey !== '');
+  const canTest = selectedModelId !== '' && baseUrl !== '' && testKey !== '';
 
   const createKey = async () => {
     if (!keyName.trim()) {
@@ -247,7 +248,7 @@ export default function QuickstartPage() {
 
   const runTest = async () => {
     if (!canTest) {
-      setTestError(needsKey ? t('quickstart.testKeyRequired') : t('quickstart.baseUrlFailed'));
+      setTestError(testKey === '' ? t('quickstart.testKeyRequired') : t('quickstart.baseUrlFailed'));
       return;
     }
     setTesting(true);
@@ -261,7 +262,7 @@ export default function QuickstartPage() {
       );
       setTestResponse(data);
     } catch (e) {
-      setTestError(e instanceof Error ? e.message : t('quickstart.testFailed'));
+      setTestError(playgroundErrorMessage(e, t, 'quickstart.testFailed'));
     } finally {
       setTesting(false);
     }
@@ -498,7 +499,6 @@ export default function QuickstartPage() {
           {snippet}
         </div>
         <CopyControl text={snippet} testId="quickstart-copy" label={t('quickstart.copySnippet')} />
-        {needsKey && (
         <div className="form-row" style={{ marginTop: 20 }}>
           <label htmlFor="quickstart-test-key">{t('quickstart.testKeyLabel')}</label>
           <input
@@ -515,7 +515,6 @@ export default function QuickstartPage() {
             {createdSecret ? t('quickstart.testKeyHintCreated') : t('quickstart.testKeyHintPaste')}
           </div>
         </div>
-        )}
         <div style={{ marginTop: 12 }}>
           <button data-testid="quickstart-test" disabled={!canTest || testing} onClick={() => void runTest()}>
             {testing ? t('quickstart.testing') : t('quickstart.test')}

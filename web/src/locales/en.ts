@@ -2175,8 +2175,11 @@ export const en: Record<string, string> = {
     'A platform-managed model group — the platform selects the serving model for each request.',
   'uplayground.keyLabel': 'API key',
   'uplayground.keyPlaceholder': 'sk-…',
-  'uplayground.keyHint': 'A key cannot be read again after it is created, so paste your own. It is only used for this request: never stored, never logged.',
+  'uplayground.keyHint': 'A key cannot be read again after it is created, so paste your own. It authenticates and meters this request only: never stored, never logged.',
   'uplayground.keyRequired': 'Enter the API key to call with.',
+  'uplayground.errorModelUnauthorized': 'This organization is not authorized for this model.',
+  'uplayground.errorNoReadyService': 'This model has no ready inference service right now. Try another model or try again shortly.',
+  'uplayground.errorRateLimited': 'Rate limit exceeded for this key. Wait a moment.',
   'uplayground.autoSuffix': '(Auto)',
   'uplayground.servedBy': 'Served by {model}',
 
@@ -3723,8 +3726,8 @@ export const en: Record<string, string> = {
   'quickstart.testFailed': 'test request failed',
   'quickstart.testKeyLabel': 'Key for this test',
   'quickstart.testKeyPlaceholder': 'sk-…',
-  'quickstart.testKeyHintCreated': 'Uses the key just created above. It is only used for this test: never stored, never logged.',
-  'quickstart.testKeyHintPaste': 'A key cannot be read again after it is created, so paste your own. It is only used for this test: never stored, never logged.',
+  'quickstart.testKeyHintCreated': 'Uses the key just created above. It authenticates and meters this test only: never stored, never logged.',
+  'quickstart.testKeyHintPaste': 'A key cannot be read again after it is created, so paste your own. It authenticates and meters this test only: never stored, never logged.',
   'quickstart.testKeyRequired': 'Enter the key to test with.',
 
   // ---- User: Models ----

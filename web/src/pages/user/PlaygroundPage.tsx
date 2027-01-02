@@ -8,6 +8,7 @@ import { useApi } from '../../surface';
 import { useOrg } from '../../org';
 import { useI18n } from '../../i18n';
 import { type AvailableModel, type PlaygroundInferResponse } from '../../api';
+import { playgroundErrorMessage } from '../../error-copy';
 
 export default function PlaygroundPage() {
   const api = useApi();
@@ -60,16 +61,13 @@ export default function PlaygroundPage() {
       .catch((e) => setError(e instanceof Error ? e.message : t('uplayground.modelsFailed')));
   }, [api, orgId, t]);
 
-  // An external model is proxied with the provider's own key, and a
-  // virtual (routing-group) name may resolve to one, so only a self-hosted
-  // model needs the caller's key.
-  const selected = models.find((m) => m.modelId === modelId);
-  const needsKey = !selected?.external;
-
   const send = async () => {
     setError('');
-    setResponse(null);
-    if (needsKey && !apiKey.trim()) {
+    // Every trial call is authenticated and metered under the caller's own
+    // key. An external model still proxies upstream with the provider's key,
+    // but without the caller's key the metering event has no key identity
+    // and is rejected, leaving no usage or request log behind.
+    if (!apiKey.trim()) {
       setError(t('uplayground.keyRequired'));
       return;
     }
@@ -81,7 +79,9 @@ export default function PlaygroundPage() {
       );
       setResponse(data);
     } catch (e) {
-      setError(e instanceof Error ? e.message : t('uplayground.failed'));
+      // Keep any previous response on screen so the failed attempt can be
+      // compared with the last successful one (design §8.5 error state).
+      setError(playgroundErrorMessage(e, t, 'uplayground.failed'));
     }
   };
 
@@ -118,7 +118,6 @@ export default function PlaygroundPage() {
               onChange={(e) => setPrompt(e.target.value)}
             />
           </div>
-          {needsKey && (
           <div className="form-row">
             <label htmlFor="playground-api-key">{t('uplayground.keyLabel')}</label>
             <input
@@ -132,7 +131,6 @@ export default function PlaygroundPage() {
             />
             <div className="hint">{t('uplayground.keyHint')}</div>
           </div>
-          )}
           <button data-testid="playground-send" onClick={() => void send()}>
             {t('uplayground.send')}
           </button>
