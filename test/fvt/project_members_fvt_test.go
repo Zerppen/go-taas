@@ -69,12 +69,6 @@ func TestFVTProjectMemberCRUD(t *testing.T) {
 		map[string]any{"userId": "u-3", "role": "admin"})
 	require.Equal(t, http.StatusOK, code, "body: %v", body)
 
-	// Add a replacement administrator before removing the current one.
-	// A project must always retain at least one administrator.
-	code, body = env.call(t, http.MethodPost, "/api/v1/admin/tenancy/projects/proj-a/members",
-		map[string]any{"userId": "u-3", "role": "admin"})
-	require.Equal(t, http.StatusOK, code, "body: %v", body)
-
 	// Remove the former administrator; u-3 keeps the project manageable.
 
 	code, body = env.call(t, http.MethodDelete, "/api/v1/admin/tenancy/projects/proj-a/members/u-2", nil)
