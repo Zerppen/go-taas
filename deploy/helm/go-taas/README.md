@@ -560,6 +560,7 @@ Three mechanisms, highest precedence first:
 | `taasServer.args` | `[]` | extra container arguments |
 | `taasServer.config` / `secretConfig` | `{}` | `configs/*.yaml` overrides |
 | `taasServer.extraEnv` / `extraVolumes` / `extraVolumeMounts` | `[]` | escape hatches for a shared weights filesystem, a `secretKeyRef`, ... |
+| `taasServer.batchStore` | `{enabled: true, existingClaim: ""}` | writable `/data/batch` volume for batch inference; an `emptyDir` by default, or an existing PVC for durable/shared storage |
 | `taasServer.livenessProbe` / `readinessProbe` | enabled | HTTP probes on the monitor port |
 | `console.enabled` / `replicaCount` | `true` / `1` | deploy the standalone frontend (nginx) |
 | `console.service.type` / `port` | `ClusterIP` / `8080` | the console's Service |

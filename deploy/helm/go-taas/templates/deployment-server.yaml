@@ -159,7 +159,7 @@ spec:
             {{- toYaml .Values.taasServer.resources | nindent 12 }}
           securityContext:
             {{- toYaml .Values.taasServer.securityContext | nindent 12 }}
-          {{- if or (include "go-taas.hasConfigOverrides" .) .Values.taasServer.extraVolumeMounts }}
+          {{- if or (include "go-taas.hasConfigOverrides" .) .Values.taasServer.extraVolumeMounts (dig "batchStore" "enabled" false .Values.taasServer) }}
           volumeMounts:
             {{- if include "go-taas.hasConfigOverrides" . }}
             # subPath keeps the configs baked into the image readable next to it.
@@ -171,8 +171,12 @@ spec:
             {{- with .Values.taasServer.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+            {{- if (dig "batchStore" "enabled" false .Values.taasServer) }}
+            - name: batch-store
+              mountPath: /data/batch
+            {{- end }}
           {{- end }}
-      {{- if or (include "go-taas.hasConfigOverrides" .) .Values.taasServer.extraVolumes }}
+      {{- if or (include "go-taas.hasConfigOverrides" .) .Values.taasServer.extraVolumes (dig "batchStore" "enabled" false .Values.taasServer) }}
       volumes:
         {{- if include "go-taas.hasConfigOverrides" . }}
         - name: config-overrides
@@ -181,6 +185,16 @@ spec:
         {{- end }}
         {{- with .Values.taasServer.extraVolumes }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- if (dig "batchStore" "enabled" false .Values.taasServer) }}
+        - name: batch-store
+          {{- $batchClaim := dig "batchStore" "existingClaim" "" .Values.taasServer }}
+          {{- if $batchClaim }}
+          persistentVolumeClaim:
+            claimName: {{ $batchClaim }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
         {{- end }}
       {{- end }}
       {{- with .Values.taasServer.nodeSelector }}

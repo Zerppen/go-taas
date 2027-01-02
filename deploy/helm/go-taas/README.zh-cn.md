@@ -431,6 +431,7 @@ secrets:
 | `taasServer.args` | `[]` | 额外容器参数 |
 | `taasServer.config` / `secretConfig` | `{}` | `configs/*.yaml` 覆盖项 |
 | `taasServer.extraEnv` / `extraVolumes` / `extraVolumeMounts` | `[]` | 逃生舱：共享权重文件系统、`secretKeyRef` 等 |
+| `taasServer.batchStore` | `{enabled: true, existingClaim: ""}` | 批量推理的可写 `/data/batch` 卷；默认使用 `emptyDir`，也可以指定已有 PVC 以持久化或共享 |
 | `taasServer.livenessProbe` / `readinessProbe` | 启用 | 基于监控端口的 HTTP 探针 |
 | `console.enabled` / `replicaCount` | `true` / `1` | 是否部署独立前端（nginx）及副本数 |
 | `console.service.type` / `port` | `ClusterIP` / `8080` | 控制台 Service |

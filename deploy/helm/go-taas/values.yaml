@@ -732,6 +732,18 @@ taasServer:
   extraVolumes: []
   # -- Extra volume mounts for the server container.
   extraVolumeMounts: []
+  # Batch inference stores its JSONL input, result, and error files under
+  # /data/batch (configs/server.yaml batch.storeDir). The image runs as a
+  # nonroot uid/gid (65532), so the directory must be on a writable volume.
+  # Without one, creating a batch job fails with EACCES mkdir.
+  batchStore:
+    # -- Mount a writable volume at /data/batch.
+    enabled: true
+    # -- Existing PVC to mount at /data/batch. Empty mounts an emptyDir,
+    # which is lost when the pod is replaced; use a PVC when batch files
+    # must survive a restart, and a ReadWriteMany claim when the server has
+    # more than one replica that can pick up the same job.
+    existingClaim: ""
   # -- Grace period for the server to drain in-flight requests.
   terminationGracePeriodSeconds: 30
 

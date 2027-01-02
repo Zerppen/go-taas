@@ -656,10 +656,21 @@
         "extraVolumes": {
           "type": "array"
         },
-        "extraVolumeMounts": {
-          "type": "array"
+    "extraVolumeMounts": {
+      "type": "array"
+    },
+    "batchStore": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
         },
-        "terminationGracePeriodSeconds": {
+        "existingClaim": {
+          "type": "string"
+        }
+      }
+    },
+    "terminationGracePeriodSeconds": {
           "type": "integer",
           "minimum": 0
         }
