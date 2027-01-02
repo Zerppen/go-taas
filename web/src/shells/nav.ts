@@ -401,8 +401,9 @@ export function organizationNavCategories(): NavCategory[] {
   ];
 }
 
-/** Project console navigation: project members, join requests and the
- * project quota. */
+/** Project console navigation: task groups for the workspace landing
+ * page, access (members and join requests) and cost control (budget and
+ * optimization). Every entry is authorized for the project-admin role. */
 export function projectNavCategories(): NavCategory[] {
   return [
     {
@@ -411,9 +412,46 @@ export function projectNavCategories(): NavCategory[] {
       shortLabelKey: 'nav.cat.projectShort',
       icon: Folder,
       items: [
-        { path: '/admin/project-members', labelKey: 'nav.projectMembers', testid: 'nav-project-members', icon: Users },
-        { path: '/admin/join-requests', labelKey: 'nav.joinRequests', testid: 'nav-join-requests', icon: UserPlus },
-        { path: '/admin/optimization', labelKey: 'nav.optimization', testid: 'nav-optimization', icon: TrendDown },
+        {
+          path: '/admin/project-home',
+          labelKey: 'nav.projectHome',
+          testid: 'nav-project-home',
+          icon: House,
+          groupKey: 'nav.group.workbench',
+          keywords: ['nav.keyword.projectHome'],
+        },
+        {
+          path: '/admin/project-members',
+          labelKey: 'nav.projectMembers',
+          testid: 'nav-project-members',
+          icon: Users,
+          groupKey: 'nav.group.access',
+          keywords: ['nav.keyword.projectMembers'],
+        },
+        {
+          path: '/admin/join-requests',
+          labelKey: 'nav.joinRequests',
+          testid: 'nav-join-requests',
+          icon: UserPlus,
+          groupKey: 'nav.group.access',
+          keywords: ['nav.keyword.joinRequests'],
+        },
+        {
+          path: '/admin/project-quota',
+          labelKey: 'nav.projectBudget',
+          testid: 'nav-project-quota',
+          icon: Coins,
+          groupKey: 'nav.group.cost',
+          keywords: ['nav.keyword.projectBudget'],
+        },
+        {
+          path: '/admin/optimization',
+          labelKey: 'nav.optimization',
+          testid: 'nav-optimization',
+          icon: TrendDown,
+          groupKey: 'nav.group.cost',
+          keywords: ['nav.keyword.optimization'],
+        },
       ],
     },
   ];
@@ -436,7 +474,10 @@ export function scopeCapabilities(scopeType: string | undefined, role: string | 
       }
       return caps;
     case 'project':
-      return new Set(['project.members', 'project.workloads']);
+      // The console's project entries are all authorized for the project
+      // administrator: roster and join requests, the project budget and its
+      // optimization recommendations.
+      return new Set(['project.members', 'project.budget', 'project.optimization']);
     case 'platform':
     default:
       return new Set(['platform.all']);

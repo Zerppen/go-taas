@@ -99,11 +99,23 @@ export default function ScopeContextBar() {
           if (invitations.status === 'fulfilled') next.pendingInvitations = totalOf(invitations.value);
         }
       } else if (scope.scopeType === 'project' && scope.projectId) {
-        const members = await api.get<unknown>(
-          `/api/v1/admin/tenancy/projects/${scope.projectId}/members?page.limit=1`,
-          orgId,
-        ).catch(() => null);
-        if (!cancelled && members) next.members = totalOf(members);
+        const projectId = encodeURIComponent(scope.projectId);
+        const [members, joinRequests] = await Promise.allSettled([
+          api.get<unknown>(
+            `/api/v1/admin/tenancy/projects/${projectId}/members?page.limit=1`,
+            orgId,
+          ),
+          api.get<unknown>(
+            `/api/v1/admin/tenancy/join-requests?targetType=project&targetId=${projectId}&status=pending&page.limit=1&page.offset=0`,
+            orgId,
+          ),
+        ]);
+        if (!cancelled) {
+          if (members.status === 'fulfilled') next.members = totalOf(members.value);
+          if (joinRequests.status === 'fulfilled') {
+            next.pendingJoinRequests = totalOf(joinRequests.value);
+          }
+        }
       }
       if (!cancelled) setCounts(next);
     };

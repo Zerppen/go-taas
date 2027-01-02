@@ -94,7 +94,9 @@ import QuotasPage from './pages/QuotasPage';
 import QuotaHistoryPage from './pages/QuotaHistoryPage';
 import OrgSettingsPage from './pages/OrgSettingsPage';
 import OrgHomePage from './pages/OrgHomePage';
+import ProjectHomePage from './pages/ProjectHomePage';
 import ProjectMembersPage from './pages/ProjectMembersPage';
+import ProjectQuotaPage from './pages/ProjectQuotaPage';
 import UserQuotasAdminPage from './pages/UserQuotasAdminPage';
 import OptimizationPage from './pages/OptimizationPage';
 import VGPUPoolsPage from './pages/VGPUPoolsPage';
@@ -308,7 +310,9 @@ function AdminSurface() {
               <Route path="/admin/quotas" element={<QuotasPage />} />
               <Route path="/admin/quotas/:orgId/history" element={<QuotaHistoryPage />} />
               <Route path="/admin/org-settings" element={<OrgSettingsPage />} />
+              <Route path="/admin/project-home" element={<ProjectHomePage />} />
               <Route path="/admin/project-members" element={<ProjectMembersPage />} />
+              <Route path="/admin/project-quota" element={<ProjectQuotaPage />} />
               <Route path="/admin/user-quotas" element={<UserQuotasAdminPage />} />
               <Route path="/admin/optimization" element={<OptimizationPage />} />
               <Route path="/admin/vgpu-pools" element={<VGPUPoolsPage />} />

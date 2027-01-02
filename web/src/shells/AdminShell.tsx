@@ -127,6 +127,23 @@ export function AdminShell({ children }: { children: ReactNode }) {
         });
         return;
       }
+      if (scope.scopeType === 'project' && scope.projectId) {
+        // Pending project join requests are the project administrator's
+        // access queue; the same badge path covers the project scope.
+        try {
+          const page = await api.get<{ pageMeta?: { total: string } }>(
+            `/api/v1/admin/tenancy/join-requests?targetType=project&targetId=${encodeURIComponent(scope.projectId)}&status=pending&page.limit=1&page.offset=0`,
+            orgId,
+          );
+          if (cancelled) return;
+          setBadges({
+            '/admin/join-requests': Number.parseInt(page.pageMeta?.total || '0', 10) || 0,
+          });
+        } catch {
+          // Advisory count; a failed read leaves the badge empty.
+        }
+        return;
+      }
       if (scope.scopeType !== 'platform') return;
       try {
         const [detected, diagnosing, recovering, clusters, loadTests] = await Promise.all([

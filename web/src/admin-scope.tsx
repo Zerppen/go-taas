@@ -89,7 +89,9 @@ export function scopeHome(scope: AdminScope): string {
       // the roster; the members page remains one click away.
       return '/admin/org-home';
     case 'project':
-      return '/admin/project-members';
+      // The project workspace surfaces pending access requests, budget
+      // position and optimization opportunities before the roster.
+      return '/admin/project-home';
     default:
       return '/admin/ops';
   }
