@@ -32,7 +32,10 @@ import (
 
 // eventTypeReconcileRoute is the heartbeat event that re-applies a
 // service's route without changing its running state.
-const eventTypeReconcileRoute = "reconcile_route"
+const (
+	eventTypeReconcileRoute    = "reconcile_route"
+	eventTypeAutoscalingResync = "autoscaling_resync"
+)
 
 // changeEvent mirrors the desired-state change published by the infer
 // module (architecture Section 4.5.1).
@@ -535,6 +538,14 @@ func (r *k8sReconciler) ApplyInferServiceChange(ctx context.Context, msg mq.Mess
 	}
 
 	switch evt.EventType {
+	case eventTypeAutoscalingResync:
+		// This heartbeat only restores the in-memory autoscaler working set.
+		// It deliberately does not re-apply Kubernetes resources or wait for
+		// engine readiness.
+		if r.autoscaler != nil {
+			r.autoscaler.remember(evt)
+		}
+		return nil
 	case "delete":
 		return r.applyDelete(ctx, evt)
 	case "stop":
@@ -561,14 +572,14 @@ func (r *k8sReconciler) ApplyInferServiceChange(ctx context.Context, msg mq.Mess
 		// endpoints. applyUpsert reconciles the storm from the resolved
 		// spec, so the engine-args event reuses it.
 		return r.applyUpsert(ctx, evt)
-	case "reconcile_route":
+	case eventTypeReconcileRoute:
 		// Re-state the service: the object carries the model's route, so
-		// re-applying the is what restores the route of a service whose object
-		// was removed or edited out of band. The spec is unchanged when
-		// nothing was touched, so no pod is recreated.
-		//
-		// The event carries the whole desired state, exactly like every other
-		// event: the object is composed from it, not merged into it.
+		// re-applying it restores a route removed or edited out of band. Keep
+		// the autoscaler's live replica target: the database stores the
+		// create-time count, not the current autoscaling target.
+		if r.autoscaler != nil {
+			evt = r.autoscaler.preserveDesiredTargets(evt)
+		}
 		return r.applyUpsert(ctx, evt)
 	default:
 		return mq.Permanent(fmt.Errorf("controller: unknown event_type %q", evt.EventType))
@@ -1202,7 +1213,11 @@ func (r *k8sReconciler) applyUpsert(ctx context.Context, evt changeEvent) error 
 	}
 	if r.autoscaler != nil {
 		if err == nil {
-			r.autoscaler.remember(evt)
+			if evt.EventType == eventTypeReconcileRoute {
+				r.autoscaler.resync(evt)
+			} else {
+				r.autoscaler.remember(evt)
+			}
 		} else {
 			r.autoscaler.reject(evt)
 		}
@@ -1379,6 +1394,38 @@ func (r *k8sReconciler) applyUpsertWithRuntime(ctx context.Context, evt changeEv
 		return r.reportFailure(ctx, evt, err)
 	}
 
+	// A zero-replica autoscaling target is a valid terminal serving state.
+	// Do not wait for an engine that intentionally has no Pods: the readiness
+	// probe would otherwise hold the durable change message until its timeout.
+	if desiredEnginePodCount(evt) == 0 {
+		endpoints := []string{r.endpointForEvent(evt)}
+		status := &autoscalingStatus{
+			State: "scaled-to-zero", CurrentReplicas: 0, DesiredReplicas: 0,
+		}
+		if err := r.publishStatusWithAutoscaling(ctx, evt.ServiceID, "running", endpoints, nil, status); err != nil {
+			logger.S().Warnw("controller: publish scaled-to-zero status failed",
+				"service_id", evt.ServiceID, "err", err)
+		}
+		logger.S().Infow("controller: inference service scaled to zero",
+			"service_id", evt.ServiceID, "name", evt.Name)
+		return nil
+	}
+
+	// Scale-to-zero is a valid autoscaling target for vLLM. There is no engine
+	// Pod to probe while the service is idle; publish the terminal observation
+	// and let the next non-zero desired-state event follow the normal cold-start
+	// readiness path.
+	if !isSGLangNativePD(evt) && evt.Autoscaling != nil &&
+		evt.Autoscaling.Enabled && evt.Autoscaling.ScaleToZero && evt.Replicas == 0 {
+		endpoints := []string{r.endpointForEvent(evt)}
+		status := &autoscalingStatus{State: "scaled-to-zero", CurrentReplicas: 0, DesiredReplicas: 0}
+		if err := r.publishStatusWithAutoscaling(ctx, evt.ServiceID, "running", endpoints, nil, status); err != nil {
+			logger.S().Warnw("controller: publish scaled-to-zero status failed", "service_id", evt.ServiceID, "err", err)
+		}
+		logger.S().Infow("controller: inference service scaled to zero", "service_id", evt.ServiceID, "name", evt.Name)
+		return nil
+	}
+
 	// Follow the pods: "starting" once the scheduler placed them on a node,
 	// "running" only when the engine itself answers. A pod that is merely
 	// Running has not loaded its weights yet, so its readiness says nothing
@@ -1405,7 +1452,12 @@ func (r *k8sReconciler) applyUpsertWithRuntime(ctx context.Context, evt changeEv
 			desiredReplicas += int(role.Replicas * role.PodGroupSize)
 		}
 	}
-	serving := &autoscalingStatus{CurrentReplicas: r.readyReplicaCount(ctx, evt), DesiredReplicas: desiredReplicas}
+	currentReplicas := r.readyReplicaCount(ctx, evt)
+	serving := &autoscalingStatus{
+		State: autoscalingReplicaState(currentReplicas, desiredReplicas),
+		CurrentReplicas: currentReplicas,
+		DesiredReplicas: desiredReplicas,
+	}
 	if err := r.publishStatusWithAutoscaling(ctx, evt.ServiceID, "running", endpoints, nil, serving); err != nil {
 		logger.S().Warnw("controller: publish running status failed",
 			"service_id", evt.ServiceID, "err", err)

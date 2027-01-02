@@ -217,6 +217,29 @@ func (r *InferenceServiceRepository) ListRunning(ctx context.Context, limit int)
 	return rows, nil
 }
 
+// ListRunningPage returns a stable-id-ordered page of running services. The
+// autoscaling restart resync uses this to visit the complete fleet; ordering
+// by immutable ID avoids offset pagination shifting as status timestamps move.
+func (r *InferenceServiceRepository) ListRunningPage(ctx context.Context, offset, limit int) ([]*InferenceService, error) {
+	if offset < 0 {
+		offset = 0
+	}
+	if limit <= 0 {
+		limit = 200
+	}
+	var rows []*InferenceService
+	err := r.DB(ctx).
+		Where("state = ?", StateRunning).
+		Order("id ASC").
+		Offset(offset).
+		Limit(limit).
+		Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
 // ListNeedingConvergence returns the services that should have their cluster
 // object re-stated: the running ones, plus the ones that are not running yet
 // and have not been re-stated since before retryBefore (a settled failure or a

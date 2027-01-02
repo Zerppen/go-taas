@@ -169,6 +169,53 @@ func TestApplyUpsertRejectsEventWithoutEngineImage(t *testing.T) {
 // count: the platform pins the requested count, so "current" has to come from
 // the pods that are actually ready, otherwise a serving service reports 0 and
 // the console shows a service that is neither scaling nor serving.
+func TestApplyUpsertScaleToZeroSkipsEngineReadiness(t *testing.T) {
+	r := testReconciler()
+	client := mq.NewFake()
+	r.statusPublisher = client
+	probed := false
+	r.engineProber = func(context.Context, string, int) bool {
+		probed = true
+		return false
+	}
+	var reports []statusReport
+	require.NoError(t, client.Subscribe(context.Background(), mq.DefaultSubjects().InferServiceStatus, func(msg mq.Message) error {
+		var report statusReport
+		if err := json.Unmarshal(msg.Body, &report); err != nil {
+			return err
+		}
+		reports = append(reports, report)
+		return nil
+	}))
+	evt := testChangeEvent("upsert", "scale-zero")
+	evt.Replicas = 0
+	evt.Autoscaling = &autoscalingPolicy{Enabled: true, ScaleToZero: true}
+	require.NoError(t, r.applyUpsert(context.Background(), evt))
+	require.False(t, probed, "scale-to-zero must not wait for an engine that has no Pods")
+	require.NotEmpty(t, reports)
+	require.NotNil(t, reports[len(reports)-1].Autoscaling)
+	assert.Equal(t, "scaled-to-zero", reports[len(reports)-1].Autoscaling.State)
+	assert.Equal(t, 0, reports[len(reports)-1].Autoscaling.CurrentReplicas)
+	assert.Equal(t, 0, reports[len(reports)-1].Autoscaling.DesiredReplicas)
+}
+
+func TestAutoscalingResyncEventRestoresWorkingSetWithoutKubernetesReconcile(t *testing.T) {
+	r := testReconciler()
+	r.autoscaler = newRuntimeAutoscaler(r)
+	evt := testChangeEvent(eventTypeAutoscalingResync, "autoscaling-resync")
+	evt.ServiceID = "service-resync"
+	evt.Autoscaling = &autoscalingPolicy{Enabled: true, MinReplicas: 1, MaxReplicas: 4, TargetConcurrency: 8}
+	body, err := json.Marshal(evt)
+	require.NoError(t, err)
+	require.NoError(t, r.ApplyInferServiceChange(context.Background(), mq.Message{Body: body}))
+	got, ok := r.autoscaler.events[evt.ServiceID]
+	require.True(t, ok, "autoscaling resync event must restore the working set")
+	assert.True(t, got.Autoscaling.Enabled)
+	deployments, err := r.clientset.AppsV1().Deployments(r.namespace).List(context.Background(), metav1.ListOptions{})
+	require.NoError(t, err)
+	assert.Empty(t, deployments.Items, "resync must not recreate or scale Kubernetes workloads")
+}
+
 func TestRunningStatusReportsTheServedReplicaCount(t *testing.T) {
 	evt := testChangeEvent("upsert", "demo")
 	ready := func(name string, ready bool) *corev1.Pod {

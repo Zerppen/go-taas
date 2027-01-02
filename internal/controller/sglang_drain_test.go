@@ -100,6 +100,40 @@ func TestRouterMetricsContainWorkerIP(t *testing.T) {
 	}
 }
 
+func TestSGLangDrainSkipsMetricsWhenEngineMetricsAreDisabled(t *testing.T) {
+	evt := changeEvent{Name: "demo", ServiceID: "service-1"}
+	serviceName := sglangLeaderServiceName(evt, serveRoleDecode, 0)
+	discovery := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: serviceName, Namespace: "taas-infer",
+		Labels: map[string]string{labelServiceID: evt.ServiceID}},
+		Spec: corev1.ServiceSpec{Selector: map[string]string{labelServiceID: evt.ServiceID}}}
+	r := &k8sReconciler{clientset: fake.NewSimpleClientset(discovery), namespace: "taas-infer",
+		sglangMetrics: newSGLangPrometheusMetrics("http://prometheus:9090", "taas-infer", time.Second)}
+	if err := r.drainSGLangDiscoveryService(context.Background(), evt,
+		serveRole{Name: serveRoleDecode, Replicas: 1, PodGroupSize: 1}, serviceName); err != nil {
+		t.Fatalf("drainSGLangDiscoveryService() error = %v", err)
+	}
+	if _, err := r.clientset.CoreV1().Services("taas-infer").Get(context.Background(), serviceName, metav1.GetOptions{}); err == nil {
+		t.Fatal("discovery Service should be deleted without waiting for unavailable engine metrics")
+	}
+}
+
+func TestSGLangDrainMissingLeaderFallsBackAfterDiscoveryRemoval(t *testing.T) {
+	evt := changeEvent{Name: "demo", ServiceID: "service-1", Autoscaling: &autoscalingPolicy{Enabled: true}}
+	serviceName := sglangLeaderServiceName(evt, serveRoleDecode, 0)
+	discovery := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: serviceName, Namespace: "taas-infer",
+		Labels: map[string]string{labelServiceID: evt.ServiceID}},
+		Spec: corev1.ServiceSpec{Selector: map[string]string{labelServiceID: evt.ServiceID}}}
+	r := &k8sReconciler{clientset: fake.NewSimpleClientset(discovery), namespace: "taas-infer",
+		sglangMetrics: newSGLangPrometheusMetrics("http://prometheus:9090", "taas-infer", time.Second)}
+	if err := r.drainSGLangDiscoveryService(context.Background(), evt,
+		serveRole{Name: serveRoleDecode, Replicas: 1, PodGroupSize: 1}, serviceName); err != nil {
+		t.Fatalf("drainSGLangDiscoveryService() error = %v", err)
+	}
+	if _, err := r.clientset.CoreV1().Services("taas-infer").Get(context.Background(), serviceName, metav1.GetOptions{}); err == nil {
+		t.Fatal("missing leader must not wedge scale-down; discovery Service should be removed")
+	}
+}
+
 func TestSGLangDrainGroupIndex(t *testing.T) {
 	evt := changeEvent{Name: "demo"}
 	for _, tc := range []struct {

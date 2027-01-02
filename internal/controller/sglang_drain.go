@@ -14,6 +14,8 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+
+	"github.com/go-taas/go-taas/pkg/logger"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -53,6 +55,45 @@ func sglangDrainGroupIndex(evt changeEvent, role, serviceName string) (int32, er
 // When Prometheus is not configured, preserve the historical immediate-delete
 // behavior for existing installations. When it is configured but unavailable,
 // fail closed and leave the Service drain record and StatefulSet intact.
+func sglangEngineMetricsEnabled(evt changeEvent, role serveRole) bool {
+	engineArgs, extraArgs := evt.argsForRole(role.Name)
+	if value, configured := engineArgs["enable-metrics"]; configured {
+		value = strings.TrimSpace(strings.ToLower(value))
+		return value != "" && value != "flag:false" && value != "false" && value != "0"
+	}
+	for i, arg := range extraArgs {
+		arg = strings.TrimSpace(arg)
+		if arg == "--enable-metrics" {
+			if i+1 < len(extraArgs) {
+				next := strings.ToLower(strings.TrimSpace(extraArgs[i+1]))
+				if next == "false" || next == "0" {
+					return false
+				}
+			}
+			return true
+		}
+		if arg == "--enable-metrics=true" {
+			return true
+		}
+		if arg == "--enable-metrics=false" {
+			return false
+		}
+	}
+	return evt.Autoscaling != nil && evt.Autoscaling.Enabled
+}
+
+func (r *k8sReconciler) deleteSGLangDiscoveryService(ctx context.Context, serviceName string) error {
+	if err := r.clientset.CoreV1().Services(r.namespace).Delete(ctx, serviceName, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("delete discovery Service: %w", err)
+	}
+	return nil
+}
+
+// drainSGLangDiscoveryService removes one logical Engine Group from discovery
+// before reducing StatefulSet replicas. Metrics are consulted only when this
+// engine role actually exports them; discovery removal always has a bounded
+// fallback so a missing leader, Router metric, or ServiceMonitor cannot wedge
+// a scale-down indefinitely.
 func (r *k8sReconciler) drainSGLangDiscoveryService(
 	ctx context.Context,
 	evt changeEvent,
@@ -71,35 +112,21 @@ func (r *k8sReconciler) drainSGLangDiscoveryService(
 		return fmt.Errorf("discovery Service is not owned by service %s", evt.ServiceID)
 	}
 
-	// Existing installations without a metrics source retain their previous
-	// behavior; do not block scale-down on a feature they have not configured.
-	if r.sglangMetrics == nil {
-		if err := services.Delete(ctx, serviceName, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
-			return fmt.Errorf("delete discovery Service: %w", err)
-		}
-		return nil
+	// A general Prometheus URL does not imply this engine exposes SGLang queue
+	// metrics. Autoscaling-disabled roles do not receive --enable-metrics.
+	if r.sglangMetrics == nil || !sglangEngineMetricsEnabled(evt, role) {
+		return r.deleteSGLangDiscoveryService(ctx, serviceName)
 	}
 
 	group, err := sglangDrainGroupIndex(evt, role.Name, serviceName)
 	if err != nil {
 		return err
 	}
-	leaderName := sglangStatefulSetName(evt, role.Name) + "-" + strconv.Itoa(int(group*role.PodGroupSize))
-	leader, err := r.clientset.CoreV1().Pods(r.namespace).Get(ctx, leaderName, metav1.GetOptions{})
-	if err != nil {
-		return fmt.Errorf("get Engine Group %d leader Pod %s: %w", group, leaderName, err)
-	}
-	if leader.Status.PodIP == "" || !podReady(leader) {
-		return fmt.Errorf("engine group %d leader Pod %s is not ready for drain", group, leaderName)
-	}
-
 	if raw := svc.Annotations[sglangDrainStartedAnnotation]; raw == "" {
 		if svc.Annotations == nil {
 			svc.Annotations = make(map[string]string)
 		}
 		svc.Annotations[sglangDrainStartedAnnotation] = time.Now().UTC().Format(time.RFC3339Nano)
-		// No engine Pod carries this label, so the Service immediately loses
-		// its EndpointSlices without deleting the engine Pod itself.
 		svc.Spec.Selector = map[string]string{sglangDrainSelectorLabel: sglangDrainSelectorValue}
 		if _, err := services.Update(ctx, svc, metav1.UpdateOptions{}); err != nil {
 			return fmt.Errorf("mark discovery Service as draining: %w", err)
@@ -108,11 +135,21 @@ func (r *k8sReconciler) drainSGLangDiscoveryService(
 		return fmt.Errorf("invalid drain timestamp on Service %s: %w", serviceName, err)
 	}
 
-	// Do not rely on an arbitrary sleep for Router informer convergence.
-	// Every Router replica must stop publishing this worker in its live
-	// registry before engine-side in-flight/queued metrics can be trusted.
+	leaderName := sglangStatefulSetName(evt, role.Name) + "-" + strconv.Itoa(int(group*role.PodGroupSize))
+	leader, leaderErr := r.clientset.CoreV1().Pods(r.namespace).Get(ctx, leaderName, metav1.GetOptions{})
+	if leaderErr != nil || leader.Status.PodIP == "" || !podReady(leader) {
+		logger.S().Warnw("controller: SGLang drain cannot sample an unavailable Engine Group leader; proceeding with scale-down",
+			"service_id", evt.ServiceID, "role", role.Name, "group", group, "pod", leaderName, "err", leaderErr)
+		return r.deleteSGLangDiscoveryService(ctx, serviceName)
+	}
+
 	if err := r.awaitSGLangRouterWorkerRemoval(ctx, evt, leader.Status.PodIP); err != nil {
-		return fmt.Errorf("wait for Router discovery removal of Engine Group %d: %w", group, err)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		logger.S().Warnw("controller: SGLang Router discovery confirmation unavailable; proceeding after bounded wait",
+			"service_id", evt.ServiceID, "role", role.Name, "group", group, "err", err)
+		return r.deleteSGLangDiscoveryService(ctx, serviceName)
 	}
 
 	drainCtx, cancel := context.WithTimeout(ctx, sglangDrainTimeout)
@@ -129,24 +166,22 @@ func (r *k8sReconciler) drainSGLangDiscoveryService(
 		} else if load == 0 {
 			zeroSamples++
 			if zeroSamples >= sglangDrainZeroSamples {
-				if err := services.Delete(ctx, serviceName, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
-					return fmt.Errorf("delete drained discovery Service: %w", err)
-				}
-				return nil
+				return r.deleteSGLangDiscoveryService(ctx, serviceName)
 			}
 		} else {
 			zeroSamples = 0
 			lastErr = nil
 		}
-
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-drainCtx.Done():
-			if lastErr != nil {
-				return fmt.Errorf("engine group %d did not produce trustworthy drain metrics before timeout: %w", group, lastErr)
-			}
-			return fmt.Errorf("engine group %d did not drain within %s", group, sglangDrainTimeout)
+			if ctx.Err() != nil {
+			return ctx.Err()
+		}
+			logger.S().Warnw("controller: SGLang Engine Group did not produce a confirmed zero-load sample before drain timeout; proceeding with scale-down",
+				"service_id", evt.ServiceID, "role", role.Name, "group", group, "last_error", lastErr, "timeout", sglangDrainTimeout)
+			return r.deleteSGLangDiscoveryService(ctx, serviceName)
 		case <-ticker.C:
 		}
 	}

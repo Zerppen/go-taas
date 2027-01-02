@@ -83,6 +83,73 @@ func (a *runtimeAutoscaler) remember(evt changeEvent) {
 	a.events[evt.ServiceID] = evt
 }
 
+// preserveDesiredTargets overlays the controller's current logical replica
+// targets onto a route heartbeat. The API database retains the create-time
+// replica count, while the autoscaler owns the live target.
+func (a *runtimeAutoscaler) preserveDesiredTargets(evt changeEvent) changeEvent {
+	if a == nil || evt.ServiceID == "" || evt.Autoscaling == nil || !evt.Autoscaling.Enabled {
+		return evt
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	current, ok := a.events[evt.ServiceID]
+	if !ok || current.Autoscaling == nil || !current.Autoscaling.Enabled {
+		return evt
+	}
+	evt.Replicas = current.Replicas
+	evt.PrefillReplicas = current.PrefillReplicas
+	evt.DecodeReplicas = current.DecodeReplicas
+	if pending, ok := a.pending[evt.ServiceID]; ok {
+		if isSGLangNativePD(evt) {
+			evt.DecodeReplicas = pending
+		} else {
+			evt.Replicas = pending
+		}
+	}
+	if pending, ok := a.pendingPrefill[evt.ServiceID]; ok {
+		evt.PrefillReplicas = pending
+	}
+	return evt
+}
+
+// resync refreshes the policy and service metadata without discarding an
+// autoscaling target already selected by this controller. The periodic
+// ServingConverger heartbeat must not reset a scaled replica count back to
+// the original create-time value.
+func (a *runtimeAutoscaler) resync(evt changeEvent) {
+	if a == nil || evt.ServiceID == "" {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if evt.Autoscaling == nil || !evt.Autoscaling.Enabled {
+		delete(a.events, evt.ServiceID)
+		delete(a.inFlight, evt.ServiceID)
+		delete(a.lastScale, evt.ServiceID)
+		deleteAutoscalingRoleTimes(a.lastScaleRole, evt.ServiceID)
+		delete(a.pending, evt.ServiceID)
+		delete(a.pendingPrefill, evt.ServiceID)
+		return
+	}
+	if current, ok := a.events[evt.ServiceID]; ok {
+		evt.Replicas = current.Replicas
+		evt.PrefillReplicas = current.PrefillReplicas
+		evt.DecodeReplicas = current.DecodeReplicas
+	}
+	if pending, ok := a.pending[evt.ServiceID]; ok {
+		if isSGLangNativePD(evt) {
+			evt.DecodeReplicas = pending
+		} else {
+			evt.Replicas = pending
+		}
+	}
+	if pending, ok := a.pendingPrefill[evt.ServiceID]; ok {
+		evt.PrefillReplicas = pending
+	}
+	a.events[evt.ServiceID] = evt
+}
+
 func (a *runtimeAutoscaler) reject(evt changeEvent) {
 	if a == nil || evt.ServiceID == "" {
 		return
@@ -411,6 +478,19 @@ func desiredEnginePodCount(evt changeEvent) int {
 	return replicas * podsPerReplica
 }
 
+func autoscalingReplicaState(current, desired int) string {
+	if desired == 0 && current == 0 {
+		return "scaled-to-zero"
+	}
+	if desired > current {
+		return "scaling-up"
+	}
+	if desired < current {
+		return "scaling-down"
+	}
+	return "steady"
+}
+
 func (a *runtimeAutoscaler) publishStatuses(ctx context.Context) {
 	a.mu.RLock()
 	events := make([]changeEvent, 0, len(a.events))
@@ -439,18 +519,12 @@ func (a *runtimeAutoscaler) publishStatuses(ctx context.Context) {
 			roleStatus = observedRoles
 		}
 		status := &autoscalingStatus{
-			CurrentReplicas:    current,
+			CurrentReplicas:     current,
 			DesiredReplicas:    desiredReplicas,
 			CurrentConcurrency: concurrency[evt.ServiceID],
 			TargetConcurrency:  evt.Autoscaling.TargetConcurrency,
-			State:              "steady",
+			State:              autoscalingReplicaState(current, desiredReplicas),
 			RoleStatus:         roleStatus,
-		}
-		if current != desiredReplicas {
-			status.State = "scaling"
-		}
-		if desiredReplicas == 0 && current == 0 {
-			status.State = "scaled-to-zero"
 		}
 		if !lastScale[evt.ServiceID].IsZero() {
 			status.LastScalingEventAt = lastScale[evt.ServiceID].Format(time.RFC3339)

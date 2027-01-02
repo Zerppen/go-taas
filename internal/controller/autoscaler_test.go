@@ -71,6 +71,22 @@ func TestAutoscalingTargetReplicasKeepsVLLMServiceReplicas(t *testing.T) {
 	}
 }
 
+func TestAutoscalingReplicaState(t *testing.T) {
+	for _, tc := range []struct {
+		current, desired int
+		want             string
+	}{
+		{0, 0, "scaled-to-zero"},
+		{1, 3, "scaling-up"},
+		{3, 1, "scaling-down"},
+		{2, 2, "steady"},
+	} {
+		if got := autoscalingReplicaState(tc.current, tc.desired); got != tc.want {
+			t.Errorf("autoscalingReplicaState(%d,%d) = %q, want %q", tc.current, tc.desired, got, tc.want)
+		}
+	}
+}
+
 func TestDesiredEnginePodCountForTopologies(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -143,6 +159,53 @@ func TestAutoscalerPendingTargetCommitsOnlyAfterReconcile(t *testing.T) {
 	}
 	if a.lastScale[evt.ServiceID].Before(before) {
 		t.Fatal("successful reconcile should record scaling time")
+	}
+}
+
+func TestAutoscalerRouteHeartbeatPreservesLiveTarget(t *testing.T) {
+	a := newRuntimeAutoscaler(nil)
+	evt := testChangeEvent("upsert", "autoscale-heartbeat")
+	evt.ServiceID = "service-heartbeat"
+	evt.Replicas = 4
+	evt.Autoscaling = &autoscalingPolicy{Enabled: true, MinReplicas: 1, MaxReplicas: 8}
+	a.remember(evt)
+
+	heartbeat := evt
+	heartbeat.EventType = eventTypeReconcileRoute
+	heartbeat.Replicas = 2
+	got := a.preserveDesiredTargets(heartbeat)
+	if got.Replicas != 4 {
+		t.Fatalf("route heartbeat target = %d, want live autoscaler target 4", got.Replicas)
+	}
+}
+
+func TestAutoscalerResyncPreservesCommittedAndPendingTargets(t *testing.T) {
+	a := newRuntimeAutoscaler(nil)
+	evt := testChangeEvent("upsert", "autoscale-resync")
+	evt.ServiceID = "service-resync"
+	evt.Replicas = 2
+	evt.Autoscaling = &autoscalingPolicy{Enabled: true, MinReplicas: 1, MaxReplicas: 8, TargetConcurrency: 10}
+	a.remember(evt)
+
+	committed := evt
+	committed.Replicas = 4
+	a.remember(committed)
+	resync := evt
+	resync.EventType = eventTypeAutoscalingResync
+	a.resync(resync)
+	if got := a.events[evt.ServiceID].Replicas; got != 4 {
+		t.Fatalf("resync reset committed target to %d, want 4", got)
+	}
+
+	a.mu.Lock()
+	a.pending[evt.ServiceID] = 5
+	a.mu.Unlock()
+	a.resync(resync)
+	if got := a.events[evt.ServiceID].Replicas; got != 5 {
+		t.Fatalf("resync lost pending target: got %d, want 5", got)
+	}
+	if got := a.pending[evt.ServiceID]; got != 5 {
+		t.Fatalf("resync cleared pending target: got %d, want 5", got)
 	}
 }
 
