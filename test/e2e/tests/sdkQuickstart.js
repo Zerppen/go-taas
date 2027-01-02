@@ -308,11 +308,16 @@ module.exports = {
     );
 
     // Give orgA a key and a model, then reload: the test button enables.
-    createKey(browser, org, 'e2e-test-key', () => {
+    createKey(browser, org, 'e2e-test-key', (created) => {
       seedModelForOrgA(browser, () => {
         browser.execute(`localStorage.setItem('go-taas.user.org-id', '${org}')`);
         browser.url(browser.globals.baseUrl + '/quickstart');
         browser.waitForElementPresent('[data-testid="quickstart-test"]', 10000, 'AC8: test button after reload');
+
+        // The trial now sends the caller's own plaintext key; paste the one
+        // returned once at creation, which is what enables the Test button.
+        browser.setValue('[data-testid="quickstart-test-key"]', created.apiKey);
+
         browser.assert.not.attributeContains(
           '[data-testid="quickstart-test"]',
           'disabled',

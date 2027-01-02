@@ -971,15 +971,26 @@ module.exports = {
               const found = (body.models || []).some((m) => m.modelId === pub.catalogModelId);
               browser.assert.equal(found, false, 'AC7: an unpublished model is hidden from the tenant catalog');
             });
-            // Requests fail closed with 13015.
+            // Requests fail closed with 13015. The trial needs the caller's
+            // own plaintext key so it reaches the provider resolver instead
+            // of failing key validation first.
             api.request(browser, {
               method: 'POST',
-              path: `/api/v1/models/${pub.catalogModelId}:playground`,
+              path: '/api/v1/admin/auth/api-keys',
               org,
-              sessionRealm: USER,
-              body: {prompt: 'hi'}
-            }, (res) => {
-              api.assertBusinessError(browser, res, 13015, 'AC7: unpublished model fails closed (13015)');
+              sessionRealm: ADMIN,
+              body: {name: `${FIXTURE_PREFIX}ac7-key-${browser.globals.runId}`}
+            }, (keyRes) => {
+              const plainKey = api.assertOk(browser, keyRes, 'AC7: create API key').apiKey;
+              api.request(browser, {
+                method: 'POST',
+                path: `/api/v1/models/${pub.catalogModelId}:playground`,
+                org,
+                sessionRealm: USER,
+                body: {prompt: 'hi', apiKey: plainKey}
+              }, (res) => {
+                api.assertBusinessError(browser, res, 13015, 'AC7: unpublished model fails closed (13015)');
+              });
             });
 
             // The freed name can be published on row B through the dialog.
@@ -1049,28 +1060,42 @@ module.exports = {
           assertPageExcludes(browser, 'gpt-4o', 'AC11');
           assertPageExcludes(browser, p.providerId, 'AC11');
 
-          // The playground lists the external model and calls it. The select
-          // is React-controlled, so use the native value setter + change event.
-          browser.url(browser.globals.baseUrl + '/playground');
-          browser.waitForElementPresent('[data-testid="playground-model-select"]', 20000, 'AC11: playground model select');
-          browser.execute(function (modelId) {
-            const sel = document.getElementById('playground-model-select');
-            if (!sel) {
-              return false;
-            }
-            const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
-            setter.call(sel, modelId);
-            sel.dispatchEvent(new Event('change', {bubbles: true}));
-            return sel.value === modelId;
-          }, [pub.catalogModelId], (r) => {
-            browser.assert.ok(r.value, 'AC11: the playground lists and selects the external model');
-          });
-          browser.setValue('[data-testid="playground-prompt-input"]', 'what is the answer?');
-          browser.click('[data-testid="playground-send"]');
-          browser.waitForElementPresent('[data-testid="playground-response"]', 25000, 'AC11: playground response');
-          browser.assert.containsText('[data-testid="playground-response"]', '42', 'AC11: external completion');
+          // The playground now requires the caller's own API key. Create one
+          // and paste its plaintext into the key field before calling.
+          api.request(browser, {
+            method: 'POST',
+            path: '/api/v1/admin/auth/api-keys',
+            org,
+            sessionRealm: ADMIN,
+            body: {name: `${FIXTURE_PREFIX}ac11-key-${browser.globals.runId}`}
+          }, (keyRes) => {
+            const plainKey = api.assertOk(browser, keyRes, 'AC11: create API key').apiKey;
+            browser.assert.ok(plainKey, 'AC11: plaintext API key returned');
 
-          deleteProviders(browser, org, [p.providerId], () => {});
+            // The playground lists the external model and calls it. The select
+            // is React-controlled, so use the native value setter + change event.
+            browser.url(browser.globals.baseUrl + '/playground');
+            browser.waitForElementPresent('[data-testid="playground-model-select"]', 20000, 'AC11: playground model select');
+            browser.execute(function (modelId) {
+              const sel = document.getElementById('playground-model-select');
+              if (!sel) {
+                return false;
+              }
+              const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
+              setter.call(sel, modelId);
+              sel.dispatchEvent(new Event('change', {bubbles: true}));
+              return sel.value === modelId;
+            }, [pub.catalogModelId], (r) => {
+              browser.assert.ok(r.value, 'AC11: the playground lists and selects the external model');
+            });
+            browser.setValue('[data-testid="playground-api-key"]', plainKey);
+            browser.setValue('[data-testid="playground-prompt-input"]', 'what is the answer?');
+            browser.click('[data-testid="playground-send"]');
+            browser.waitForElementPresent('[data-testid="playground-response"]', 25000, 'AC11: playground response');
+            browser.assert.containsText('[data-testid="playground-response"]', '42', 'AC11: external completion');
+
+            deleteProviders(browser, org, [p.providerId], () => {});
+          });
         });
       });
     });
@@ -1096,8 +1121,10 @@ module.exports = {
             sessionRealm: ADMIN,
             body: {name: `${FIXTURE_PREFIX}key-${browser.globals.runId}`}
           }, (res) => {
-            const keyId = api.assertOk(browser, res, 'AC9: create API key').keyId;
+            const created = api.assertOk(browser, res, 'AC9: create API key');
+            const keyId = created.keyId;
             browser.assert.ok(keyId, 'AC9: API key id returned');
+            browser.assert.ok(created.apiKey, 'AC9: plaintext API key returned once');
 
             // Consume the published external model through the playground API.
             api.request(browser, {
@@ -1105,7 +1132,7 @@ module.exports = {
               path: `/api/v1/models/${pub.catalogModelId}:playground`,
               org,
               sessionRealm: USER,
-              body: {prompt: 'what is the answer?', apiKeyId: keyId}
+              body: {prompt: 'what is the answer?', apiKey: created.apiKey}
             }, (res2) => {
               const body = api.assertOk(browser, res2, 'AC9: external playground');
               browser.assert.ok(
@@ -1140,16 +1167,37 @@ module.exports = {
         });
       });
     };
+    // The playground now requires the caller's plaintext key so the trial
+    // can be attributed and metered. Create one key and reuse it, so the
+    // provider failure (not a missing key) is what each assertion observes.
+    let cachedKey = '';
     const playground = (catalogId, expected, label, cb) => {
+      const send = (apiKey) => {
+        api.request(browser, {
+          method: 'POST',
+          path: `/api/v1/models/${catalogId}:playground`,
+          org,
+          sessionRealm: USER,
+          body: {prompt: 'hi', apiKey}
+        }, (res) => {
+          api.assertBusinessError(browser, res, expected, label);
+          cb();
+        });
+      };
+      if (cachedKey) {
+        send(cachedKey);
+        return;
+      }
       api.request(browser, {
         method: 'POST',
-        path: `/api/v1/models/${catalogId}:playground`,
+        path: '/api/v1/admin/auth/api-keys',
         org,
-        sessionRealm: USER,
-        body: {prompt: 'hi', apiKeyId: 'e2e-key'}
+        sessionRealm: ADMIN,
+        body: {name: `${FIXTURE_PREFIX}ac10-key-${suffix}`}
       }, (res) => {
-        api.assertBusinessError(browser, res, expected, label);
-        cb();
+        cachedKey = api.assertOk(browser, res, 'AC10: create API key').apiKey;
+        browser.assert.ok(cachedKey, 'AC10: plaintext API key returned');
+        send(cachedKey);
       });
     };
 
