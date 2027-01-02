@@ -131,7 +131,7 @@ The data-export RPCs are **end-user surface** (AD1). The chain is:
 
 - The new table is created by GORM `AutoMigrate` on `taas-server` startup (additive; no data migration). `Migrate`/`MigrateSchemaForFVT` gain the new model.
 - No init-SQL upgrade path is needed: no existing table changes, and the new table is created automatically on startup.
-- The feature reads `usage_records`, `bills`, `invoices`, and `request_logs` (existing) read-only; no index changes are needed on them.
+- The feature reads `charge_records`, `invoices`, `request_logs`, `organizations`, `users`, and `org_members` (existing) read-only; no index changes are needed on them. The `bills` the billing surface shows are computed on read from `charge_records`, so the billing export derives the same monthly bill ids instead of reading a separate `bills` table.
 
 ---
 

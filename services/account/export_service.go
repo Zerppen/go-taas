@@ -242,6 +242,10 @@ func (s *Service) CreateDataExport(ctx context.Context, req *accountv1.CreateDat
 	if err := s.requireUserRole(ctx, orgID); err != nil {
 		return nil, err
 	}
+	requestedBy, _, err := s.resolveSessionActor(ctx)
+	if err != nil {
+		return nil, err
+	}
 	exportType := strings.TrimSpace(req.GetType())
 	if !validExportType(exportType) {
 		return nil, apierrors.New(apierrors.CodeDataExportTypeInvalid)
@@ -262,14 +266,15 @@ func (s *Service) CreateDataExport(ctx context.Context, req *accountv1.CreateDat
 		return nil, err
 	}
 	export := &DataExport{
-		ID:             newUUID(),
-		OrganizationID: orgID,
-		Type:           exportType,
-		Since:          since,
-		Until:          until,
-		Format:         format,
-		Status:         ExportStatusPending,
-		CreatedAt:      time.Now().UTC(),
+		ID:                newUUID(),
+		OrganizationID:    orgID,
+		RequestedByUserID: requestedBy,
+		Type:              exportType,
+		Since:             since,
+		Until:             until,
+		Format:            format,
+		Status:            ExportStatusPending,
+		CreatedAt:         time.Now().UTC(),
 	}
 	if err := repo.CreateExport(ctx, export); err != nil {
 		return nil, err
@@ -297,8 +302,15 @@ func (s *Service) ListDataExports(ctx context.Context, _ *accountv1.ListDataExpo
 	if err != nil {
 		return nil, err
 	}
+	viewerID, _, err := s.resolveSessionActor(ctx)
+	if err != nil {
+		return nil, err
+	}
 	exports := make([]*accountv1.DataExport, 0, len(rows))
 	for _, e := range rows {
+		if !exportVisibleTo(&e, viewerID) {
+			continue
+		}
 		exports = append(exports, exportToProto(&e))
 	}
 	return &accountv1.ListDataExportsResponse{
@@ -329,6 +341,13 @@ func (s *Service) GetDataExport(ctx context.Context, req *accountv1.GetDataExpor
 	if export.OrganizationID != orgID {
 		return nil, apierrors.New(apierrors.CodeDataExportNotFound)
 	}
+	viewerID, _, err := s.resolveSessionActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !exportVisibleTo(export, viewerID) {
+		return nil, apierrors.New(apierrors.CodeDataExportNotFound)
+	}
 	return &accountv1.GetDataExportResponse{
 		Response: okResponse(),
 		Export:   exportToProto(export),
@@ -355,6 +374,13 @@ func (s *Service) DownloadDataExport(ctx context.Context, req *accountv1.Downloa
 	if export.OrganizationID != orgID {
 		return nil, apierrors.New(apierrors.CodeDataExportNotFound)
 	}
+	viewerID, _, err := s.resolveSessionActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !exportVisibleTo(export, viewerID) {
+		return nil, apierrors.New(apierrors.CodeDataExportNotFound)
+	}
 	if export.Status != ExportStatusReady {
 		return nil, apierrors.New(apierrors.CodeDataExportNotReady)
 	}
@@ -370,6 +396,18 @@ func (s *Service) DownloadDataExport(ctx context.Context, req *accountv1.Downloa
 		ContentType: contentType,
 		Filename:    filename,
 	}, nil
+}
+
+// exportVisibleTo reports whether the current viewer may see an export.
+// Non-account exports are organization-level and visible to every member.
+// An account export carries the requester's personal profile, so it is
+// visible only to that requester; legacy account exports without a
+// recorded requester stay organization-visible.
+func exportVisibleTo(e *DataExport, viewerUserID string) bool {
+	if e.Type != ExportTypeAccount || e.RequestedByUserID == "" {
+		return true
+	}
+	return viewerUserID != "" && viewerUserID == e.RequestedByUserID
 }
 
 // exportToProto converts an export row to its wire representation.

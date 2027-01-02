@@ -17,7 +17,7 @@ type fakeExportDataProvider struct {
 	err  error
 }
 
-func (f fakeExportDataProvider) ExportRows(_ context.Context, _, _ string, _, _ int64) ([]map[string]any, error) {
+func (f fakeExportDataProvider) ExportRows(_ context.Context, _, _, _ string, _, _ int64) ([]map[string]any, error) {
 	return f.rows, f.err
 }
 

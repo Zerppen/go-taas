@@ -31,15 +31,20 @@ const (
 type DataExport struct { //nolint:revive // account.DataExport is the documented domain name
 	ID             string `gorm:"primaryKey"`
 	OrganizationID string `gorm:"size:64;not null;index"`
-	Type           string `gorm:"size:16;not null"`
-	Since          int64  `gorm:"not null;default:0"`
-	Until          int64  `gorm:"not null;default:0"`
-	Format         string `gorm:"size:8;not null"`
-	Status         string `gorm:"size:8;not null;index"`
-	RowCount       int64  `gorm:"not null;default:0"`
-	File           string `gorm:"type:text"`
-	Error          string `gorm:"size:512;not null;default:''"`
-	CreatedAt      time.Time
+	// RequestedByUserID is the session user who requested the export. It is
+	// empty for the transitional X-Organization-Id path. The account export
+	// uses it to resolve the caller's profile and to keep that profile
+	// private to its requester.
+	RequestedByUserID string `gorm:"type:uuid;index"`
+	Type              string `gorm:"size:16;not null"`
+	Since             int64  `gorm:"not null;default:0"`
+	Until             int64  `gorm:"not null;default:0"`
+	Format            string `gorm:"size:8;not null"`
+	Status            string `gorm:"size:8;not null;index"`
+	RowCount          int64  `gorm:"not null;default:0"`
+	File              string `gorm:"type:text"`
+	Error             string `gorm:"size:512;not null;default:''"`
+	CreatedAt         time.Time
 }
 
 // TableName overrides the default GORM table name.

@@ -4,6 +4,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -24,11 +25,20 @@ func renderCSV(rows []map[string]any) (string, int64, error) {
 	if len(rows) == 0 {
 		return "\ufeff", 0, nil
 	}
-	// Build the header from the first row's keys.
+	// Build the header from the union of every row's keys in stable
+	// lexicographic order, so the CSV columns never depend on Go map
+	// iteration order.
+	seen := make(map[string]bool)
 	header := make([]string, 0, len(rows[0]))
-	for k := range rows[0] {
-		header = append(header, k)
+	for _, row := range rows {
+		for k := range row {
+			if !seen[k] {
+				seen[k] = true
+				header = append(header, k)
+			}
+		}
 	}
+	sort.Strings(header)
 	var sb strings.Builder
 	sb.WriteString("\ufeff") // UTF-8 BOM
 	w := csv.NewWriter(&sb)

@@ -14,7 +14,9 @@ import (
 // wiring time.
 type ExportDataProvider interface {
 	// ExportRows returns the data rows for an export type and range.
-	ExportRows(ctx context.Context, orgID, exportType string, since, until int64) ([]map[string]any, error)
+	// userID is the requesting user when the export was created with a
+	// session; it is empty for the transitional organization-only path.
+	ExportRows(ctx context.Context, orgID, userID, exportType string, since, until int64) ([]map[string]any, error)
 }
 
 // ExportGeneratorRunner picks up pending exports and renders them. It
@@ -78,7 +80,7 @@ func (r *ExportGeneratorRunner) RunOnce(ctx context.Context) {
 
 // generate renders one pending export and marks it ready or failed.
 func (r *ExportGeneratorRunner) generate(ctx context.Context, repo *ExportRepository, e *DataExport) {
-	rows, err := r.provider.ExportRows(ctx, e.OrganizationID, e.Type, e.Since, e.Until)
+	rows, err := r.provider.ExportRows(ctx, e.OrganizationID, e.RequestedByUserID, e.Type, e.Since, e.Until)
 	if err != nil {
 		logger.S().Warnw("account: export generation failed", "export_id", e.ID, "err", err)
 		_ = repo.UpdateExportStatus(ctx, e.ID, ExportStatusFailed, 0, "", "generation failed")
