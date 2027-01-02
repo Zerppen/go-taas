@@ -1197,7 +1197,7 @@ export interface RequestLog {
   cachedTokens: string;
   reasoningTokens: string;
   latencyMs: string;
-  status: string; // success | error | streaming
+  status: string; // REQUEST_LOG_STATUS_SUCCESS | _ERROR | _STREAMING
   error: string;
   createdAt: string;
 }

@@ -6,7 +6,7 @@ import { useApi } from '../../surface';
 import { useOrg } from '../../org';
 import { useI18n } from '../../i18n';
 import { formatTime, requestLogStatusParam, type RequestLog } from '../../api';
-import { ErrorBanner } from '../../components';
+import { ErrorBanner, StateBadge } from '../../components';
 
 interface ListResponse {
   requestLogs?: RequestLog[];
@@ -95,7 +95,9 @@ export default function RequestLogsPage() {
                 <td>{l.requestId}</td>
                 <td>{l.apiKeyId}</td>
                 <td>{l.modelId}</td>
-                <td>{l.status}</td>
+                <td>
+                  <StateBadge state={l.status} />
+                </td>
                 <td>{Number(l.promptTokens) + Number(l.completionTokens)}</td>
                 <td>{t('ureqlogs.latencyMs', { latencyMs: l.latencyMs })}</td>
               </tr>
